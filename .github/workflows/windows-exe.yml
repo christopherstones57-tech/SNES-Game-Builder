@@ -31,6 +31,8 @@ jobs:
           Copy-Item index.html desktop/app/index.html -Force
           Copy-Item css desktop/app/css -Recurse -Force
           Copy-Item js desktop/app/js -Recurse -Force
+          Copy-Item favicon.png desktop/app/favicon.png -Force
+          Copy-Item apple-touch-icon.png desktop/app/apple-touch-icon.png -Force
 
       - name: Draw the app icon
         shell: pwsh
@@ -92,6 +94,21 @@ jobs:
           $g.Dispose()
           $bmp.Dispose()
 
+      - name: Use the generated app icon for the desktop build
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          $src = New-Object System.Drawing.Bitmap("$PWD/favicon.png")
+          $bmp = New-Object System.Drawing.Bitmap(1024, 1024)
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::NearestNeighbor
+          $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::Half
+          $g.DrawImage($src, 0, 0, 1024, 1024)
+          $bmp.Save("$PWD/desktop/icon-source.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          $g.Dispose()
+          $bmp.Dispose()
+          $src.Dispose()
+
       - name: Install the Tauri CLI
         working-directory: desktop
         run: npm install
@@ -126,7 +143,7 @@ jobs:
           if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
           $zip = [System.IO.Compression.ZipFile]::Open($zipPath, 'Create')
           try {
-            $files = @('index.html', 'css/style.css', 'js/app.js', 'js/audio.js', 'js/data.js', 'js/game.js', 'js/rom.js', 'js/sprites.js', 'js/studio.js', 'js/tiles.js')
+            $files = @('index.html', 'css/style.css', 'js/app.js', 'js/audio.js', 'js/data.js', 'js/game.js', 'js/rom.js', 'js/sprites.js', 'js/studio.js', 'js/tiles.js', 'favicon.png', 'apple-touch-icon.png')
             foreach ($rel in $files) {
               $full = Join-Path $PWD ($rel -replace '/', [IO.Path]::DirectorySeparatorChar)
               [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $full, $rel) | Out-Null
@@ -150,12 +167,14 @@ jobs:
       - name: Publish the GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.0
-          name: SNES Game Builder v1.1.0
+          tag_name: v1.1.1
+          name: SNES Game Builder v1.1.1
           body: |
             SNES Game Builder — a Zelda-style adventure game maker with a block editor, custom block studio, 16×16 4-frame pixel sprites, clue-giving NPCs, sword and shooter enemies, multi-hit bosses, SFX studio, multi-tune tracker, visited-areas map and .sfc ROM export.
 
-            **New in v1.1.0:** Gamepad / joypad support in Play Test — analog stick or D-pad movement, A for sword and talk, B/X/shoulders for shield, Y/Select/Start for the world map, and A/B to confirm or cancel dialogue and retry screens. Connected controllers show up in the game top bar.
+            **New in v1.1.1:** NPC clues and talk prompts are now shown in a crisp high-resolution dialogue panel with large, easy-to-read text, page numbers and tappable Next/Close buttons (keyboard, touch and gamepad all still work). Includes the new golden shield-and-sword app icon.
+
+            **v1.1.0:** Gamepad / joypad support in Play Test — analog stick or D-pad movement, A for sword and talk, B/X/shoulders for shield, Y/Select/Start for the world map, and A/B to confirm or cancel dialogue and retry screens. Connected controllers show up in the game top bar.
 
             Downloads:
             - **Windows exe** — portable desktop build (Tauri / WebView2, 64-bit Windows 10/11).

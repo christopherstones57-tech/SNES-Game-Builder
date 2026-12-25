@@ -6,6 +6,8 @@
 <meta name="theme-color" content="#14112a">
 <title>SNES Game Builder — Zelda-style Adventure Maker</title>
 <link rel="stylesheet" href="css/style.css">
+    <link rel="icon" type="image/png" href="favicon.png">
+    <link rel="apple-touch-icon" href="apple-touch-icon.png">
 </head>
 <body>
 <div id="app">
@@ -293,6 +295,18 @@
   <div class="game-stage">
     <div class="game-frame">
       <canvas id="gameCanvas" width="256" height="224" aria-label="Game play test"></canvas>
+      <button type="button" id="gameTalkPrompt" class="game-talk-prompt hidden" aria-live="polite"></button>
+      <div id="gameDialogue" class="game-dialogue hidden" role="dialog" aria-live="polite" aria-label="Dialogue">
+        <div class="game-dialogue-head">
+          <span class="game-dialogue-name" id="gameDialogueName"></span>
+          <span class="game-dialogue-page" id="gameDialoguePage"></span>
+        </div>
+        <div class="game-dialogue-text" id="gameDialogueText"></div>
+        <div class="game-dialogue-foot">
+          <span class="game-dialogue-hint" id="gameDialogueHint">Z / A · Next</span>
+          <button type="button" class="game-dialogue-next" id="gameDialogueNext">Next</button>
+        </div>
+      </div>
       <div id="gameOverlayMsg" class="game-message hidden">
         <h3 id="gameMsgTitle">You Fell</h3>
         <p id="gameMsgText"></p>

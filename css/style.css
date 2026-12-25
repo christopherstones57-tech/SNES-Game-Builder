@@ -536,11 +536,62 @@ input[type="color"] { cursor: pointer; }
   width: min(100%, 760px, calc((100vh - 232px) * 1.1428));
   background: #05040d; border: 3px solid #5a4a9e; border-radius: 12px;
   box-shadow: 0 18px 48px rgba(0, 0, 0, .65), 0 0 0 2px #1b143a;
+  container-type: inline-size;
 }
 @supports (height: 100dvh) {
   .game-frame { width: min(100%, 760px, calc((100dvh - 232px) * 1.1428)); }
 }
 #gameCanvas { display: block; width: 100%; height: auto; aspect-ratio: 256 / 224; image-rendering: pixelated; background: #000; border-radius: 5px; }
+
+/* Clear, high-resolution in-game talk prompt and NPC dialogue (DOM overlay above the pixel canvas) */
+.game-talk-prompt {
+  position: absolute; top: 16.5%; left: 50%; transform: translateX(-50%); z-index: 2;
+  display: inline-flex; align-items: center; gap: .5em; max-width: 92%;
+  padding: .5em .85em; border-radius: 999px;
+  background: rgba(12, 9, 28, .94); border: 2px solid #ffcf4a;
+  color: #fff; font-family: var(--sans); font-weight: 800; font-size: 15px;
+  font-size: clamp(13px, 3.7cqw, 17px); line-height: 1.2; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+  box-shadow: 0 3px 14px rgba(0, 0, 0, .55), inset 0 0 0 1px rgba(255, 255, 255, .08);
+}
+.game-talk-prompt:active { transform: translateX(-50%) translateY(1px); }
+.game-talk-prompt > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.game-talk-prompt .talk-keys {
+  flex-shrink: 0; padding: .12em .45em; border-radius: 5px;
+  background: #ffcf4a; color: #2a1a00; font: 900 .72em var(--mono); letter-spacing: .02em;
+}
+.game-dialogue {
+  position: absolute; left: 6px; right: 6px; bottom: 6px; z-index: 3;
+  display: flex; flex-direction: column; gap: .4em;
+  padding: 10px 12px 9px; border-radius: 10px;
+  background: linear-gradient(180deg, rgba(18, 14, 44, .975), rgba(9, 7, 24, .985));
+  border: 2px solid #ffcf4a;
+  box-shadow: 0 5px 0 rgba(0, 0, 0, .4), inset 0 0 0 1px #4c3f92, 0 10px 28px rgba(0, 0, 0, .55);
+  color: #f8f5ff; font-family: var(--sans); font-size: 17px; line-height: 1.4;
+  font-size: clamp(15px, 4.6cqw, 20px);
+}
+.game-dialogue-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.game-dialogue-name {
+  color: #ffe27a; font-weight: 900; font-size: .82em; letter-spacing: .06em;
+  text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.game-dialogue-page { flex-shrink: 0; color: #9f93d4; font: 800 .62em var(--mono); letter-spacing: .03em; }
+.game-dialogue-text {
+  max-height: 170px; max-height: 36cqw; overflow-y: auto;
+  font-weight: 600; letter-spacing: .005em; line-height: 1.4; color: #ffffff;
+  overflow-wrap: break-word; padding-right: 2px;
+}
+.game-dialogue-para { white-space: pre-wrap; }
+.game-dialogue-gap { height: .5em; }
+.game-dialogue-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: .05em; }
+.game-dialogue-hint { color: #9be3d2; font: 800 .68em var(--mono); letter-spacing: .02em; }
+.game-dialogue-next {
+  flex-shrink: 0; min-height: 34px; padding: .35em .95em; border-radius: 8px;
+  border: 2px solid #8d6000; background: linear-gradient(180deg, #ffe680, #ffc12e);
+  color: #2b1a00; font: 900 .76em var(--sans); letter-spacing: .03em; cursor: pointer;
+  box-shadow: 0 3px 0 #6b4800;
+}
+.game-dialogue-next:active { transform: translateY(2px); box-shadow: 0 1px 0 #6b4800; }
 .game-message {
   position: absolute; inset: 5px; z-index: 4; display: flex; flex-direction: column;
   align-items: center; justify-content: center; text-align: center; padding: 18px;

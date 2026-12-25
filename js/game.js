@@ -202,60 +202,98 @@
   }
 
   /* ------------------------------------------------------------- dialogue */
+  function dialogueMetrics() {
+    const frame = document.querySelector('.game-frame');
+    const fw = frame && frame.clientWidth ? frame.clientWidth : 340;
+    const compact = fw < 480;
+    const fontPx = Math.max(15, Math.min(20, fw * 0.046));
+    const textW = Math.max(180, fw - (compact ? 36 : 48));
+    const charsPerLine = Math.max(22, Math.floor(textW / (fontPx * 0.56)));
+    return { charsPerLine, budget: charsPerLine * 4 };
+  }
   function paginateText(text) {
-    const g = G.ctx;
-    g.save();
-    g.font = '8px monospace';
-    const maxW = 226;
-    const raw = String(text || '...').replace(/\r/g, '').split(/\n\s*\n/);
-    const lines = [];
-    raw.forEach((para, pi) => {
-      if (pi > 0) lines.push(null);
-      para.split(/\n/).forEach((seg, si) => {
-        if (si > 0) lines.push(null);
-        const words = seg.trim().split(/\s+/).filter(Boolean);
-        let cur = '';
-        words.forEach((w0) => {
-          let w = w0;
-          while (g.measureText(w).width > maxW) {
-            let cut = w.length;
-            while (cut > 1 && g.measureText(w.slice(0, cut)).width > maxW) cut--;
-            if (cur) { lines.push(cur); cur = ''; }
-            lines.push(w.slice(0, cut));
-            w = w.slice(cut);
-          }
-          if (!w) return;
-          const test = cur ? cur + ' ' + w : w;
-          if (g.measureText(test).width <= maxW) cur = test;
-          else { if (cur) lines.push(cur); cur = w; }
-        });
-        if (cur) lines.push(cur);
-      });
-    });
-    g.restore();
-    const clean = [];
-    lines.forEach((l) => { if (l === null && (!clean.length || clean[clean.length - 1] === null)) return; clean.push(l); });
-    while (clean.length && clean[clean.length - 1] === null) clean.pop();
+    const raw = String(text || '...').replace(/\r/g, '').trim();
+    const paras = raw.split(/\n\s*\n/).map((p) => p.replace(/\s*\n\s*/g, ' ').replace(/\s+/g, ' ').trim()).filter(Boolean);
+    if (!paras.length) return ['...'];
+    const budget = Math.max(90, dialogueMetrics().budget);
     const pages = [];
-    let page = [];
-    for (const l of clean) {
-      page.push(l);
-      if (page.length >= 4) { pages.push(page); page = []; }
+    let pageParas = [];
+    const flush = () => { if (pageParas.length) { pages.push(pageParas.join('\n\n')); pageParas = []; } };
+    const pageLen = (arr) => arr.reduce((s, p) => s + p.length, 0) + Math.max(0, arr.length - 1) * 2;
+    paras.forEach((para) => {
+      const words = para.split(/\s+/).filter(Boolean);
+      let chunk = '';
+      words.forEach((w) => {
+        const candidate = pageParas.concat([chunk ? chunk + ' ' + w : w]);
+        if (pageLen(candidate) > budget && (chunk || pageParas.length)) {
+          if (chunk) { pageParas.push(chunk); chunk = ''; }
+          flush();
+        }
+        chunk = chunk ? chunk + ' ' + w : w;
+      });
+      if (chunk) {
+        const candidate = pageParas.concat([chunk]);
+        if (pageLen(candidate) > budget && pageParas.length) flush();
+        pageParas.push(chunk);
+        chunk = '';
+      }
+    });
+    flush();
+    return pages.length ? pages : ['...'];
+  }
+  function hideDialogueDom() {
+    const box = $('gameDialogue');
+    if (box) box.classList.add('hidden');
+  }
+  function renderDialoguePage() {
+    const box = $('gameDialogue'); if (!box) return;
+    const d = G.dialogue;
+    if (!d) { box.classList.add('hidden'); return; }
+    const nameEl = $('gameDialogueName'), pageEl = $('gameDialoguePage'), textEl = $('gameDialogueText');
+    const hintEl = $('gameDialogueHint'), btnEl = $('gameDialogueNext');
+    if (nameEl) nameEl.textContent = d.name || 'Villager';
+    if (pageEl) pageEl.textContent = d.pages.length > 1 ? `${d.page + 1} / ${d.pages.length}` : '';
+    if (textEl) {
+      textEl.textContent = '';
+      String(d.pages[d.page] || '...').split(/\n\n/).forEach((p, i) => {
+        if (i > 0) { const gap = document.createElement('div'); gap.className = 'game-dialogue-gap'; textEl.appendChild(gap); }
+        const el = document.createElement('div'); el.className = 'game-dialogue-para'; el.textContent = p; textEl.appendChild(el);
+      });
+      textEl.scrollTop = 0;
     }
-    if (page.length) pages.push(page);
-    if (!pages.length) pages.push(['...']);
-    return pages.map((pg) => { while (pg.length && pg[0] === null) pg.shift(); while (pg.length && pg[pg.length - 1] === null) pg.pop(); return pg.length ? pg : ['...']; });
+    const last = d.page >= d.pages.length - 1;
+    if (hintEl) hintEl.textContent = last ? 'Z / A · Close' : 'Z / A · Next';
+    if (btnEl) btnEl.textContent = last ? 'Close' : 'Next';
+    box.classList.remove('hidden');
+  }
+  function updateTalkPromptDom() {
+    const el = $('gameTalkPrompt'); if (!el) return;
+    const npc = (G.running && !G.dialogue && !G.mapOpen && !G.dead && !G.msgOpen) ? nearestNpc() : null;
+    const key = npc ? npc.id + '|' + npc.name : '';
+    if (el.dataset.key === key) return;
+    el.dataset.key = key;
+    el.textContent = '';
+    if (!npc) { el.classList.add('hidden'); return; }
+    const txt = document.createElement('span'); txt.textContent = '💬 Talk to ' + npc.name;
+    const keys = document.createElement('span'); keys.className = 'talk-keys'; keys.textContent = 'Z / A';
+    el.appendChild(txt); el.appendChild(keys);
+    el.setAttribute('aria-label', 'Talk to ' + npc.name);
+    el.classList.remove('hidden');
   }
   function openDialogue(name, text, onClose) {
     G.dialogue = { name, pages: paginateText(text), page: 0, onClose: onClose || null };
     sfx('talk');
+    renderDialoguePage();
+    updateTalkPromptDom();
   }
   function advanceDialogue() {
     const d = G.dialogue; if (!d) return;
-    if (d.page < d.pages.length - 1) { d.page++; sfx('talk'); }
+    if (d.page < d.pages.length - 1) { d.page++; sfx('talk'); renderDialoguePage(); }
     else {
       G.dialogue = null;
+      hideDialogueDom();
       sfx('menu');
+      updateTalkPromptDom();
       if (d.onClose) { try { d.onClose(); } catch (err) { /* ignore */ } }
     }
   }
@@ -375,6 +413,8 @@
     if (victory) Au.playTune(victory);
     const text = `${en.bossName} is defeated!\n\nYou claimed a Heart Container! Your max hearts are now ${G.player.maxHp}.\n\nExplore the rest of the map for every clue and secret.`;
     G.dialogue = { name: 'Victory!', pages: paginateText(text), page: 0, onClose: () => { G.pendingMusicResume = false; playSectionTune(); } };
+    renderDialoguePage();
+    updateTalkPromptDom();
     G.dialogueOpenedOnKill = true;
   }
 
@@ -678,7 +718,9 @@
       else if (G.dialogue) {
         const dlg = G.dialogue;
         G.dialogue = null;
+        hideDialogueDom();
         sfx('menu');
+        updateTalkPromptDom();
         if (dlg.onClose) { try { dlg.onClose(); } catch (err) { /* ignore */ } }
       }
     }
@@ -888,34 +930,6 @@
     }
   }
 
-  function drawDialogue(g) {
-    const d = G.dialogue; if (!d) return;
-    const x = 6, y = 132, w = 244, h = 88;
-    g.fillStyle = 'rgba(5,4,14,0.65)'; g.fillRect(x + 3, y + 3, w, h);
-    g.fillStyle = '#0e0b24'; g.fillRect(x, y, w, h);
-    g.strokeStyle = '#ffcf4a'; g.lineWidth = 2; g.strokeRect(x + 1, y + 1, w - 2, h - 2);
-    g.strokeStyle = '#4c3f92'; g.lineWidth = 1; g.strokeRect(x + 4.5, y + 4.5, w - 9, h - 9);
-    g.font = 'bold 8px monospace'; g.textAlign = 'left';
-    g.fillStyle = '#ffe27a'; g.fillText(fitText(g, d.name.toUpperCase(), 150), x + 11, y + 14);
-    g.fillStyle = '#7a6cc0'; g.fillRect(x + 10, y + 19, w - 20, 1);
-    g.font = '8px monospace';
-    const lines = d.pages[d.page] || [];
-    let ly = y + 31;
-    for (const line of lines) {
-      if (line !== null) {
-        g.fillStyle = '#17122f'; g.fillText(line, x + 12, ly + 1);
-        g.fillStyle = '#f4f0ff'; g.fillText(line, x + 11, ly);
-      }
-      ly += 10.8;
-    }
-    g.font = 'bold 7px monospace'; g.textAlign = 'right';
-    g.fillStyle = '#8f83c8';
-    g.fillText(`PAGE ${d.page + 1}/${d.pages.length}`, x + w - 10, y + h - 10);
-    g.fillStyle = '#9be3d2';
-    g.fillText(d.page < d.pages.length - 1 ? 'Z / A : NEXT >>' : 'Z / A : CLOSE', x + w - 72, y + h - 10);
-    g.textAlign = 'left';
-  }
-
   function drawMiniThumb(g, sec, x, y) {
     // 24x18 thumbnail: 16x12 tiles at 1.5 logical pixels each
     for (let r = 0; r < C.ROWS; r++) {
@@ -1040,17 +1054,6 @@
     drawables.sort((a, b) => a.y - b.y);
     for (const d of drawables) d.draw();
 
-    // talk prompt
-    const npc = nearestNpc();
-    if (npc && !G.dialogue) {
-      const bx = clamp(npc.x + 8 - 19, 2, W - 40), by = clamp(npc.y - 11, 2, PH - 14);
-      g.fillStyle = '#0d0b22'; g.fillRect(bx - 1, by - 1, 40, 12);
-      g.fillStyle = '#ffcf4a'; g.fillRect(bx, by, 38, 10);
-      g.fillStyle = '#0d0b22'; g.fillRect(bx, by + 1, 38, 8);
-      g.font = 'bold 6px monospace'; g.textAlign = 'center';
-      g.fillStyle = '#ffe27a'; g.fillText('Z : TALK', bx + 19, by + 7);
-      g.textAlign = 'left';
-    }
     // projectiles
     for (const pr of G.projectiles) {
       const x = Math.round(pr.x), y = Math.round(pr.y);
@@ -1152,6 +1155,7 @@
   function render() {
     const g = G.ctx;
     g.imageSmoothingEnabled = false;
+    updateTalkPromptDom();
     if (G.mapOpen) { drawMapScreen(g); return; }
     g.fillStyle = '#0b091c'; g.fillRect(0, 0, W, H);
     // playfield
@@ -1171,7 +1175,6 @@
     }
     g.restore();
     drawHud(g);
-    if (G.dialogue) drawDialogue(g);
   }
 
   // pre-rendered 8x8 pickup heart
@@ -1212,6 +1215,8 @@
 
   function startRun(fullReset) {
     hideOverlayMsg();
+    hideDialogueDom();
+    updateTalkPromptDom();
     G.mapOpen = false; G.dead = false; G.msgOpen = false; G.dialogue = null;
     G.projectiles = []; G.pickups = []; G.particles = [];
     G.visited = new Set(); G.defeatedBosses = new Set();
@@ -1408,6 +1413,24 @@
     });
     window.addEventListener('blur', () => { G.keyHeld.clear(); G.touchHeld.clear(); setTouchDirs(0, 0); });
 
+    // Clear, tappable DOM controls for NPC talk prompts and dialogue pages.
+    const dlgNext = $('gameDialogueNext');
+    if (dlgNext) {
+      dlgNext.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        if (G.running && G.dialogue) advanceDialogue();
+      });
+    }
+    const talkPrompt = $('gameTalkPrompt');
+    if (talkPrompt) {
+      talkPrompt.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        if (!G.running || G.dialogue || G.mapOpen || G.dead || G.msgOpen) return;
+        const npc = nearestNpc();
+        if (npc) { G.player.shield = false; openDialogue(npc.name, npc.text); }
+      });
+    }
+
     // D-pad joystick
     const pad = $('dpad');
     pad.addEventListener('pointerdown', (ev) => {
@@ -1491,6 +1514,7 @@
     $('gameTitleLabel').textContent = project.title || 'Adventure';
     $('gameMuteBtn').textContent = Au.muted ? '🔇 Sound Off' : '🔊 Sound On';
     hideOverlayMsg();
+    hideDialogueDom();
     G.mapOpen = false; G.dead = false; G.msgOpen = false; G.dialogue = null;
     G.time = 0; G.lastTs = 0; G.transition = 0.22;
     G.raf = 0;
@@ -1524,6 +1548,8 @@
     G.keyHeld.clear(); G.touchHeld.clear(); setTouchDirs(0, 0);
     resetPadRuntime(true);
     hideOverlayMsg();
+    hideDialogueDom();
+    updateTalkPromptDom();
     G.dialogue = null; G.mapOpen = false;
     $('gameOverlay').classList.add('hidden');
     $('gameOverlay').setAttribute('aria-hidden', 'true');
