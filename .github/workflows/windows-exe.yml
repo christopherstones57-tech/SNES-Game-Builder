@@ -136,20 +136,6 @@ jobs:
           }
           Write-Host "Size: $((Get-Item $zipPath).Length) bytes"
 
-      - name: Upload the exe artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: SNES-Game-Builder-Windows
-          path: out/SNES-Game-Builder-Windows.exe
-          if-no-files-found: error
-
-      - name: Upload the browser build artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: SNES-Game-Builder-Browser
-          path: out/SNES-Game-Builder-Browser.zip
-          if-no-files-found: error
-
       - name: Publish the downloads branch (raw.githubusercontent.com serves with CORS)
         shell: bash
         run: |
