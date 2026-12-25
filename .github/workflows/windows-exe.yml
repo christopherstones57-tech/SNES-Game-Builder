@@ -59,7 +59,7 @@ jobs:
           $g.FillPath($tileBrush, $tile)
           $borderPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(255, 214, 107), 34)
           $g.DrawPath($borderPen, $tile)
-          $outer = @(
+          [System.Drawing.Point[]]$outer = @(
             (New-Object System.Drawing.Point(512, 232)),
             (New-Object System.Drawing.Point(792, 512)),
             (New-Object System.Drawing.Point(512, 792)),
@@ -69,7 +69,7 @@ jobs:
           $darkPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(48, 27, 0), 40)
           $g.FillPolygon($gold, $outer)
           $g.DrawPolygon($darkPen, $outer)
-          $inner = @(
+          [System.Drawing.Point[]]$inner = @(
             (New-Object System.Drawing.Point(512, 356)),
             (New-Object System.Drawing.Point(668, 512)),
             (New-Object System.Drawing.Point(512, 668)),
@@ -79,7 +79,7 @@ jobs:
           $g.FillPolygon($navy, $inner)
           $innerGold = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(255, 207, 74), 26)
           $g.DrawPolygon($innerGold, $inner)
-          $center = @(
+          [System.Drawing.Point[]]$center = @(
             (New-Object System.Drawing.Point(512, 464)),
             (New-Object System.Drawing.Point(560, 512)),
             (New-Object System.Drawing.Point(512, 560)),
