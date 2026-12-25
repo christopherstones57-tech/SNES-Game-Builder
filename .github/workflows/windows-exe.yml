@@ -120,8 +120,21 @@ jobs:
         shell: pwsh
         run: |
           if (-not (Test-Path out)) { New-Item -ItemType Directory -Path out | Out-Null }
-          Compress-Archive -Path index.html,css,js -DestinationPath out/SNES-Game-Builder-Browser.zip -Force
-          Write-Host "Size: $((Get-Item out/SNES-Game-Builder-Browser.zip).Length) bytes"
+          Add-Type -AssemblyName System.IO.Compression
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zipPath = Join-Path $PWD 'out/SNES-Game-Builder-Browser.zip'
+          if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+          $zip = [System.IO.Compression.ZipFile]::Open($zipPath, 'Create')
+          try {
+            $files = @('index.html', 'css/style.css', 'js/app.js', 'js/audio.js', 'js/data.js', 'js/game.js', 'js/rom.js', 'js/sprites.js', 'js/studio.js', 'js/tiles.js')
+            foreach ($rel in $files) {
+              $full = Join-Path $PWD ($rel -replace '/', [IO.Path]::DirectorySeparatorChar)
+              [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $full, $rel) | Out-Null
+            }
+          } finally {
+            $zip.Dispose()
+          }
+          Write-Host "Size: $((Get-Item $zipPath).Length) bytes"
 
       - name: Upload the exe artifact
         uses: actions/upload-artifact@v4
