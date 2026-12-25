@@ -283,7 +283,7 @@
 <!-- ================= PLAY OVERLAY ================= -->
 <div id="gameOverlay" class="game-overlay hidden" aria-hidden="true">
   <div class="game-topbar">
-    <div class="game-title"><span class="badge">PLAY TEST</span> <span id="gameTitleLabel">Adventure</span></div>
+    <div class="game-title"><span class="badge">PLAY TEST</span> <span id="gameTitleLabel">Adventure</span> <span id="gamePadStatus" class="pad-status hidden" aria-live="polite"></span></div>
     <div class="game-top-actions">
       <button id="gameRestartBtn" class="btn btn-small">↻ Restart</button>
       <button id="gameMuteBtn" class="btn btn-small">🔊 Sound On</button>
@@ -313,9 +313,9 @@
       <div class="dpad-knob" id="dpadKnob"></div>
     </div>
     <div class="game-legend">
-      <div><kbd>WASD</kbd> / <kbd>Arrows</kbd> move</div>
-      <div><kbd>Z</kbd> / <kbd>J</kbd> sword & talk · <kbd>X</kbd> / <kbd>K</kbd> hold shield</div>
-      <div><kbd>M</kbd> world map · talk to NPCs for clues</div>
+      <div><kbd>WASD</kbd> / <kbd>Arrows</kbd> move · <kbd>Z</kbd> / <kbd>J</kbd> sword &amp; talk · <kbd>X</kbd> / <kbd>K</kbd> hold shield · <kbd>M</kbd> map</div>
+      <div><kbd>🎮 Gamepad</kbd> Stick or D-pad move · A sword/talk · B shield/cancel · Y / Select / Start map</div>
+      <div>Talk to NPCs for clues · hold the shield to block attacks from the front</div>
     </div>
     <div class="action-buttons">
       <button id="btnMap" class="round-btn map-btn" aria-label="World map">M<span>Map</span></button>

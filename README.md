@@ -16,13 +16,16 @@ A complete browser-based game maker for top-down 16-bit action adventures. Every
 
 ## Controls
 
-| Action | Keyboard | Touch |
-| --- | --- | --- |
-| Move | Arrow keys / WASD | Drag the on-screen D-pad |
-| Sword / Talk | Z, J, Space or Enter | **A** button |
-| Shield (hold) | X, K or Shift | **B** button (hold) |
-| World map | M or Tab | **MAP** button |
-| Close map | M / Esc | **MAP** or **A** |
+| Action | Keyboard | Touch | Gamepad (standard mapping) |
+| --- | --- | --- | --- |
+| Move | Arrow keys / WASD | Drag the on-screen D-pad | Left stick (analog) or D-pad |
+| Sword / Talk | Z, J, Space or Enter | **A** button | **A** (bottom face button) |
+| Shield (hold) | X, K or Shift | **B** button (hold) | **B**, **X**, bumpers or triggers |
+| World map | M or Tab | **MAP** button | **Y**, Select or Start |
+| Close map | M / Esc | **MAP** or **A** | **B** or **A** |
+| Dialogue / retry | Z / A | **A** | **A** advances; **B** cancels dialogue |
+
+Gamepads are detected automatically when a button is pressed in **Play Test**; the connected controller's name appears in the game top bar. The Windows desktop build uses the same WebView2 Gamepad API support as the browser version.
 
 ## Files
 

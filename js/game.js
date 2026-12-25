@@ -20,7 +20,8 @@
     activeBoss: null, dialogue: null, mapOpen: false, dead: false, msgOpen: false,
     visited: new Set(), defeatedBosses: new Set(), pendingMusicResume: false,
     keyHeld: new Set(), touchHeld: new Set(), touchDir: { x: 0, y: 0 },
-    input: { attackQueued: false, mapQueued: false },
+    pad: { connected: false, id: '', x: 0, y: 0, shield: false, sword: false, map: false, back: false, prevSword: false, prevMap: false, prevBack: false },
+    input: { attackQueued: false, mapQueued: false, cancelQueued: false },
     uidCounter: 0, _msgCallbacks: null, _bound: false, _dpadPointer: null, _btnPressed: new Set()
   };
   const Game = SGB.Game = { open, close, _state: G };
@@ -671,6 +672,16 @@
         sfx(G.mapOpen ? 'map_open' : 'menu');
       }
     }
+    if (G.input.cancelQueued) {
+      G.input.cancelQueued = false;
+      if (G.mapOpen) { G.mapOpen = false; sfx('menu'); }
+      else if (G.dialogue) {
+        const dlg = G.dialogue;
+        G.dialogue = null;
+        sfx('menu');
+        if (dlg.onClose) { try { dlg.onClose(); } catch (err) { /* ignore */ } }
+      }
+    }
     if (G.mapOpen) {
       if (G.input.attackQueued) { G.input.attackQueued = false; G.mapOpen = false; sfx('menu'); }
       return;
@@ -691,22 +702,34 @@
     p.attackCooldown = Math.max(0, p.attackCooldown - dt);
     if (p.attackTimer > 0) p.attackTimer = Math.max(0, p.attackTimer - dt);
 
-    // held direction and shield
+    // held direction and shield (keyboard, touch and gamepad)
     const up = G.keyHeld.has('up') || G.touchDir.y < 0 || G.touchHeld.has('up');
     const down = G.keyHeld.has('down') || G.touchDir.y > 0 || G.touchHeld.has('down');
     const left = G.keyHeld.has('left') || G.touchDir.x < 0 || G.touchHeld.has('left');
     const right = G.keyHeld.has('right') || G.touchDir.x > 0 || G.touchHeld.has('right');
-    const shieldHeld = G.keyHeld.has('shield') || G.touchHeld.has('shield');
+    const shieldHeld = G.keyHeld.has('shield') || G.touchHeld.has('shield') || G.pad.shield;
     p.shield = shieldHeld && p.attackTimer <= 0 && !G.dialogue;
 
     let dx = (right ? 1 : 0) - (left ? 1 : 0);
     let dy = (down ? 1 : 0) - (up ? 1 : 0);
+    let moveX = 0, moveY = 0;
+    const padX = G.pad.x, padY = G.pad.y;
     if (dx !== 0 || dy !== 0) {
-      const len = Math.hypot(dx, dy); dx /= len; dy /= len;
-      p.moving = true;
-      p.animTime += dt * 10;
+      const len = Math.hypot(dx, dy) || 1;
+      moveX = dx / len; moveY = dy / len;
       if (dx !== 0) p.dir = dx > 0 ? 'right' : 'left';
       else p.dir = dy > 0 ? 'down' : 'up';
+    } else if (Math.abs(padX) > 0.01 || Math.abs(padY) > 0.01) {
+      // analog stick / d-pad from a standard-mapping gamepad
+      moveX = padX; moveY = padY;
+      const ax = Math.abs(padX), ay = Math.abs(padY);
+      if (ax > ay * 1.15 && ax > 0.3) p.dir = padX > 0 ? 'right' : 'left';
+      else if (ay > 0.3) p.dir = padY > 0 ? 'down' : 'up';
+    }
+    if (moveX !== 0 || moveY !== 0) {
+      p.moving = true;
+      const strength = Math.max(0.55, Math.min(1, Math.hypot(moveX, moveY)));
+      p.animTime += dt * 10 * strength;
     } else {
       p.moving = false;
       p.animTime = 0;
@@ -722,8 +745,8 @@
 
     const baseSpeed = p.shield ? 0.82 : (p.attackTimer > 0 ? 0.95 : 1.45);
     const speed = baseSpeed * k;
-    if (dx !== 0) { if (!playerCollides(p.x + dx * speed, p.y)) p.x += dx * speed; }
-    if (dy !== 0) { if (!playerCollides(p.x, p.y + dy * speed)) p.y += dy * speed; }
+    if (moveX !== 0) { if (!playerCollides(p.x + moveX * speed, p.y)) p.x += moveX * speed; }
+    if (moveY !== 0) { if (!playerCollides(p.x, p.y + moveY * speed)) p.y += moveY * speed; }
 
     // section transitions when the hero's centre crosses a playfield edge
     const pcx = p.x + 8, pcy = p.y + 8;
@@ -1193,10 +1216,105 @@
     G.projectiles = []; G.pickups = []; G.particles = [];
     G.visited = new Set(); G.defeatedBosses = new Set();
     G.player = newPlayer();
-    G.input.attackQueued = false; G.input.mapQueued = false;
+    G.input.attackQueued = false; G.input.mapQueued = false; G.input.cancelQueued = false;
     G.keyHeld.clear(); G.touchHeld.clear(); G.touchDir = { x: 0, y: 0 }; resetDpadVisual();
+    resetPadRuntime(false);
     if (!Object.keys(G.project.sections).length) return false;
     return placePlayerAtStart(fullReset);
+  }
+
+  /* ------------------------------------------------------------- gamepad */
+  function shortPadName(id) {
+    let s = String(id || 'Gamepad')
+      .replace(/\(.*?\)/g, ' ')
+      .replace(/vendor:\s*[0-9a-f]+/ig, ' ')
+      .replace(/product:\s*[0-9a-f]+/ig, ' ')
+      .replace(/\s+/g, ' ').trim();
+    if (!s) s = 'Gamepad';
+    return s.length > 26 ? s.slice(0, 25) + '…' : s;
+  }
+  function updatePadStatus(pad) {
+    const el = $('gamePadStatus');
+    if (!el) return;
+    if (pad) {
+      el.textContent = '🎮 ' + shortPadName(pad.id);
+      el.classList.remove('hidden');
+    } else {
+      el.classList.add('hidden');
+      el.textContent = '';
+    }
+  }
+  function resetPadRuntime(clearConnection) {
+    const p = G.pad;
+    p.x = 0; p.y = 0; p.shield = false; p.sword = false; p.map = false; p.back = false;
+    p.prevSword = false; p.prevMap = false; p.prevBack = false;
+    if (clearConnection) { p.connected = false; p.id = ''; updatePadStatus(null); }
+  }
+  function pollGamepads() {
+    if (!G.running) return;
+    const p = G.pad;
+    let pad = null;
+    try {
+      const list = navigator.getGamepads ? navigator.getGamepads() : null;
+      if (list) {
+        for (let i = 0; i < list.length; i++) {
+          const cand = list[i];
+          if (cand && cand.connected) { pad = cand; break; }
+        }
+      }
+    } catch (err) { pad = null; }
+    if (!pad) {
+      if (p.connected) {
+        p.connected = false; p.id = ''; p.x = 0; p.y = 0; p.shield = false; p.sword = p.map = p.back = false;
+        p.prevSword = p.prevMap = p.prevBack = false;
+        updatePadStatus(null);
+        if (SGB.App && SGB.App.toast) SGB.App.toast('🎮 Gamepad disconnected', 1800);
+      }
+      return;
+    }
+    const btn = (i) => {
+      const b = pad.buttons && pad.buttons[i];
+      return !!(b && (b.pressed || (typeof b.value === 'number' && b.value > 0.5)));
+    };
+    const newId = pad.id || 'Gamepad';
+    if (!p.connected || p.id !== newId) {
+      p.connected = true; p.id = newId;
+      updatePadStatus(pad);
+      if (SGB.App && SGB.App.toast) SGB.App.toast('🎮 Gamepad connected: ' + shortPadName(newId) + ' — A sword/talk · B shield/cancel · Start map', 3600);
+    }
+    // Movement: left analog stick (with dead zone) or d-pad.
+    let ax = 0, ay = 0;
+    if (pad.axes && pad.axes.length) {
+      const rawX = +pad.axes[0] || 0, rawY = +pad.axes[1] || 0;
+      if (Math.hypot(rawX, rawY) >= 0.26) { ax = rawX; ay = rawY; }
+    }
+    let ddx = 0, ddy = 0;
+    if (btn(14)) ddx = -1; else if (btn(15)) ddx = 1;
+    if (btn(12)) ddy = -1; else if (btn(13)) ddy = 1;
+    if (ddx !== 0 || ddy !== 0) { ax = ddx; ay = ddy; }
+    const am = Math.hypot(ax, ay);
+    if (am > 1) { ax /= am; ay /= am; }
+    if (Math.abs(ax) < 0.02) ax = 0;
+    if (Math.abs(ay) < 0.02) ay = 0;
+    p.x = ax; p.y = ay;
+    // Standard mapping: A(0) sword/talk, B(1)/X(2)/bumpers/triggers shield, Y(3)/Select(8)/Start(9) map.
+    const sword = btn(0);
+    const shield = btn(1) || btn(2) || btn(4) || btn(5) || btn(6) || btn(7);
+    const map = btn(9) || btn(8) || btn(3);
+    const back = btn(1);
+    p.shield = shield; p.sword = sword; p.map = map; p.back = back;
+    const swordEdge = sword && !p.prevSword;
+    const mapEdge = map && !p.prevMap;
+    const backEdge = back && !p.prevBack;
+    p.prevSword = sword; p.prevMap = map; p.prevBack = back;
+    // A / B can confirm or cancel the death / victory overlay.
+    if (G.msgOpen && G._msgCallbacks) {
+      if (swordEdge && G._msgCallbacks.primary) { G._msgCallbacks.primary(); return; }
+      if (backEdge && G._msgCallbacks.secondary) { G._msgCallbacks.secondary(); return; }
+    }
+    if (swordEdge) G.input.attackQueued = true;
+    if (backEdge && (G.mapOpen || G.dialogue)) G.input.cancelQueued = true;
+    if (mapEdge) G.input.mapQueued = true;
   }
 
   function loop(ts) {
@@ -1206,6 +1324,8 @@
     const dt = Math.min(0.034, Math.max(0.001, (now - G.lastTs) / 1000));
     G.lastTs = now;
     G.time += dt;
+    try { pollGamepads(); } catch (err) { console.error('Gamepad poll error', err); }
+    if (!G.running) return;
     try { updateWorld(dt); } catch (err) { console.error('Game update error', err); }
     try { render(); } catch (err) { console.error('Game render error', err); }
     G.raf = requestAnimationFrame(loop);
@@ -1380,8 +1500,9 @@
     G.defeatedBosses = new Set();
     G.visited = new Set();
     G.player = newPlayer();
-    G.input.attackQueued = false; G.input.mapQueued = false;
+    G.input.attackQueued = false; G.input.mapQueued = false; G.input.cancelQueued = false;
     G.keyHeld.clear(); G.touchHeld.clear(); setTouchDirs(0, 0);
+    resetPadRuntime(true);
     if (!startRun(false)) {
       // should not happen because sections exist, but guard anyway
     }
@@ -1401,6 +1522,7 @@
     Au.stopTune();
     Au.onStep = null;
     G.keyHeld.clear(); G.touchHeld.clear(); setTouchDirs(0, 0);
+    resetPadRuntime(true);
     hideOverlayMsg();
     G.dialogue = null; G.mapOpen = false;
     $('gameOverlay').classList.add('hidden');

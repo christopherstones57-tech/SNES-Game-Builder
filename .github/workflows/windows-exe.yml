@@ -164,10 +164,12 @@ jobs:
       - name: Publish the GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0
-          name: SNES Game Builder v1.0.0
+          tag_name: v1.1.0
+          name: SNES Game Builder v1.1.0
           body: |
             SNES Game Builder — a Zelda-style adventure game maker with a block editor, custom block studio, 16×16 4-frame pixel sprites, clue-giving NPCs, sword and shooter enemies, multi-hit bosses, SFX studio, multi-tune tracker, visited-areas map and .sfc ROM export.
+
+            **New in v1.1.0:** Gamepad / joypad support in Play Test — analog stick or D-pad movement, A for sword and talk, B/X/shoulders for shield, Y/Select/Start for the world map, and A/B to confirm or cancel dialogue and retry screens. Connected controllers show up in the game top bar.
 
             Downloads:
             - **Windows exe** — portable desktop build (Tauri / WebView2, 64-bit Windows 10/11).

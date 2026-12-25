@@ -1,7 +1,7 @@
 {
   "name": "snes-game-builder-desktop",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Windows desktop wrapper for SNES Game Builder",
   "scripts": {
     "tauri": "tauri",
