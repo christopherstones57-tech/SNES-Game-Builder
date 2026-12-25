@@ -1,0 +1,165 @@
+name: Release builds (Windows exe + browser)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+
+      - name: Copy the web app into the desktop app
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path desktop/app | Out-Null
+          Copy-Item index.html desktop/app/index.html -Force
+          Copy-Item css desktop/app/css -Recurse -Force
+          Copy-Item js desktop/app/js -Recurse -Force
+
+      - name: Draw the app icon
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          function New-RoundRect([single]$x, [single]$y, [single]$w, [single]$h, [single]$r) {
+            $p = New-Object System.Drawing.Drawing2D.GraphicsPath
+            $d = $r * 2
+            $p.AddArc($x, $y, $d, $d, 180, 90)
+            $p.AddArc($x + $w - $d, $y, $d, $d, 270, 90)
+            $p.AddArc($x + $w - $d, $y + $h - $d, $d, $d, 0, 90)
+            $p.AddArc($x, $y + $h - $d, $d, $d, 90, 90)
+            $p.CloseFigure()
+            return $p
+          }
+          $bmp = New-Object System.Drawing.Bitmap(1024, 1024)
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+          $g.Clear([System.Drawing.Color]::FromArgb(20, 17, 42))
+          $tile = New-RoundRect -x 132 -y 132 -w 760 -h 760 -r 170
+          $tileBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+            (New-Object System.Drawing.Point(150, 150)),
+            (New-Object System.Drawing.Point(880, 880)),
+            [System.Drawing.Color]::FromArgb(123, 77, 255),
+            [System.Drawing.Color]::FromArgb(255, 79, 135))
+          $g.FillPath($tileBrush, $tile)
+          $borderPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(255, 214, 107), 34)
+          $g.DrawPath($borderPen, $tile)
+          $outer = @(
+            (New-Object System.Drawing.Point(512, 232)),
+            (New-Object System.Drawing.Point(792, 512)),
+            (New-Object System.Drawing.Point(512, 792)),
+            (New-Object System.Drawing.Point(232, 512))
+          )
+          $gold = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 224, 122))
+          $darkPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(48, 27, 0), 40)
+          $g.FillPolygon($gold, $outer)
+          $g.DrawPolygon($darkPen, $outer)
+          $inner = @(
+            (New-Object System.Drawing.Point(512, 356)),
+            (New-Object System.Drawing.Point(668, 512)),
+            (New-Object System.Drawing.Point(512, 668)),
+            (New-Object System.Drawing.Point(356, 512))
+          )
+          $navy = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(24, 19, 52))
+          $g.FillPolygon($navy, $inner)
+          $innerGold = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(255, 207, 74), 26)
+          $g.DrawPolygon($innerGold, $inner)
+          $center = @(
+            (New-Object System.Drawing.Point(512, 464)),
+            (New-Object System.Drawing.Point(560, 512)),
+            (New-Object System.Drawing.Point(512, 560)),
+            (New-Object System.Drawing.Point(464, 512))
+          )
+          $g.FillPolygon($gold, $center)
+          $star = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 255, 255))
+          $g.FillEllipse($star, 244, 208, 46, 46)
+          $bmp.Save("$PWD/desktop/icon-source.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          $g.Dispose()
+          $bmp.Dispose()
+
+      - name: Install the Tauri CLI
+        working-directory: desktop
+        run: npm install
+
+      - name: Generate desktop icons
+        working-directory: desktop
+        run: npx tauri icon icon-source.png
+
+      - name: Build the Windows exe
+        working-directory: desktop
+        run: npx tauri build --no-bundle
+
+      - name: Collect the exe
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          $candidates = Get-ChildItem desktop/src-tauri/target/release -Filter *.exe -File
+          $exe = $candidates | Where-Object { $_.Name -match 'snes' } | Select-Object -First 1
+          if (-not $exe) { $exe = $candidates | Select-Object -First 1 }
+          if (-not $exe) { throw 'Tauri did not produce an exe' }
+          Write-Host "Using $($exe.FullName)"
+          Copy-Item $exe.FullName out/SNES-Game-Builder-Windows.exe
+          Write-Host "Size: $((Get-Item out/SNES-Game-Builder-Windows.exe).Length) bytes"
+
+      - name: Build the browser (HTML5) zip
+        shell: pwsh
+        run: |
+          if (-not (Test-Path out)) { New-Item -ItemType Directory -Path out | Out-Null }
+          Compress-Archive -Path index.html,css,js -DestinationPath out/SNES-Game-Builder-Browser.zip -Force
+          Write-Host "Size: $((Get-Item out/SNES-Game-Builder-Browser.zip).Length) bytes"
+
+      - name: Upload the exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SNES-Game-Builder-Windows
+          path: out/SNES-Game-Builder-Windows.exe
+          if-no-files-found: error
+
+      - name: Upload the browser build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SNES-Game-Builder-Browser
+          path: out/SNES-Game-Builder-Browser.zip
+          if-no-files-found: error
+
+      - name: Publish the downloads branch (raw.githubusercontent.com serves with CORS)
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          exe_blob=$(git hash-object -w out/SNES-Game-Builder-Windows.exe)
+          zip_blob=$(git hash-object -w out/SNES-Game-Builder-Browser.zip)
+          tree=$(printf '100644 blob %s\tSNES-Game-Builder-Browser.zip\n100644 blob %s\tSNES-Game-Builder-Windows.exe\n' "$zip_blob" "$exe_blob" | git mktree)
+          commit=$(printf 'Windows exe and browser build\n' | git commit-tree "$tree")
+          git push --force origin "${commit}:refs/heads/dist"
+
+      - name: Publish the GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: SNES Game Builder v1.0.0
+          body: |
+            SNES Game Builder — a Zelda-style adventure game maker with a block editor, custom block studio, 16×16 4-frame pixel sprites, clue-giving NPCs, sword and shooter enemies, multi-hit bosses, SFX studio, multi-tune tracker, visited-areas map and .sfc ROM export.
+
+            Downloads:
+            - **Windows exe** — portable desktop build (Tauri / WebView2, 64-bit Windows 10/11).
+            - **Browser build (HTML5 zip)** — extract and open index.html, or upload to any static host.
+          files: |
+            out/SNES-Game-Builder-Windows.exe
+            out/SNES-Game-Builder-Browser.zip
+          make_latest: true

@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14112a">
+<title>SNES Game Builder — Zelda-style Adventure Maker</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true"><span></span></div>
+      <div class="brand-text">
+        <strong>SNES Game Builder</strong>
+        <span>Zelda-style adventure maker</span>
+      </div>
+    </div>
+    <label class="project-title-wrap">
+      <span>PROJECT</span>
+      <input id="projectTitle" type="text" maxlength="40" spellcheck="false" autocomplete="off" aria-label="Project title">
+      <small id="saveState" class="save-state">Loading…</small>
+    </label>
+    <div class="top-actions">
+      <button id="playBtn" class="btn btn-play" title="Build and play your game">▶ Play Test</button>
+      <button id="saveBtn" class="btn btn-save" title="Save the project on this device">Save Project So Far</button>
+      <button id="romBtn" class="btn btn-rom" title="Export a SNES ROM file (.sfc)">Export ROM (.sfc)</button>
+      <div class="menu-wrap">
+        <button id="projectMenuBtn" class="btn btn-icon" aria-haspopup="true" aria-expanded="false">Project ▾</button>
+        <div id="projectMenu" class="menu hidden" role="menu">
+          <button data-menu="download" role="menuitem">Download Backup (.json)</button>
+          <button data-menu="import" role="menuitem">Import Backup (.json)</button>
+          <button data-menu="demo" role="menuitem">Load Demo Adventure</button>
+          <button data-menu="new" role="menuitem">New Empty Project</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <nav class="tabs" id="tabBar" aria-label="Studio sections">
+    <button class="tab active" data-tab="build">🗺️ Build</button>
+    <button class="tab" data-tab="blocks">🧱 Blocks</button>
+    <button class="tab" data-tab="sprites">🧝 Sprites</button>
+    <button class="tab" data-tab="sfx">🔊 SFX</button>
+    <button class="tab" data-tab="music">🎵 Music</button>
+    <div class="tab-spacer"></div>
+    <div class="tab-tip">Works on this device · <span id="worldBadge">0 sections</span></div>
+  </nav>
+
+  <main id="main">
+    <!-- ================= BUILD ================= -->
+    <section id="tab-build" class="tab-panel active" aria-label="Level builder">
+      <div class="build-layout">
+        <aside class="panel side-left">
+          <div class="panel-head">
+            <h2>World Map</h2>
+            <span class="pill" id="worldStats">8×4</span>
+          </div>
+          <p class="micro-help">Pick a square to edit it. Empty squares create a new section.</p>
+          <div id="worldGrid" class="world-grid"></div>
+          <div class="world-legend">
+            <span><i class="dot built"></i>Built</span>
+            <span><i class="dot hero"></i>Start</span>
+            <span><i class="dot empty"></i>Empty</span>
+          </div>
+          <div class="panel-head inspector-head">
+            <h2>Inspector</h2>
+            <span class="pill" id="inspectorTag">Section</span>
+          </div>
+          <div id="inspector" class="inspector"></div>
+        </aside>
+
+        <section class="stage">
+          <div class="toolbar" id="toolbar">
+            <div class="tool-group" role="group" aria-label="Editing tools">
+              <button class="tool-btn active" data-tool="inspect" title="Inspect / select entities">🔎 Inspect</button>
+              <button class="tool-btn" data-tool="paint" title="Paint blocks">🖌️ Paint</button>
+              <button class="tool-btn" data-tool="fill" title="Flood fill area">🪣 Fill</button>
+              <button class="tool-btn" data-tool="erase" title="Erase to grass">🧽 Erase</button>
+              <button class="tool-btn" data-tool="pick" title="Pick a block from the map">💧 Pick</button>
+            </div>
+            <div class="tool-group" role="group" aria-label="Place entities">
+              <span class="tool-label">Place:</span>
+              <button class="tool-btn entity-tool" data-entity="start" title="Set hero starting point">⭐ Start</button>
+              <button class="tool-btn entity-tool" data-entity="npc" title="Place a clue-giving NPC">💬 NPC</button>
+              <button class="tool-btn entity-tool" data-entity="sword" title="Place a sword enemy">🗡️ Sword Foe</button>
+              <button class="tool-btn entity-tool" data-entity="shooter" title="Place a shooting enemy">🏹 Shooter</button>
+              <button class="tool-btn entity-tool" data-entity="boss" title="Place a boss">👹 Boss</button>
+            </div>
+            <label class="check grid-toggle"><input type="checkbox" id="gridToggle" checked> Grid</label>
+          </div>
+          <div class="canvas-shell" id="canvasShell">
+            <canvas id="editorCanvas" width="256" height="192" aria-label="Level editor canvas"></canvas>
+          </div>
+          <div class="stage-status">
+            <span id="hoverInfo">Ready</span>
+            <span id="toolHint">Pick a block or entity tool to start building.</span>
+          </div>
+        </section>
+
+        <aside class="panel side-right">
+          <div class="panel-head">
+            <h2>Block Palette</h2>
+            <span class="pill" id="blockCount">0</span>
+          </div>
+          <input id="blockSearch" class="search-input" type="search" placeholder="Search blocks…" autocomplete="off" aria-label="Search blocks">
+          <div id="paletteCats" class="chips"></div>
+          <div id="paletteGrid" class="palette-grid"></div>
+          <div id="blockInfo" class="block-info"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ================= BLOCKS ================= -->
+    <section id="tab-blocks" class="tab-panel" aria-label="Custom block studio">
+      <div class="studio-layout">
+        <aside class="panel slots-panel">
+          <div class="panel-head">
+            <h2>Custom Block Slots</h2>
+            <span class="pill" id="customSlotsCount">0 / 32</span>
+          </div>
+          <p class="micro-help">32 empty slots ready for your own 16×16 blocks. Create one, give it behaviour, then paint it into any level.</p>
+          <div id="customSlotGrid" class="slot-grid"></div>
+        </aside>
+        <section class="panel custom-editor-panel">
+          <div id="customEditorEmpty" class="empty-state">
+            <div class="empty-icon">🧱</div>
+            <h3>Design your own blocks</h3>
+            <p>Select an empty slot on the left to open the block designer. Give it a name, choose its colours, draw a 16×16 pattern, and decide whether it is solid, hazardous, liquid or animated.</p>
+            <p class="muted">Your finished blocks appear instantly in the Build tab palette under <strong>Custom</strong>.</p>
+          </div>
+          <div id="customEditorBody" class="custom-editor-body hidden">
+            <div class="ce-head">
+              <div>
+                <span class="eyebrow" id="ceSlotLabel">SLOT 1</span>
+                <h3 id="ceTitle">Custom Block</h3>
+              </div>
+              <span class="pill" id="ceStatus">Empty slot</span>
+            </div>
+            <div class="ce-toprow">
+              <label class="field grow">
+                <span>Block name</span>
+                <input id="ceName" type="text" maxlength="28" placeholder="e.g. Crystal Wall">
+              </label>
+              <div class="behavior-grid">
+                <label class="switch-row"><input type="checkbox" id="ceSolid"><span>Solid<br><small>Blocks walking & shots</small></span></label>
+                <label class="switch-row"><input type="checkbox" id="ceHazard"><span>Hazard<br><small>Hurts on touch</small></span></label>
+                <label class="switch-row"><input type="checkbox" id="ceLiquid"><span>Liquid<br><small>Watery impassable</small></span></label>
+                <label class="switch-row"><input type="checkbox" id="ceAnimated"><span>Animated<br><small>Shimmers in game</small></span></label>
+              </div>
+            </div>
+            <div class="ce-work">
+              <div class="ce-paint">
+                <div class="ce-paint-head">
+                  <div class="ce-palette" id="cePalette" aria-label="Paint colours"></div>
+                  <div class="ce-tools">
+                    <button class="btn btn-small active" data-ce-tool="brush" title="Paint pixels">Brush</button>
+                    <button class="btn btn-small" data-ce-tool="fill" title="Fill connected pixels">Fill</button>
+                    <button class="btn btn-small" data-ce-tool="eraser" title="Erase to transparent">Eraser</button>
+                    <button class="btn btn-small" data-ce-tool="mirror" title="Mirror left and right">Mirror</button>
+                  </div>
+                </div>
+                <div class="ce-canvas-shell">
+                  <canvas id="ceCanvas" width="384" height="384" aria-label="16 by 16 pixel paint grid"></canvas>
+                </div>
+                <div class="ce-starters">
+                  <span>Templates:</span>
+                  <button class="btn btn-small" data-ce-template="brick">Brick</button>
+                  <button class="btn btn-small" data-ce-template="stone">Stone</button>
+                  <button class="btn btn-small" data-ce-template="grass">Grass</button>
+                  <button class="btn btn-small" data-ce-template="water">Water</button>
+                  <button class="btn btn-small" data-ce-template="crystal">Crystal</button>
+                  <button class="btn btn-small" data-ce-template="clear">Clear</button>
+                </div>
+              </div>
+              <div class="ce-preview">
+                <div class="ce-preview-label">In-level preview</div>
+                <div class="ce-preview-stage">
+                  <canvas id="cePreview" width="192" height="144"></canvas>
+                </div>
+                <div id="ceBehaviorSummary" class="ce-summary"></div>
+                <div class="ce-actions">
+                  <button id="ceSaveBtn" class="btn btn-save">Save Custom Block</button>
+                  <button id="ceUseBtn" class="btn btn-small">Use in Level Editor →</button>
+                  <button id="ceClearSlotBtn" class="btn btn-small btn-danger">Empty Slot</button>
+                </div>
+                <p class="muted small">Tip: paint with the colour swatches, then press Save. You can come back and edit this slot any time.</p>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <!-- ================= SPRITES ================= -->
+    <section id="tab-sprites" class="tab-panel" aria-label="Sprite sheets">
+      <div class="section-intro">
+        <div>
+          <h2>16×16 Sprite Sheets</h2>
+          <p>Every hero, NPC, enemy and boss is drawn from crisp 16×16 pixel grids. The hero and every enemy have a hand-made <strong>4-frame animation cycle</strong>; bosses use the same 16×16 grid and appear at 2× size as towering foes that take several hits to defeat.</p>
+        </div>
+        <div class="intro-pill">4 frames · 16×16 px · 4-direction hero</div>
+      </div>
+      <div id="spriteGallery" class="sprite-gallery"></div>
+    </section>
+
+    <!-- ================= SFX ================= -->
+    <section id="tab-sfx" class="tab-panel" aria-label="Sound effect studio">
+      <div class="section-intro">
+        <div>
+          <h2>Sound Effect Studio</h2>
+          <p>Every action in your game calls a sound effect. Tweak the waveform, pitch sweep, length and volume, then press <strong>Test</strong> to hear it. Effects are saved with your project.</p>
+        </div>
+        <div class="intro-pill">15 built-in effects</div>
+      </div>
+      <div id="sfxList" class="sfx-list"></div>
+    </section>
+
+    <!-- ================= MUSIC ================= -->
+    <section id="tab-music" class="tab-panel" aria-label="Music studio">
+      <div class="music-layout">
+        <aside class="panel tune-list-panel">
+          <div class="panel-head">
+            <h2>Tunes</h2>
+            <button id="newTuneBtn" class="btn btn-small btn-play">+ New Tune</button>
+          </div>
+          <p class="micro-help">Make as many tunes as you like, then assign them to different sections of the map from the Build tab.</p>
+          <div id="tuneList" class="tune-list"></div>
+        </aside>
+        <section class="panel tune-editor-panel">
+          <div class="tune-head">
+            <label class="field grow">
+              <span>Tune name</span>
+              <input id="tuneName" type="text" maxlength="32" placeholder="Tune name">
+            </label>
+            <div class="tune-actions">
+              <button id="tunePlayBtn" class="btn btn-play">▶ Play Tune</button>
+              <button id="tuneDuplicateBtn" class="btn btn-small">Duplicate</button>
+              <button id="tuneDeleteBtn" class="btn btn-small btn-danger">Delete</button>
+            </div>
+          </div>
+          <div class="tune-controls">
+            <label class="field small-field"><span>Tempo <b id="tuneBpmLabel">120</b> BPM</span><input id="tuneBpm" type="range" min="60" max="200" step="1" value="120"></label>
+            <label class="field small-field"><span>Pattern length</span>
+              <select id="tuneSteps"><option value="16">16 steps (1 bar)</option><option value="32">32 steps (2 bars)</option></select>
+            </label>
+            <label class="field small-field"><span>Channel wave</span>
+              <select id="tuneWave">
+                <option value="pulse">Pulse 25% (classic SNES lead)</option>
+                <option value="pulse12">Pulse 12.5% (thin lead)</option>
+                <option value="square">Square 50%</option>
+                <option value="triangle">Triangle (soft)</option>
+                <option value="sawtooth">Sawtooth</option>
+                <option value="sine">Sine</option>
+                <option value="noise" disabled>Noise (drums only)</option>
+              </select>
+            </label>
+            <label class="field small-field"><span>Channel volume <b id="tuneVolLabel">70</b>%</span><input id="tuneVol" type="range" min="0" max="100" step="1" value="70"></label>
+          </div>
+          <div id="tuneAssignments" class="tune-assignments"></div>
+          <div class="tracker-wrap">
+            <div class="tracker-head">
+              <h3>Tracker</h3>
+              <span class="muted small">Pick a cell, then tap a note below. The cursor moves right automatically.</span>
+            </div>
+            <div id="trackerGrid" class="tracker-grid"></div>
+          </div>
+          <div class="note-palette-wrap">
+            <div class="tracker-head">
+              <h3 id="notePaletteTitle">Note Palette</h3>
+              <button id="tuneClearBtn" class="btn btn-small">Clear Channel</button>
+            </div>
+            <div id="notePalette" class="note-palette"></div>
+          </div>
+          <p id="tuneHint" class="muted small">Lead and bass use named notes. Drums use Kick, Snare, Hat and Crash hits.</p>
+        </section>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- ================= PLAY OVERLAY ================= -->
+<div id="gameOverlay" class="game-overlay hidden" aria-hidden="true">
+  <div class="game-topbar">
+    <div class="game-title"><span class="badge">PLAY TEST</span> <span id="gameTitleLabel">Adventure</span></div>
+    <div class="game-top-actions">
+      <button id="gameRestartBtn" class="btn btn-small">↻ Restart</button>
+      <button id="gameMuteBtn" class="btn btn-small">🔊 Sound On</button>
+      <button id="gameCloseBtn" class="btn btn-small btn-play">Back to Builder</button>
+    </div>
+  </div>
+  <div class="game-stage">
+    <div class="game-frame">
+      <canvas id="gameCanvas" width="256" height="224" aria-label="Game play test"></canvas>
+      <div id="gameOverlayMsg" class="game-message hidden">
+        <h3 id="gameMsgTitle">You Fell</h3>
+        <p id="gameMsgText"></p>
+        <div class="game-msg-actions">
+          <button id="gameMsgPrimary" class="btn btn-play">Try Again</button>
+          <button id="gameMsgSecondary" class="btn">Back to Builder</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="game-controls">
+    <div class="dpad" id="dpad" aria-label="Movement pad">
+      <div class="dpad-ring"></div>
+      <span class="dpad-arrow up">▲</span>
+      <span class="dpad-arrow down">▼</span>
+      <span class="dpad-arrow left">◀</span>
+      <span class="dpad-arrow right">▶</span>
+      <div class="dpad-knob" id="dpadKnob"></div>
+    </div>
+    <div class="game-legend">
+      <div><kbd>WASD</kbd> / <kbd>Arrows</kbd> move</div>
+      <div><kbd>Z</kbd> / <kbd>J</kbd> sword & talk · <kbd>X</kbd> / <kbd>K</kbd> hold shield</div>
+      <div><kbd>M</kbd> world map · talk to NPCs for clues</div>
+    </div>
+    <div class="action-buttons">
+      <button id="btnMap" class="round-btn map-btn" aria-label="World map">M<span>Map</span></button>
+      <button id="btnShield" class="round-btn shield-btn" aria-label="Hold shield">B<span>Shield</span></button>
+      <button id="btnAttack" class="round-btn attack-btn" aria-label="Sword or talk">A<span>Sword</span></button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<div id="modalRoot"></div>
+<input type="file" id="fileInput" accept=".json,application/json" hidden>
+
+<script src="js/sprites.js"></script>
+<script src="js/tiles.js"></script>
+<script src="js/data.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/rom.js"></script>
+<script src="js/game.js"></script>
+<script src="js/studio.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
