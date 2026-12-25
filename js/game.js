@@ -18,7 +18,7 @@
     sectionKey: null, section: null, transition: 0,
     player: null, npcs: [], enemies: [], projectiles: [], particles: [], pickups: [],
     activeBoss: null, dialogue: null, mapOpen: false, dead: false, msgOpen: false,
-    visited: new Set(), defeatedBosses: new Set(), pendingMusicResume: false,
+    visited: new Set(), defeatedBosses: new Set(), pendingMusicResume: false, thumbCache: new Map(),
     keyHeld: new Set(), touchHeld: new Set(), touchDir: { x: 0, y: 0 },
     pad: { connected: false, id: '', x: 0, y: 0, shield: false, sword: false, map: false, back: false, prevSword: false, prevMap: false, prevBack: false },
     input: { attackQueued: false, mapQueued: false, cancelQueued: false },
@@ -891,14 +891,99 @@
   }
   function aimAngle(nx, ny) { return Math.atan2(ny, nx); }
 
+  /* Soft elliptical sprite shadows, cached by size. */
+  const softShadowCache = new Map();
+  function getSoftShadow(w, h) {
+    const k = w + 'x' + h;
+    let cv = softShadowCache.get(k);
+    if (cv) return cv;
+    cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    const sg = cv.getContext('2d');
+    const rx = w / 2, ry = h / 2;
+    sg.save();
+    sg.scale(1, ry / rx);
+    const grad = sg.createRadialGradient(rx, rx, 0, rx, rx, rx);
+    grad.addColorStop(0, 'rgba(4,3,14,0.48)');
+    grad.addColorStop(0.55, 'rgba(4,3,14,0.28)');
+    grad.addColorStop(1, 'rgba(4,3,14,0)');
+    sg.fillStyle = grad;
+    sg.fillRect(0, 0, w, rx * 2 + 1);
+    sg.restore();
+    softShadowCache.set(k, cv);
+    return cv;
+  }
+  function drawSoftShadow(g, cx, cy, w, h) {
+    g.drawImage(getSoftShadow(w, h), Math.round(cx - w / 2), Math.round(cy - h / 2));
+  }
+
+  /* Warm wash + gentle vignette that gives the playfield depth. */
+  let lightCv = null;
+  function getLightOverlay() {
+    if (lightCv) return lightCv;
+    lightCv = document.createElement('canvas'); lightCv.width = W; lightCv.height = PH;
+    const lg = lightCv.getContext('2d');
+    const vig = lg.createRadialGradient(W / 2, PH / 2, 58, W / 2, PH / 2, 178);
+    vig.addColorStop(0, 'rgba(6,4,18,0)');
+    vig.addColorStop(0.6, 'rgba(6,4,18,0.05)');
+    vig.addColorStop(1, 'rgba(6,4,18,0.36)');
+    lg.fillStyle = vig; lg.fillRect(0, 0, W, PH);
+    const wash = lg.createLinearGradient(0, 0, W * 0.8, PH * 0.9);
+    wash.addColorStop(0, 'rgba(255,246,206,0.08)');
+    wash.addColorStop(0.45, 'rgba(255,246,206,0.015)');
+    wash.addColorStop(1, 'rgba(8,6,24,0.08)');
+    lg.fillStyle = wash; lg.fillRect(0, 0, W, PH);
+    return lightCv;
+  }
+
+  /* Drifting fireflies / dust motes for a living overworld. */
+  const MOTES = [];
+  (function () {
+    let s = 0x9e3779b9;
+    const rnd = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
+    for (let i = 0; i < 11; i++) {
+      MOTES.push({
+        x: rnd(), y: rnd(), phase: rnd() * Math.PI * 2,
+        sway: 0.5 + rnd() * 0.8, rise: 0.012 + rnd() * 0.022,
+        twinkle: 1.1 + rnd() * 1.8, warm: i % 3 !== 0, big: i % 5 === 0
+      });
+    }
+  })();
+  function drawAmbient(g) {
+    for (const m of MOTES) {
+      const x = m.x * W + Math.sin(G.time * m.sway + m.phase) * 9;
+      const y = (((m.y - G.time * m.rise) % 1) + 1) % 1 * PH;
+      const a = 0.12 + 0.32 * (0.5 + 0.5 * Math.sin(G.time * m.twinkle + m.phase));
+      g.globalAlpha = a;
+      g.fillStyle = m.warm ? '#ffe9a8' : '#bff5ff';
+      const sz = m.big ? 2 : 1;
+      g.fillRect(Math.round(x), Math.round(y), sz, sz);
+    }
+    g.globalAlpha = 1;
+  }
+
+  let hudBgCv = null;
+  function getHudBg() {
+    if (hudBgCv) return hudBgCv;
+    hudBgCv = document.createElement('canvas'); hudBgCv.width = W; hudBgCv.height = HUD;
+    const hg = hudBgCv.getContext('2d');
+    const grad = hg.createLinearGradient(0, 0, 0, HUD);
+    grad.addColorStop(0, '#241d52');
+    grad.addColorStop(0.42, '#15102f');
+    grad.addColorStop(1, '#0b081d');
+    hg.fillStyle = grad; hg.fillRect(0, 0, W, HUD);
+    hg.fillStyle = 'rgba(255,255,255,0.028)';
+    for (let x = 0; x < W; x += 8) hg.fillRect(x, 2, 1, HUD - 5);
+    hg.fillStyle = 'rgba(255,255,255,0.08)'; hg.fillRect(0, 0, W, 1);
+    hg.fillStyle = 'rgba(255,255,255,0.03)'; hg.fillRect(0, 1, W, 2);
+    hg.fillStyle = '#5e430c'; hg.fillRect(0, HUD - 3, W, 1);
+    hg.fillStyle = '#d89f25'; hg.fillRect(0, HUD - 2, W, 2);
+    hg.fillStyle = '#ffe680'; hg.fillRect(0, HUD - 2, W, 1);
+    return hudBgCv;
+  }
+
   function drawHud(g) {
     const p = G.player;
-    g.fillStyle = '#120e2a'; g.fillRect(0, 0, W, HUD);
-    g.fillStyle = '#1d1740'; g.fillRect(0, 0, W, 2);
-    g.fillStyle = 'rgba(255,255,255,0.035)';
-    for (let x = 0; x < W; x += 8) g.fillRect(x, 2, 1, 26);
-    g.fillStyle = '#ffcf4a'; g.fillRect(0, HUD - 2, W, 2);
-    g.fillStyle = '#6b4d10'; g.fillRect(0, HUD - 3, W, 1);
+    g.drawImage(getHudBg(), 0, 0);
     // hearts
     for (let i = 0; i < p.maxHp && i < 8; i++) drawHeartIcon(g, 6 + i * 15, 6, 2, 2, i < p.hp);
     // section name
@@ -907,21 +992,26 @@
     g.fillStyle = '#ffe27a'; g.fillText(fitText(g, (G.section ? G.section.name : '').toUpperCase(), 122), 250, 12);
     const sec = G.section;
     const tune = sec ? (G.project.tunes.find((t) => t.id === sec.music) || G.project.tunes[0]) : null;
+    const hudCoord = G.sectionKey ? parseKey(G.sectionKey) : null;
     g.font = 'bold 7px monospace';
     g.fillStyle = '#8f83c8';
-    g.fillText(fitText(g, 'TUNE: ' + (tune ? tune.name.toUpperCase() : 'NONE'), 122), 250, 23);
+    const tuneText = (hudCoord ? D.coordLabel(hudCoord[0], hudCoord[1]) + ' · ' : '') + 'TUNE: ' + (tune ? tune.name.toUpperCase() : 'NONE');
+    g.fillText(fitText(g, tuneText, 122), 250, 23);
     g.textAlign = 'left';
     // boss bar
     if (G.activeBoss && G.activeBoss.alive) {
       const b = G.activeBoss;
       const bx = 48, by = 36, bw = 160, bh = 10;
-      g.fillStyle = 'rgba(8,6,20,0.8)'; g.fillRect(bx - 2, by - 2, bw + 4, bh + 4);
+      g.fillStyle = 'rgba(8,6,20,0.8)'; g.fillRect(bx - 3, by - 3, bw + 6, bh + 6);
       g.fillStyle = '#3a1424'; g.fillRect(bx, by, bw, bh);
       const w = Math.max(0, Math.round(bw * (b.hp / b.maxHp)));
       g.fillStyle = '#ff4d6b'; g.fillRect(bx, by, w, bh);
       g.fillStyle = '#ff9db0'; g.fillRect(bx, by, w, 2);
+      g.fillStyle = 'rgba(0,0,0,0.4)';
+      for (let i = 1; i < b.maxHp; i++) g.fillRect(bx + Math.round(bw * i / b.maxHp), by + 1, 1, bh - 1);
       g.fillStyle = '#ffcf4a'; g.fillRect(bx - 1, by - 1, bw + 2, 1); g.fillRect(bx - 1, by + bh, bw + 2, 1);
       g.fillRect(bx - 1, by, 1, bh); g.fillRect(bx + bw, by, 1, bh);
+      g.fillStyle = 'rgba(255,255,255,0.25)'; g.fillRect(bx, by, bw, 1);
       g.font = 'bold 7px monospace'; g.textAlign = 'center';
       const barText = fitText(g, `${b.bossName}  ${b.hp}/${b.maxHp}${b.phase >= 2 ? '  ENRAGED' : ''}`, bw - 8);
       g.fillStyle = '#1a0810'; g.fillText(barText, bx + bw / 2 + 1, by + 8 + 1);
@@ -930,102 +1020,166 @@
     }
   }
 
-  function drawMiniThumb(g, sec, x, y) {
-    // 24x18 thumbnail: 16x12 tiles at 1.5 logical pixels each
-    for (let r = 0; r < C.ROWS; r++) {
-      for (let c = 0; c < C.COLS; c++) {
-        const id = sec.tiles[r * C.COLS + c] || 'grass';
-        const img = T.getImage(id, G.project, 0);
-        g.drawImage(img, x + c * 1.5, y + r * 1.5, 1.5, 1.5);
+  let mapBgCv = null;
+  function getMapBg() {
+    if (mapBgCv) return mapBgCv;
+    mapBgCv = document.createElement('canvas'); mapBgCv.width = W; mapBgCv.height = H;
+    const mg = mapBgCv.getContext('2d');
+    const grad = mg.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, '#110e29');
+    grad.addColorStop(0.55, '#0a081a');
+    grad.addColorStop(1, '#070612');
+    mg.fillStyle = grad; mg.fillRect(0, 0, W, H);
+    mg.fillStyle = 'rgba(255,255,255,0.05)';
+    for (let y = 3; y < H; y += 8) {
+      for (let x = (y % 16 === 3 ? 2 : 6); x < W; x += 10) mg.fillRect(x, y, 1, 1);
+    }
+    return mapBgCv;
+  }
+
+  /* 12x9 averaged thumbnail of a section, cached per section until the project changes. */
+  function getSectionThumb(key, sec) {
+    const entry = G.thumbCache.get(key);
+    if (entry && entry.sec === sec) return entry.cv;
+    const tw = 12, th = 9;
+    const cv = document.createElement('canvas'); cv.width = tw; cv.height = th;
+    const cg = cv.getContext('2d');
+    const img = cg.createImageData(tw, th);
+    const tiles = sec.tiles || [];
+    for (let my = 0; my < th; my++) {
+      const r0 = Math.floor(my * C.ROWS / th), r1 = Math.max(r0 + 1, Math.ceil((my + 1) * C.ROWS / th));
+      for (let mx = 0; mx < tw; mx++) {
+        const c0 = Math.floor(mx * C.COLS / tw), c1 = Math.max(c0 + 1, Math.ceil((mx + 1) * C.COLS / tw));
+        let r = 0, g = 0, b = 0, n = 0;
+        for (let rr = r0; rr < r1 && rr < C.ROWS; rr++) {
+          for (let cc = c0; cc < c1 && cc < C.COLS; cc++) {
+            const col = T.getMiniColor(tiles[rr * C.COLS + cc] || 'grass', G.project);
+            r += col[0]; g += col[1]; b += col[2]; n++;
+          }
+        }
+        const o = (my * tw + mx) * 4;
+        if (n) { img.data[o] = Math.round(r / n); img.data[o + 1] = Math.round(g / n); img.data[o + 2] = Math.round(b / n); }
+        else { img.data[o] = 32; img.data[o + 1] = 28; img.data[o + 2] = 60; }
+        img.data[o + 3] = 255;
       }
     }
+    cg.putImageData(img, 0, 0);
+    G.thumbCache.set(key, { sec, cv });
+    return cv;
   }
 
   function drawMapScreen(g) {
-    g.fillStyle = '#0b091c'; g.fillRect(0, 0, W, H);
+    g.drawImage(getMapBg(), 0, 0);
     // header
-    g.fillStyle = '#17122f'; g.fillRect(0, 0, W, 23);
-    g.fillStyle = '#ffcf4a'; g.fillRect(0, 23, W, 2);
-    g.font = 'bold 11px monospace'; g.textAlign = 'left'; g.fillStyle = '#ffe27a';
-    g.fillText('WORLD MAP', 8, 16);
-    g.font = 'bold 8px monospace'; g.textAlign = 'right'; g.fillStyle = '#8fe0ff';
+    g.fillStyle = '#151133'; g.fillRect(0, 0, W, 22);
+    g.fillStyle = '#2a2258'; g.fillRect(0, 0, W, 1);
+    g.fillStyle = '#3a3078'; g.fillRect(0, 20, W, 1);
+    g.fillStyle = '#ffcf4a'; g.fillRect(0, 21, W, 2);
+    g.textBaseline = 'alphabetic'; g.textAlign = 'left';
+    g.font = 'bold 11px monospace';
+    g.fillStyle = '#1a1206'; g.fillText('WORLD MAP', 9, 16);
+    g.fillStyle = '#ffe27a'; g.fillText('WORLD MAP', 8, 15);
     const built = Object.keys(G.project.sections).length;
+    g.font = 'bold 8px monospace'; g.textAlign = 'right'; g.fillStyle = '#8fe0ff';
     g.fillText(`${G.visited.size}/${built} VISITED`, W - 8, 15);
     g.textAlign = 'left';
-    const startX = 5, startY = 27, cw = 29, ch = 36, gx = 2, gy = 3;
+
+    const startX = 11, startY = 33, cw = 14, ch = 18, gx = 1, gy = 1;
     const pulse = 0.5 + 0.5 * Math.sin(G.time * 5);
+    const curCoord = G.sectionKey ? parseKey(G.sectionKey) : [-1, -1];
+
+    // column and row headers
+    g.font = 'bold 7px monospace'; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+    for (let c = 0; c < C.WORLD_COLS; c++) {
+      const cx = startX + c * (cw + gx) + cw / 2;
+      g.fillStyle = c === curCoord[0] ? '#ffe27a' : '#8d81c4';
+      g.fillText(String.fromCharCode(65 + c), cx, 31);
+    }
+    for (let r = 0; r < C.WORLD_ROWS; r++) {
+      const ry = startY + r * (ch + gy) + ch / 2 + 2;
+      g.fillStyle = r === curCoord[1] ? '#ffe27a' : '#8d81c4';
+      g.fillText(String(r + 1), 5, ry);
+    }
+
     for (let r = 0; r < C.WORLD_ROWS; r++) {
       for (let c = 0; c < C.WORLD_COLS; c++) {
         const key = keyOf(c, r), sec = G.project.sections[key];
         const x = startX + c * (cw + gx), y = startY + r * (ch + gy);
         if (!sec) {
-          g.fillStyle = '#0f0c20'; g.fillRect(x, y, cw, ch);
-          g.strokeStyle = '#201a3d'; g.lineWidth = 1; g.strokeRect(x + 0.5, y + 0.5, cw - 1, ch - 1);
+          g.fillStyle = '#0c0a1c'; g.fillRect(x, y, cw, ch);
+          g.strokeStyle = '#1b1638'; g.lineWidth = 1; g.strokeRect(x + 0.5, y + 0.5, cw - 1, ch - 1);
+          g.fillStyle = '#211b45'; g.fillRect(x + 6, y + 8, 2, 2);
           continue;
         }
         const visited = G.visited.has(key);
         if (visited) {
-          g.fillStyle = '#1a1536'; g.fillRect(x, y, cw, ch);
-          drawMiniThumb(g, sec, x + 2.5, y + 2.5);
-          g.strokeStyle = 'rgba(255,255,255,0.16)'; g.strokeRect(x + 2.5, y + 2.5, 24, 18);
+          const isCur = key === G.sectionKey;
+          g.fillStyle = '#191535'; g.fillRect(x, y, cw, ch);
+          g.drawImage(getSectionThumb(key, sec), x + 1, y + 2);
+          g.strokeStyle = 'rgba(0,0,0,0.55)'; g.lineWidth = 1; g.strokeRect(x + 0.5, y + 1.5, cw - 1, 10);
+          // status strip beneath the thumbnail
+          g.fillStyle = isCur ? '#6b5214' : '#123d35'; g.fillRect(x + 1, y + 12, cw - 2, 4);
           // markers
           const hasBoss = (sec.entities || []).find((e) => e.type === 'boss');
           if (hasBoss) {
             const dead = G.defeatedBosses.has(key + '|' + hasBoss.id);
-            g.fillStyle = dead ? '#4bd17a' : '#ff5c6e';
-            g.fillRect(x + 21, y + 4, 4, 4);
-            g.fillStyle = 'rgba(0,0,0,.45)'; g.fillRect(x + 22, y + 5, 2, 2);
+            g.fillStyle = '#080612'; g.fillRect(x + 8, y + 1, 5, 5);
+            g.fillStyle = dead ? '#4bd17a' : '#ff5c6e'; g.fillRect(x + 9, y + 2, 3, 3);
+            g.fillStyle = 'rgba(255,255,255,0.55)'; g.fillRect(x + 9, y + 2, 1, 1);
           }
           if ((sec.entities || []).some((e) => e.type === 'npc')) {
-            g.fillStyle = '#4be0c0'; g.fillRect(x + 4, y + 15, 3, 3);
-            g.fillStyle = '#0b091c'; g.fillRect(x + 5, y + 16, 1, 1);
+            g.fillStyle = '#080612'; g.fillRect(x + 1, y + 1, 5, 5);
+            g.fillStyle = '#4be0c0'; g.fillRect(x + 2, y + 2, 3, 3);
+            g.fillStyle = 'rgba(255,255,255,0.6)'; g.fillRect(x + 2, y + 2, 1, 1);
           }
-          const isCur = key === G.sectionKey;
-          g.strokeStyle = isCur ? '#ffcf4a' : '#4a3f8c';
-          g.lineWidth = isCur ? 2 : 1;
-          g.strokeRect(x + (isCur ? 1 : 0.5), y + (isCur ? 1 : 0.5), cw - (isCur ? 2 : 1), ch - (isCur ? 2 : 1));
           if (isCur) {
-            const a = 0.55 + 0.45 * pulse;
-            g.fillStyle = `rgba(255,207,74,${a.toFixed(2)})`;
-            g.fillRect(x + cw - 8, y + ch - 11, 5, 3); g.fillRect(x + cw - 7, y + ch - 13, 3, 2);
+            const a = 0.65 + 0.35 * pulse;
+            g.strokeStyle = `rgba(255,207,74,${a.toFixed(2)})`;
+            g.lineWidth = 2; g.strokeRect(x + 0.5, y + 0.5, cw - 1, ch - 1);
+            g.drawImage(Sp.getFrame('hero:down', 0), x + 3, y + 9, 8, 8);
+            // pulsing corner sparks
+            g.fillStyle = `rgba(255,236,160,${a.toFixed(2)})`;
+            g.fillRect(x, y, 2, 2); g.fillRect(x + cw - 2, y + ch - 2, 2, 2);
+          } else {
+            g.strokeStyle = '#51449a'; g.lineWidth = 1;
+            g.strokeRect(x + 0.5, y + 0.5, cw - 1, ch - 1);
           }
-          g.font = 'bold 7px monospace'; g.textAlign = 'center';
-          g.fillStyle = isCur ? '#ffe27a' : '#b7abe6';
-          g.fillText(D.coordLabel(c, r), x + cw / 2, y + ch - 2);
-          if (isCur) { g.drawImage(Sp.getFrame('hero:down', 0), x + 1, y + 14, 9, 9); }
         } else {
           g.fillStyle = '#15112c'; g.fillRect(x, y, cw, ch);
           g.strokeStyle = '#3a306c'; g.lineWidth = 1; g.strokeRect(x + 0.5, y + 0.5, cw - 1, ch - 1);
-          g.fillStyle = '#1d1840';
-          for (let yy = y + 3; yy < y + 21; yy += 4) for (let xx = x + 3; xx < x + cw - 3; xx += 4) g.fillRect(xx, yy, 1, 1);
-          g.font = 'bold 12px monospace'; g.textAlign = 'center'; g.fillStyle = '#6a5fa3';
-          g.fillText('?', x + cw / 2, y + 17);
-          g.font = 'bold 7px monospace'; g.fillStyle = '#5b518c';
-          g.fillText(D.coordLabel(c, r), x + cw / 2, y + ch - 2);
+          g.fillStyle = '#1b1640';
+          for (let yy = y + 3; yy < y + 11; yy += 3) for (let xx = x + 3; xx < x + cw - 2; xx += 3) g.fillRect(xx, yy, 1, 1);
+          g.fillStyle = '#1d183f'; g.fillRect(x + 1, y + 12, cw - 2, 4);
+          g.font = 'bold 10px monospace'; g.textAlign = 'center'; g.textBaseline = 'middle';
+          g.fillStyle = '#6a5fa3'; g.fillText('?', x + cw / 2, y + 8);
+          g.textBaseline = 'alphabetic'; g.textAlign = 'left';
         }
       }
     }
-    g.textAlign = 'left';
+    g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+
     // footer
-    g.fillStyle = '#120e2a'; g.fillRect(0, 184, W, H - 184);
-    g.fillStyle = '#3a3070'; g.fillRect(0, 184, W, 1);
+    g.fillStyle = '#110e28'; g.fillRect(0, 186, W, H - 186);
+    g.fillStyle = '#3a3070'; g.fillRect(0, 186, W, 1);
+    g.fillStyle = 'rgba(255,207,74,0.32)'; g.fillRect(0, 187, W, 1);
     g.font = 'bold 8px monospace';
     const curSec = G.section;
     const curName = curSec ? curSec.name : 'Unknown';
     const curKey = G.sectionKey ? parseKey(G.sectionKey) : [0, 0];
     g.fillStyle = '#ffe27a';
-    g.fillText(fitText(g, `You are here: ${D.coordLabel(curKey[0], curKey[1])} ${curName}`, 238), 8, 197);
+    g.fillText(fitText(g, `You are here: ${D.coordLabel(curKey[0], curKey[1])} ${curName}`, 240), 8, 198);
+    g.font = 'bold 7px monospace';
     g.fillStyle = '#c9c1e8';
-    g.fillText(`Visited ${G.visited.size} of ${built} areas`, 8, 208);
+    g.fillText(`Visited ${G.visited.size} of ${built} areas`, 8, 210);
     // legend
-    g.fillStyle = '#ff5c6e'; g.fillRect(142, 202, 5, 5);
-    g.fillStyle = '#bfb5e6'; g.fillText('boss', 150, 208);
-    g.fillStyle = '#4bd17a'; g.fillRect(180, 202, 5, 5);
-    g.fillStyle = '#bfb5e6'; g.fillText('cleared', 188, 208);
-    g.fillStyle = '#4be0c0'; g.fillRect(230, 202, 4, 4);
-    g.fillStyle = '#bfb5e6'; g.fillText('NPC', 237, 208);
-    g.font = '7px monospace'; g.fillStyle = '#8f83c8';
-    g.fillText('Explore screen edges to travel  ·  M / MAP closes', 8, 219);
+    g.fillStyle = '#ff5c6e'; g.fillRect(130, 204, 5, 5);
+    g.fillStyle = '#bfb5e6'; g.fillText('boss', 138, 210);
+    g.fillStyle = '#4bd17a'; g.fillRect(170, 204, 5, 5);
+    g.fillStyle = '#bfb5e6'; g.fillText('cleared', 178, 210);
+    g.fillStyle = '#4be0c0'; g.fillRect(214, 204, 5, 5);
+    g.fillStyle = '#bfb5e6'; g.fillText('NPC', 222, 210);
+    g.font = '6px monospace'; g.fillStyle = '#8f83c8';
+    g.fillText('Explore screen edges to travel  ·  M / MAP closes', 8, 221);
   }
 
   function drawEntitySprites(g) {
@@ -1035,6 +1189,9 @@
     for (const pk of G.pickups) {
       const bob = Math.sin(time * 6 + pk.x * 0.2) * 1.5;
       const alpha = pk.life < 2 ? (0.4 + 0.6 * Math.abs(Math.sin(time * 12))) : 1;
+      const halo = 5.5 + Math.sin(time * 5 + pk.x * 0.1) * 1.2;
+      g.fillStyle = 'rgba(255,110,140,0.16)';
+      g.beginPath(); g.arc(Math.round(pk.x + 4), Math.round(pk.y + 4 + bob), halo, 0, Math.PI * 2); g.fill();
       g.globalAlpha = alpha;
       g.drawImage(heart8, Math.round(pk.x), Math.round(pk.y + bob));
       g.globalAlpha = 1;
@@ -1042,7 +1199,7 @@
     const drawables = [];
     for (const npc of G.npcs) {
       drawables.push({ y: npc.y + 16, draw: () => {
-        g.fillStyle = 'rgba(0,0,0,0.22)'; g.fillRect(npc.x + 3, npc.y + 14, 10, 2);
+        drawSoftShadow(g, npc.x + 8, npc.y + 14, 13, 4);
         g.drawImage(Sp.getFrame('npc:' + npc.kind, Math.floor(time * 2.5 + npc.x) % 2), npc.x, npc.y);
       } });
     }
@@ -1090,8 +1247,7 @@
     const p = G.player;
     const frame = p.moving ? Math.floor(p.animTime) % 4 : 0;
     const blink = p.invuln > 0 && Math.floor(G.time * 26) % 2 === 0;
-    g.fillStyle = 'rgba(0,0,0,0.25)';
-    g.fillRect(p.x + 3, p.y + 14, 10, 2);
+    drawSoftShadow(g, p.x + 8, p.y + 14, 15, 5);
     g.save();
     if (blink) g.globalAlpha = 0.45;
     g.drawImage(Sp.getFrame('hero:' + p.dir, frame), Math.round(p.x), Math.round(p.y));
@@ -1112,8 +1268,9 @@
     const frame = Math.floor(G.time * 7 + en.seed) % 4;
     const yOff = en.state === 'windup' ? Math.sin(G.time * 40 + en.seed) * 0.8 : 0;
     // shadow
-    g.fillStyle = 'rgba(0,0,0,0.25)';
-    g.fillRect(Math.round(en.x + en.size * 0.2), Math.round(en.y + en.size - 3), Math.round(en.size * 0.6), 3);
+    const sw = Math.max(14, Math.round(en.size * 0.95));
+    const shh = Math.max(4, Math.round(en.size * 0.28));
+    drawSoftShadow(g, c.x, en.y + en.size - 2, sw, shh);
     g.save();
     if (en.hurtTimer > 0 && Math.floor(G.time * 45) % 2 === 0) g.globalAlpha = 0.5;
     const fr = Sp.getFrame(en.kind, frame, { scale: en.scale, flip: !en.boss && en.flip });
@@ -1167,7 +1324,10 @@
         const id = tileAt(c, r);
         g.drawImage(T.getImage(id, G.project, frame), c * 16, r * 16);
       }
+      T.drawTileShadows(g, G.project, G.section.tiles, C.COLS, C.ROWS, frame);
+      drawAmbient(g);
       drawEntitySprites(g);
+      g.drawImage(getLightOverlay(), 0, 0);
     }
     if (G.transition > 0) {
       g.fillStyle = `rgba(6,4,16,${clamp(G.transition / 0.22, 0, 1).toFixed(2)})`;
@@ -1500,6 +1660,7 @@
     }
     G.project = project;
     G.opts = opts || {};
+    G.thumbCache.clear();
     G.canvas = $('gameCanvas');
     G.ctx = G.canvas.getContext('2d');
     G.ctx.imageSmoothingEnabled = false;

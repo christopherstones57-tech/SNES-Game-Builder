@@ -167,12 +167,14 @@ jobs:
       - name: Publish the GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.1
-          name: SNES Game Builder v1.1.1
+          tag_name: v1.2.0
+          name: SNES Game Builder v1.2.0
           body: |
             SNES Game Builder — a Zelda-style adventure game maker with a block editor, custom block studio, 16×16 4-frame pixel sprites, clue-giving NPCs, sword and shooter enemies, multi-hit bosses, SFX studio, multi-tune tracker, visited-areas map and .sfc ROM export.
 
-            **New in v1.1.1:** NPC clues and talk prompts are now shown in a crisp high-resolution dialogue panel with large, easy-to-read text, page numbers and tappable Next/Close buttons (keyboard, touch and gamepad all still work). Includes the new golden shield-and-sword app icon.
+            **New in v1.2.0:** The world is now four times bigger — a 16×8 world map with **128 buildable areas** labelled A1–P8, with a wider, legible area grid in the editor. Graphics got a big upgrade across the board: beveled walls, roofs, mountains and custom blocks, cast tile shadows onto walkable ground, soft elliptical shadows under every hero/enemy/NPC, a warm lighting wash and vignette, drifting ambient motes, pickup halos, a polished HUD with area coordinates and segmented boss health bars, and a redesigned 128-area in-game world map with averaged map thumbnails and clearer markers.
+
+            **v1.1.1:** NPC clues and talk prompts are now shown in a crisp high-resolution dialogue panel with large, easy-to-read text, page numbers and tappable Next/Close buttons (keyboard, touch and gamepad all still work). Includes the golden shield-and-sword app icon.
 
             **v1.1.0:** Gamepad / joypad support in Play Test — analog stick or D-pad movement, A for sword and talk, B/X/shoulders for shield, Y/Select/Start for the world map, and A/B to confirm or cancel dialogue and retry screens. Connected controllers show up in the game top bar.
 

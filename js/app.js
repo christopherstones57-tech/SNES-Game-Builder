@@ -186,9 +186,10 @@
       }
     }
     grid.innerHTML = parts.join('');
-    $('worldStats').textContent = `${built} built`;
+    const total = C.WORLD_COLS * C.WORLD_ROWS;
+    $('worldStats').textContent = `${built} / ${total} built`;
     const wb = $('worldBadge');
-    if (wb) wb.textContent = built + ' section' + (built === 1 ? '' : 's');
+    if (wb) wb.textContent = built + ' of ' + total + ' areas';
   }
 
   /* ------------------------------------------------------------- toolbar */
@@ -502,6 +503,7 @@
         g.drawImage(T.getImage(id, App.project, frame), c * 16, r * 16);
       }
     }
+    T.drawTileShadows(g, App.project, sec.tiles, C.COLS, C.ROWS, frame);
     if (App.gridOn) {
       g.strokeStyle = 'rgba(255,255,255,0.10)';
       g.lineWidth = 1;

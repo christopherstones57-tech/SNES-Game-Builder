@@ -7,7 +7,7 @@
     TILE: 16, COLS: 16, ROWS: 12,
     VIEW_W: 256, VIEW_H: 192, HUD_H: 32,
     SCREEN_W: 256, SCREEN_H: 224,
-    WORLD_COLS: 8, WORLD_ROWS: 4,
+    WORLD_COLS: 16, WORLD_ROWS: 8,
     SLOT_COUNT: 32
   };
   SGB.CONST = CONST;
@@ -469,7 +469,7 @@
     // sections
     const rawSections = raw.sections && typeof raw.sections === 'object' ? raw.sections : {};
     Object.keys(rawSections).forEach((key) => {
-      const m = /^([0-7]),([0-3])$/.exec(key);
+      const m = /^(1[0-5]|[0-9]),([0-7])$/.exec(key);
       const rs = rawSections[key];
       if (!m || !rs || typeof rs !== 'object') return;
       const tiles = new Array(TILE_COUNT).fill('grass');

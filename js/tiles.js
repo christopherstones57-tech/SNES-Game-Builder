@@ -646,6 +646,26 @@
       (slot.colors || []).join(''), slot.updatedAt || 0].join('|');
   }
 
+  /* Subtle baked bevel so walls, roofs, pillars and solid custom blocks read as raised 16-bit terrain. */
+  function applyBevel(g, def) {
+    if (!def || !def.solid || def.liquid) return;
+    if (def.custom) {
+      if (!def.defined) return;
+    } else if (def.cat !== 'structure' && def.id !== 'mountain' && def.id !== 'cliff' && def.id !== 'bookshelf' && def.id !== 'torch') {
+      return;
+    }
+    g.save();
+    g.globalCompositeOperation = 'source-atop';
+    g.fillStyle = 'rgba(255,255,255,0.13)'; g.fillRect(0, 0, 16, 1);
+    g.fillStyle = 'rgba(255,255,255,0.05)'; g.fillRect(0, 1, 16, 1);
+    g.fillStyle = 'rgba(255,255,255,0.05)'; g.fillRect(0, 0, 1, 16);
+    g.fillStyle = 'rgba(0,0,0,0.16)'; g.fillRect(14, 0, 1, 16);
+    g.fillStyle = 'rgba(0,0,0,0.24)'; g.fillRect(15, 0, 1, 16);
+    g.fillStyle = 'rgba(0,0,0,0.16)'; g.fillRect(0, 14, 16, 1);
+    g.fillStyle = 'rgba(0,0,0,0.28)'; g.fillRect(0, 15, 16, 1);
+    g.restore();
+  }
+
   function getImage(id, project, frame) {
     frame = frame | 0;
     const def = getDef(id, project);
@@ -658,6 +678,7 @@
         c = document.createElement('canvas'); c.width = 16; c.height = 16;
         const g = c.getContext('2d'); g.imageSmoothingEnabled = false;
         renderCustom(g, slot || null, eff);
+        applyBevel(g, def);
         cache.set(key, c);
       }
       return c;
@@ -669,9 +690,78 @@
       c = document.createElement('canvas'); c.width = 16; c.height = 16;
       const g = c.getContext('2d'); g.imageSmoothingEnabled = false;
       def.draw(g, eff);
+      applyBevel(g, def);
       cache.set(key, c);
     }
     return c;
+  }
+
+  /* Pixel-stepped cast shadows (solid terrain onto the walkable tiles below and to the right). */
+  let shadowDownCv = null, shadowRightCv = null;
+  function ensureShadowStrips() {
+    if (shadowDownCv) return;
+    const alphas = [0.46, 0.34, 0.23, 0.13, 0.05];
+    shadowDownCv = document.createElement('canvas'); shadowDownCv.width = 16; shadowDownCv.height = 5;
+    let sg = shadowDownCv.getContext('2d');
+    for (let i = 0; i < 5; i++) { sg.fillStyle = 'rgba(5,4,14,' + alphas[i] + ')'; sg.fillRect(0, i, 16, 1); }
+    shadowRightCv = document.createElement('canvas'); shadowRightCv.width = 5; shadowRightCv.height = 16;
+    sg = shadowRightCv.getContext('2d');
+    for (let i = 0; i < 5; i++) { sg.fillStyle = 'rgba(5,4,14,' + alphas[i] + ')'; sg.fillRect(i, 0, 1, 16); }
+  }
+
+  function castsShadow(def) {
+    return !!(def && def.solid && !def.liquid && def.id !== 'pit');
+  }
+
+  function drawTileShadows(g, project, tiles, cols, rows, frame) {
+    if (!tiles) return;
+    ensureShadowStrips();
+    cols = cols || SGB.CONST.COLS; rows = rows || SGB.CONST.ROWS;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const def = getDef(tiles[r * cols + c] || 'grass', project);
+        if (!castsShadow(def)) continue;
+        if (r + 1 < rows) {
+          const bd = getDef(tiles[(r + 1) * cols + c] || 'grass', project);
+          if (!bd.solid && !bd.liquid) g.drawImage(shadowDownCv, c * 16, (r + 1) * 16);
+        }
+        if (c + 1 < cols) {
+          const rd = getDef(tiles[r * cols + c + 1] || 'grass', project);
+          if (!rd.solid && !rd.liquid) g.drawImage(shadowRightCv, (c + 1) * 16, r * 16);
+        }
+      }
+    }
+  }
+
+  /* Average colour of a block, cached for tiny world-map thumbnails. */
+  const miniCache = new Map();
+  function getMiniColor(id, project) {
+    const def = getDef(id, project);
+    let key;
+    if (def.custom) {
+      const slot = project && project.customBlocks && project.customBlocks[def.slot];
+      key = 'c' + def.slot + '|' + hashSlot(slot);
+    } else {
+      key = 'b|' + id;
+    }
+    let col = miniCache.get(key);
+    if (col) return col;
+    let r = 0, g = 0, b = 0, n = 0;
+    try {
+      const cv = getImage(id, project, 0);
+      const data = cv.getContext('2d').getImageData(0, 0, 16, 16).data;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3] > 32) { r += data[i]; g += data[i + 1]; b += data[i + 2]; n++; }
+      }
+    } catch (err) { /* pixel read unavailable */ }
+    if (!n) { col = [74, 96, 78]; }
+    else {
+      // Slightly lift brightness so the tiny map thumbnails stay readable on the dark map.
+      const lift = 1.14;
+      col = [Math.min(255, Math.round(r / n * lift)), Math.min(255, Math.round(g / n * lift)), Math.min(255, Math.round(b / n * lift))];
+    }
+    miniCache.set(key, col);
+    return col;
   }
 
   function paletteEntries(project, category, search) {
@@ -706,6 +796,8 @@
     CATEGORIES,
     getDef,
     getImage,
+    getMiniColor,
+    drawTileShadows,
     paletteEntries,
     renderCustom,
     countBuiltIn: () => DEFS.length,
