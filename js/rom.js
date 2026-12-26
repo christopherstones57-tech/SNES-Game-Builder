@@ -1263,9 +1263,12 @@
     a.label('acZero');
     a.ldaAbs(Z.invuln); a.beq('invZero'); a.decAbs(Z.invuln);
     a.label('invZero');
+    a.ldaAbs(Z.shieldSfxCd); a.beq('shZero'); a.decAbs(Z.shieldSfxCd);
+    a.label('shZero');
     a.jsr('updateHero');
     a.jsr('updateEntities');
     a.jsr('updateProjectiles');
+    a.jsr('updateBeams');
     a.ldaAbs(Z.deathFlag); a.beq('mainOam');
     a.jsr('respawnRun');
     a.bra('mainOam');
@@ -1484,7 +1487,7 @@
     a.sta(0x42);
     a.ldaAbs(0x30); a.asl(); a.sta(0x31); a.asl(); a.asl(); a.clc(); a.adcAbs(0x31);
     a.clc(); a.adc8(220); a.sta(0x40);
-    a.lda8(0x10); a.sta(0x41);
+    a.lda8(0x07); a.sta(0x41);
     a.stz(0x43); a.stz(0x44);
     a.jsr('drawSprite');
     a.incAbs(0x30);
@@ -1543,6 +1546,9 @@
     a.ldaAbs(0x44); a.and8(0x01); a.beq('dsNoFlip');
     a.ldaAbs(0x4F); a.ora8(0x40); a.sta(0x4F);
     a.label('dsNoFlip');
+    a.ldaAbs(0x44); a.and8(0x02); a.beq('dsNoVFlip');
+    a.ldaAbs(0x4F); a.ora8(0x80); a.sta(0x4F);
+    a.label('dsNoVFlip');
     a.ldy16(3); a.ldaAbs(0x4F); a.staIndY(0x60);
     a.inx(); a.inx();
     a.clc(); a.ldaAbs(0x60); a.adc8(0x04); a.sta(0x60);
@@ -1785,11 +1791,17 @@
     a.ldaAbs(0x53); a.cmp8(0xD8); a.bcc('csbNo'); a.bra('csbYes');
     a.label('csbLeft');
     a.ldaAbs(0x52); a.cmp8(0xD8); a.bcc('csbNo');
-    a.label('csbYes'); a.lda8(0x01); a.rts();
+    a.label('csbYes');
+    a.ldaAbs(Z.shieldSfxCd); a.bne('csbYesDone');
+    a.lda8(sfxCmdFor('shield_block')); a.jsr('playSfx');
+    a.lda8(20); a.sta(Z.shieldSfxCd);
+    a.label('csbYesDone');
+    a.lda8(0x01); a.rts();
     a.label('csbNo'); a.lda8(0x00); a.rts();
 
     a.label('hurtHero');
     a.ldaAbs(Z.invuln); a.bne('hurtDone');
+    a.lda8(sfxCmdFor('hurt')); a.jsr('playSfx');
     a.decAbs(Z.hp);
     a.ldaAbs(Z.hp); a.beq('hurtDeath');
     a.bra('hurtSetInv');
@@ -1854,8 +1866,34 @@
     a.sta(0x30);
     a.ldx16(0);
     a.label('ueLoop');
-    a.ldaAbsX(0x0800); a.cmp8(0x02); a.beq('ueEnemy');
+    a.ldaAbsX(0x0800); a.cmp8(0x04); a.beq('uePickup');
+    a.cmp8(0x02); a.beq('ueEnemy');
     a.cmp8(0x03); a.beq('ueBoss');
+    a.bra('ueNext');
+    a.label('uePickup');
+    a.ldaAbs(Z.heroX); a.cmpAbsX(0x0802); a.bcc('upkDxNeg');
+    a.sec(); a.sbcAbsX(0x0802); a.sta(0x52); a.bra('upkDxOk');
+    a.label('upkDxNeg');
+    a.ldaAbsX(0x0802); a.sec(); a.sbcAbs(Z.heroX); a.sta(0x52);
+    a.label('upkDxOk');
+    a.ldaAbs(0x52); a.cmp8(14); a.bcs('ueNext');
+    a.ldaAbs(Z.heroY); a.cmpAbsX(0x0803); a.bcc('upkDyNeg');
+    a.sec(); a.sbcAbsX(0x0803); a.sta(0x54); a.bra('upkDyOk');
+    a.label('upkDyNeg');
+    a.ldaAbsX(0x0803); a.sec(); a.sbcAbs(Z.heroY); a.sta(0x54);
+    a.label('upkDyOk');
+    a.ldaAbs(0x54); a.cmp8(14); a.bcs('ueNext');
+    a.ldaAbsX(0x0805); a.sta(0x56);
+    a.and8(0x01); a.beq('upkNoHeal');
+    a.ldaAbs(Z.hp); a.cmpAbs(Z.maxHp); a.bcs('upkNoHeal');
+    a.incAbs(Z.hp);
+    a.label('upkNoHeal');
+    a.lda8(0x00); a.staAbsX(0x0800);
+    a.ldaAbs(0x56); a.and8(0x02); a.beq('upkPickupSfx');
+    a.lda8(sfxCmdFor('rupee')); a.jsr('playSfx');
+    a.bra('ueNext');
+    a.label('upkPickupSfx');
+    a.lda8(sfxCmdFor('pickup')); a.jsr('playSfx');
     a.bra('ueNext');
     a.label('ueEnemy');
     a.ldaAbsX(0x0804); a.beq('ueNext');
@@ -1980,6 +2018,7 @@
     a.ldaAbs(0x5C); a.sec(); a.sbc8(4); a.staAbsX(0x0A02);
     a.ldaAbs(0x5D); a.staAbsX(0x0A03);
     a.ldaAbs(0x5E); a.staAbsX(0x0A04);
+    a.lda8(sfxCmdFor('enemy_shot')); a.jsr('playSfx');
     a.plx(); a.rts();
 
     // updateProjectiles: move enemy shots at $0A00.. (8 slots × 16 bytes: active, x, y, vx, vy)
@@ -1987,6 +2026,7 @@
     a.ldx16(0);
     a.label('upLoop');
     a.ldaAbsX(0x0A00); a.beq('upNext');
+    a.cmp8(2); a.beq('upNext');
     a.ldaAbsX(0x0A01); a.sta(0x40);
     a.ldaAbsX(0x0A02); a.sta(0x41);
     // move by vx/vy ($0A03/$0A04 signed)
@@ -2278,7 +2318,7 @@
         tm[row * 32 + col + i] = (code >= 32 && code < 127 && fontMap[code]) ? fontMap[code] : uiDark;
       }
     };
-    putRow(1, 1, 'AREA: ' + cleanUpper(sec && sec.name ? sec.name : 'UNKNOWN', 24), 29);
+    putRow(1, 1, 'AREA: ' + cleanUpper(sec && sec.name ? sec.name : 'UNKNOWN', 18), 24);
     putRow(2, 0, CONTROLS_TEXT, 31);
     for (let r = 0; r < 12; r++) {
       for (let c = 0; c < 16; c++) {
@@ -2319,8 +2359,26 @@
       'bow', 'boomerang', 'axe', 'pickaxe', 'bomb'].indexOf(t) >= 0;
   }
 
-  /* ------------------------------------------------ SPC700 music driver */
-  const APU_BLOB_LEN = 0x1A00;
+  /* ------------------------------------------------ SPC700 music + SFX driver */
+  const APU_BLOB_LEN = 0x1B00;
+  const SFX_SLOTS = [
+    'sword_swing', 'sword_hit', 'sword_beam', 'shield_block',
+    'hurt', 'enemy_hit', 'enemy_shot', 'enemy_die',
+    'boss_hit', 'boss_die', 'talk', 'pickup', 'rupee', 'menu', 'locked', 'warp'
+  ];
+  const sfxCmdFor = (id) => 0x80 + Math.max(0, SFX_SLOTS.indexOf(id));
+  const NOISE_CLOCKS = [
+    0, 16, 21, 25, 31, 42, 50, 63, 83, 100, 125, 167, 200, 250, 333, 400,
+    500, 667, 800, 1000, 1300, 1600, 2000, 2700, 3200, 4000, 5300, 6400, 8000, 10700, 16000, 32000
+  ];
+  function noiseClockFor(freq) {
+    let best = 24, bd = Infinity;
+    for (let i = 0; i < NOISE_CLOCKS.length; i++) {
+      const d = Math.abs(Math.log((NOISE_CLOCKS[i] + 1) / (freq + 1)));
+      if (d < bd) { bd = d; best = i; }
+    }
+    return best;
+  }
   function SpcAsm(origin) {
     this.origin = origin; this.b = []; this.labels = {}; this.fix = [];
   }
@@ -2373,6 +2431,7 @@
   SpcAsm.prototype.cmp_a_imm = function (v) { this.emit(0x68, v); };
   SpcAsm.prototype.cmp_a_dp = function (dp) { this.emit(0x64, dp); };
   SpcAsm.prototype.or_a_imm = function (v) { this.emit(0x08, v); };
+  SpcAsm.prototype.and_a_imm = function (v) { this.emit(0x28, v); };
   SpcAsm.prototype.or_a_dp = function (dp) { this.emit(0x04, dp); };
   SpcAsm.prototype.inc_a = function () { this.emit(0xBC); };
   SpcAsm.prototype.dec_a = function () { this.emit(0x9C); };
@@ -2432,7 +2491,7 @@
     s.di();
     s.mov_a_imm(0);
     s.mov_dp_a(0x00);
-    s.mov_x_imm(0x2F);
+    s.mov_x_imm(0x3F);
     s.label('clr');
     s.mov_indx_a();
     s.dec_x();
@@ -2449,15 +2508,15 @@
     dw(0x5D, 0x0A);
     dw(0x6D, 0x00);
     dw(0x7D, 0x00);
-    dw(0x5C, 0x07);
+    dw(0x5C, 0x0F);
     dw(0x4C, 0x00);
-    for (let v = 0; v < 3; v++) {
+    for (let v = 0; v < 4; v++) {
       const base = v << 4;
       for (let r = 0; r < 7; r++) dw(base + r, 0x00);
       dw(base + 7, 0x7F);
     }
     dw(0x6C, 0x3C);
-    s.mov_dp_imm(0xFA, 0xF8);
+    s.mov_dp_imm(0xFA, 0x07);
     s.mov_dp_imm(0xF1, 0x01);
     s.mov_a_dp(0xF4);
     s.mov_dp_a(0x08);
@@ -2472,9 +2531,15 @@
     s.mov_a_dp(0xF5);
     s.cmp_a_imm(0xFF);
     s.beq('cmdStop');
+    s.cmp_a_imm(0x80);
+    s.bcs('cmdSfx');
     s.cmp_a_imm(32);
     s.bcs('mainNoCmd');
     s.call('startTune');
+    s.bra('mainNoCmd');
+    s.label('cmdSfx');
+    s.and_a_imm(0x0F);
+    s.call('startSfx');
     s.bra('mainNoCmd');
     s.label('cmdStop');
     s.call('stopAll');
@@ -2527,9 +2592,46 @@
     dw(0x5C, 0x07);
     s.ret();
 
+    s.label('startSfx');
+    s.mov_dp_a(0x20);
+    s.mov_a_imm(0); s.mov_dp_a(0x21);
+    s.asl_dp(0x20); s.rol_dp(0x21);
+    s.asl_dp(0x20); s.rol_dp(0x21);
+    s.asl_dp(0x20); s.rol_dp(0x21);
+    s.asl_dp(0x20); s.rol_dp(0x21);
+    s.mov_a_imm(0); s.mov_y_imm(0x1C);
+    s.addw_ya_dp(0x20);
+    s.movw_dp_ya(0x0A);
+    s.mov_y_imm(0); s.mov_a_indy(0x0A); s.mov_dp_a(0x37);
+    s.mov_y_imm(1); s.mov_a_indy(0x0A); s.mov_dp_a(0x38);
+    s.mov_y_imm(2); s.mov_a_indy(0x0A); s.mov_dp_a(0x31);
+    s.mov_y_imm(3); s.mov_a_indy(0x0A); s.mov_dp_a(0x32);
+    s.mov_y_imm(4); s.mov_a_indy(0x0A); s.mov_dp_a(0x35);
+    s.mov_y_imm(5); s.mov_a_indy(0x0A); s.mov_dp_a(0x36);
+    s.mov_y_imm(6); s.mov_a_indy(0x0A); s.mov_dp_a(0x33);
+    s.mov_y_imm(7); s.mov_a_indy(0x0A); s.mov_dp_a(0x34);
+    s.mov_y_imm(8); s.mov_a_indy(0x0A); s.mov_dp_a(0x2F);
+    s.mov_a_dp(0x37); s.and_a_imm(0x01); s.beq('sfxTone');
+    s.mov_dp_imm(0xF2, 0x3D); s.mov_dp_imm(0xF3, 0x0C);
+    s.mov_a_dp(0x2F); s.or_a_imm(0x20); s.mov_dp_a(0x2F);
+    s.mov_dp_imm(0xF2, 0x6C); s.mov_a_dp(0x2F); s.mov_dp_a(0xF3);
+    s.bra('sfxWrite');
+    s.label('sfxTone');
+    s.mov_dp_imm(0xF2, 0x3D); s.mov_dp_imm(0xF3, 0x04);
+    s.label('sfxWrite');
+    s.mov_dp_imm(0xF2, 0x30); s.mov_a_dp(0x38); s.mov_dp_a(0xF3);
+    s.mov_dp_imm(0xF2, 0x31); s.mov_a_dp(0x38); s.mov_dp_a(0xF3);
+    s.mov_dp_imm(0xF2, 0x32); s.mov_a_dp(0x35); s.mov_dp_a(0xF3);
+    s.mov_dp_imm(0xF2, 0x33); s.mov_a_dp(0x36); s.and_a_imm(0x3F); s.mov_dp_a(0xF3);
+    s.mov_dp_imm(0xF2, 0x34); s.mov_a_imm(0); s.mov_dp_a(0xF3);
+    dw(0x5C, 0x00);
+    dw(0x4C, 0x08);
+    s.mov_a_imm(1); s.mov_dp_a(0x30);
+    s.ret();
+
     s.label('doTick');
     s.mov_a_dp(0x00);
-    s.beq('tickEnd');
+    s.beq('musicDone');
     s.decw_dp(0x03);
     s.bne('tickTimers');
     s.call('nextStep');
@@ -2542,9 +2644,26 @@
     s.decw_dp(0x12); s.bne('tm2');
     dw(0x5C, 0x02);
     s.label('tm2');
-    s.mov_a_dp(0x14); s.or_a_dp(0x15); s.beq('tickEnd');
-    s.decw_dp(0x14); s.bne('tickEnd');
+    s.mov_a_dp(0x14); s.or_a_dp(0x15); s.beq('musicDone');
+    s.decw_dp(0x14); s.bne('musicDone');
     dw(0x5C, 0x04);
+    s.label('musicDone');
+    s.mov_a_dp(0x30);
+    s.beq('tickEnd');
+    s.decw_dp(0x31);
+    s.bne('sfxAlive');
+    dw(0x5C, 0x08);
+    s.mov_dp_imm(0xF2, 0x30); s.mov_dp_imm(0xF3, 0x00);
+    s.mov_dp_imm(0xF2, 0x31); s.mov_dp_imm(0xF3, 0x00);
+    s.mov_a_imm(0); s.mov_dp_a(0x30);
+    s.bra('tickEnd');
+    s.label('sfxAlive');
+    s.mov_a_dp(0x37); s.and_a_imm(0x01); s.bne('tickEnd');
+    s.movw_ya_dp(0x35);
+    s.addw_ya_dp(0x33);
+    s.movw_dp_ya(0x35);
+    s.mov_dp_imm(0xF2, 0x32); s.mov_a_dp(0x35); s.mov_dp_a(0xF3);
+    s.mov_dp_imm(0xF2, 0x33); s.mov_a_dp(0x36); s.and_a_imm(0x3F); s.mov_dp_a(0xF3);
     s.label('tickEnd');
     s.ret();
 
@@ -2666,7 +2785,7 @@
     s.mov_dp_a(0xF3);
     s.mov_dp_imm(0xF2, 0x24); s.mov_a_imm(0); s.mov_dp_a(0xF3);
     s.mov_dp_imm(0xF2, 0x22); s.mov_a_imm(0); s.mov_dp_a(0xF3);
-    s.mov_dp_imm(0xF2, 0x23); s.mov_a_imm(0); s.mov_dp_a(0xF3);
+    s.mov_dp_imm(0xF2, 0x23); s.mov_a_imm(0x10); s.mov_dp_a(0xF3);
     s.mov_dp_imm(0xF2, 0x20); s.mov_a_dp(0x27); s.mov_dp_a(0xF3);
     s.mov_dp_imm(0xF2, 0x21); s.mov_a_dp(0x27); s.mov_dp_a(0xF3);
     s.mov_dp_imm(0xF2, 0x4C); s.mov_a_imm(4); s.mov_dp_a(0xF3);
@@ -2740,6 +2859,40 @@
           }
           blob[base + 2 + st] = code;
         }
+      }
+    });
+    const sfxList = Array.isArray(project.sfx) ? project.sfx : [];
+    const fallbackSfx = (SGB.Data && SGB.Data.defaultSfx) ? SGB.Data.defaultSfx() : [];
+    SFX_SLOTS.forEach((id, i) => {
+      const def = sfxList.find((s) => s && s.id === id) || fallbackSfx.find((s) => s && s.id === id) || {};
+      const off = 0x1A00 + i * 16;
+      const wave = String(def.wave || 'square');
+      const isNoise = wave === 'noise';
+      const f1 = Number(def.f1) || 440;
+      const f2 = Number(def.f2) || f1;
+      const dur = Math.max(10, Math.min(1000, Math.round(Number(def.dur) || 80)));
+      const vol = Math.max(0.02, Math.min(1, Number(def.vol == null ? 0.3 : def.vol)));
+      blob[off] = isNoise ? 1 : 0;
+      blob[off + 1] = Math.max(12, Math.min(127, Math.round(vol * 180)));
+      blob[off + 2] = dur & 255;
+      blob[off + 3] = (dur >> 8) & 255;
+      if (isNoise) {
+        blob[off + 4] = 0x00;
+        blob[off + 5] = 0x10;
+        blob[off + 6] = 0;
+        blob[off + 7] = 0;
+        blob[off + 8] = noiseClockFor((f1 + f2) / 2);
+      } else {
+        let p1 = Math.round(f1 * 4.096);
+        let p2 = Math.round(f2 * 4.096);
+        p1 = Math.max(1, Math.min(0x3FFF, p1));
+        p2 = Math.max(1, Math.min(0x3FFF, p2));
+        const delta = Math.max(-32768, Math.min(32767, Math.round((p2 - p1) / dur)));
+        blob[off + 4] = p1 & 255;
+        blob[off + 5] = (p1 >> 8) & 255;
+        blob[off + 6] = delta & 255;
+        blob[off + 7] = (delta >> 8) & 255;
+        blob[off + 8] = 0;
       }
     });
     return blob;
@@ -2822,6 +2975,16 @@
     }));
     const slashKind = ensureKind('slash', 16, 16, 4, (f) => customCanvasFrame(16, 16, (g) => drawSlashFrame(g, f)));
     const shotKind = ensureKind('shot', 8, 8, 1, () => customCanvasFrame(8, 8, drawShotFrame));
+    const beamHKind = ensureKind('beam_h', 16, 8, 1, () => customCanvasFrame(16, 8, (g) => {
+      g.fillStyle = '#6ec8ff'; g.fillRect(0, 2, 15, 4); g.fillRect(2, 1, 11, 6); g.fillRect(4, 0, 7, 8);
+      g.fillStyle = '#ffffff'; g.fillRect(2, 3, 12, 2); g.fillRect(4, 2, 8, 4);
+      g.fillStyle = '#ffe27a'; g.fillRect(0, 2, 2, 4);
+    }));
+    const beamVKind = ensureKind('beam_v', 8, 16, 1, () => customCanvasFrame(8, 16, (g) => {
+      g.fillStyle = '#6ec8ff'; g.fillRect(2, 0, 4, 15); g.fillRect(1, 2, 6, 11); g.fillRect(0, 4, 8, 7);
+      g.fillStyle = '#ffffff'; g.fillRect(3, 2, 2, 12); g.fillRect(2, 4, 4, 8);
+      g.fillStyle = '#ffe27a'; g.fillRect(2, 0, 4, 2);
+    }));
     const heartFullKind = ensureKind('heart_full', 8, 8, 1, () => customCanvasFrame(8, 8, (g) => drawHeartFrame(g, true)));
     const heartEmptyKind = ensureKind('heart_empty', 8, 8, 1, () => customCanvasFrame(8, 8, (g) => drawHeartFrame(g, false)));
 
@@ -2992,7 +3155,7 @@
         rec[2] = Math.max(0, Math.min(15, e.x | 0)) * 16;
         rec[3] = Math.max(0, Math.min(11, e.y | 0)) * 16;
         rec[4] = 0;
-        rec[5] = (e.type === 'heartpiece') ? 1 : 0;
+        rec[5] = (e.type === 'heartpiece' ? 1 : 0) | (e.type === 'rupee' ? 2 : 0);
         recs.push(rec);
       });
       const entBytes = new Uint8Array((recs.length + 1) * 16);
@@ -3029,7 +3192,7 @@
     const assets = {
       bgTileBank: 1, bgTileLen: atlas.tiles.length * 32,
       spriteTileBank: 2, spriteTileLen: spriteAtlas.tiles.length * 32,
-      heroKind, shieldKind, slashKind, shotKind, heartFullKind, heartEmptyKind
+      heroKind, shieldKind, slashKind, shotKind, beamHKind, beamVKind, heartFullKind, heartEmptyKind
     };
     const built = buildPlayableCodeFinal(assets);
     if (built.size > 0x4000) throw new Error('ROM game code grew too large (' + built.size + ' bytes)');
@@ -3125,7 +3288,7 @@
       section: 0x20, sectionHi: 0x21, dialogueActive: 0x22, dialoguePage: 0x23,
       dialoguePages: 0x24, deathFlag: 0x25, entityCount: 0x26, nearNpc: 0x27, dmaMode: 0x28,
       promptCur: 0x29, promptLo: 0x2A, promptHi: 0x2B, promptBank: 0x2C,
-      curTune: 0x2D, apuToken: 0x2E,
+      curTune: 0x2D, apuToken: 0x2E, shieldSfxCd: 0x2F,
       pageLo: 0x38, pageHi: 0x39, pageBank: 0x3A,
       dlgLo: 0x3B, dlgHi: 0x3C, dlgBank: 0x3D,
       oamLo: 0x60, oamHi: 0x61,
@@ -3184,7 +3347,7 @@
     [Z.dir, Z.frame, Z.walkTimer, Z.pad, Z.padExtra, Z.prevSword, Z.attackTimer, Z.attackCooldown,
       Z.attackDir, Z.shieldFlag, Z.invuln, Z.frameCounter, Z.sectionHi, Z.dialogueActive,
       Z.dialoguePage, Z.dialoguePages, Z.deathFlag, Z.entityCount, Z.dmaMode,
-      Z.nearNpc, Z.promptCur, Z.promptLo, Z.promptHi, Z.promptBank].forEach((z) => a.sta(z));
+      Z.nearNpc, Z.promptCur, Z.promptLo, Z.promptHi, Z.promptBank, Z.shieldSfxCd].forEach((z) => a.sta(z));
     a.lda8(0xFE); a.sta(Z.curTune);
     a.lda8(0x20); a.sta(Z.apuToken);
     a.lda8(0x03); a.sta(Z.hp); a.sta(Z.maxHp);
@@ -3207,6 +3370,7 @@
     const a = c.a, Z = c.Z, assets = c.assets;
     const heroKind = assets.heroKind, shieldKind = assets.shieldKind, slashKind = assets.slashKind;
     const shotKind = assets.shotKind, heartFullKind = assets.heartFullKind, heartEmptyKind = assets.heartEmptyKind;
+    const beamHKind = assets.beamHKind, beamVKind = assets.beamVKind;
 
     a.label('mainLoop');
     a.jsr('readPad');
@@ -3234,9 +3398,12 @@
     a.label('acZero');
     a.ldaAbs(Z.invuln); a.beq('invZero'); a.decAbs(Z.invuln);
     a.label('invZero');
+    a.ldaAbs(Z.shieldSfxCd); a.beq('shZero'); a.decAbs(Z.shieldSfxCd);
+    a.label('shZero');
     a.jsr('updateHero');
     a.jsr('updateEntities');
     a.jsr('updateProjectiles');
+    a.jsr('updateBeams');
     a.ldaAbs(Z.deathFlag); a.beq('mainOam');
     a.jsr('respawnRun');
     a.bra('mainOam');
@@ -3443,10 +3610,31 @@
     a.ldx16(0);
     a.label('boProjLoop');
     a.ldaAbsX(0x0A00); a.beq('boProjNext');
+    a.cmp8(2); a.beq('boBeam');
     a.ldaAbsX(0x0A01); a.sta(0x40);
     a.ldaAbsX(0x0A02); a.clc(); a.adc8(0x1F); a.sta(0x41);
     a.lda8(shotKind); a.sta(0x42);
     a.stz(0x43); a.stz(0x44);
+    a.phx(); a.jsr('drawSprite'); a.plx();
+    a.bra('boProjNext');
+    a.label('boBeam');
+    a.ldaAbsX(0x0A05); a.sta(0x45);
+    a.cmp8(2); a.bcc('boBeamVert');
+    a.ldaAbsX(0x0A01); a.sec(); a.sbc8(4); a.sta(0x40);
+    a.ldaAbsX(0x0A02); a.clc(); a.adc8(0x1F); a.sta(0x41);
+    a.lda8(beamHKind); a.sta(0x42);
+    a.stz(0x43); a.stz(0x44);
+    a.ldaAbs(0x45); a.cmp8(2); a.bne('boBeamDraw');
+    a.lda8(1); a.sta(0x44);
+    a.bra('boBeamDraw');
+    a.label('boBeamVert');
+    a.ldaAbsX(0x0A01); a.sta(0x40);
+    a.ldaAbsX(0x0A02); a.clc(); a.adc8(0x1B); a.sta(0x41);
+    a.lda8(beamVKind); a.sta(0x42);
+    a.stz(0x43); a.stz(0x44);
+    a.ldaAbs(0x45); a.beq('boBeamDraw');
+    a.lda8(2); a.sta(0x44);
+    a.label('boBeamDraw');
     a.phx(); a.jsr('drawSprite'); a.plx();
     a.label('boProjNext');
     for (let i = 0; i < 16; i++) a.inx();
@@ -3464,7 +3652,7 @@
     a.sta(0x42);
     a.ldaAbs(0x30); a.asl(); a.sta(0x31); a.asl(); a.asl(); a.clc(); a.adcAbs(0x31);
     a.clc(); a.adc8(220); a.sta(0x40);
-    a.lda8(0x10); a.sta(0x41);
+    a.lda8(0x07); a.sta(0x41);
     a.stz(0x43); a.stz(0x44);
     a.jsr('drawSprite');
     a.incAbs(0x30);
@@ -3518,6 +3706,9 @@
     a.ldaAbs(0x44); a.and8(0x01); a.beq('dsNoFlip');
     a.ldaAbs(0x4F); a.ora8(0x40); a.sta(0x4F);
     a.label('dsNoFlip');
+    a.ldaAbs(0x44); a.and8(0x02); a.beq('dsNoVFlip');
+    a.ldaAbs(0x4F); a.ora8(0x80); a.sta(0x4F);
+    a.label('dsNoVFlip');
     a.ldy16(3); a.ldaAbs(0x4F); a.staIndY(0x60);
     a.inx(); a.inx();
     a.clc(); a.ldaAbs(0x60); a.adc8(0x04); a.sta(0x60);
@@ -3667,6 +3858,8 @@
     a.lda8(12); a.sta(Z.attackTimer);
     a.lda8(22); a.sta(Z.attackCooldown);
     a.ldaAbs(Z.dir); a.sta(Z.attackDir);
+    a.lda8(sfxCmdFor('sword_swing')); a.jsr('playSfx');
+    a.jsr('trySpawnBeam');
     a.jsr('doSwordHit');
     a.label('ttaDone'); a.rts();
 
@@ -3715,7 +3908,20 @@
     a.ldaAbs(0x52); a.cmp8(17); a.bcs('dshNext');
     a.label('dshHit');
     a.decAbsX(0x0804);
-    a.bne('dshNext');
+    a.beq('dshKilled');
+    a.ldaAbsX(0x0800); a.cmp8(0x03); a.beq('dshHitBoss');
+    a.lda8(sfxCmdFor('enemy_hit')); a.jsr('playSfx');
+    a.bra('dshNext');
+    a.label('dshHitBoss');
+    a.lda8(sfxCmdFor('boss_hit')); a.jsr('playSfx');
+    a.bra('dshNext');
+    a.label('dshKilled');
+    a.ldaAbsX(0x0800); a.cmp8(0x03); a.beq('dshKillBoss');
+    a.lda8(sfxCmdFor('enemy_die')); a.jsr('playSfx');
+    a.bra('dshRemove');
+    a.label('dshKillBoss');
+    a.lda8(sfxCmdFor('boss_die')); a.jsr('playSfx');
+    a.label('dshRemove');
     a.lda8(0x00); a.staAbsX(0x0800);
     a.label('dshNext');
     for (let i = 0; i < 16; i++) a.inx();
@@ -3736,11 +3942,17 @@
     a.ldaAbs(0x53); a.cmp8(0xD8); a.bcc('csbNo'); a.bra('csbYes');
     a.label('csbLeft');
     a.ldaAbs(0x52); a.cmp8(0xD8); a.bcc('csbNo');
-    a.label('csbYes'); a.lda8(0x01); a.rts();
+    a.label('csbYes');
+    a.ldaAbs(Z.shieldSfxCd); a.bne('csbYesDone');
+    a.lda8(sfxCmdFor('shield_block')); a.jsr('playSfx');
+    a.lda8(20); a.sta(Z.shieldSfxCd);
+    a.label('csbYesDone');
+    a.lda8(0x01); a.rts();
     a.label('csbNo'); a.lda8(0x00); a.rts();
 
     a.label('hurtHero');
     a.ldaAbs(Z.invuln); a.bne('hurtDone');
+    a.lda8(sfxCmdFor('hurt')); a.jsr('playSfx');
     a.decAbs(Z.hp);
     a.ldaAbs(Z.hp); a.beq('hurtDeath');
     a.bra('hurtSetInv');
@@ -3777,6 +3989,7 @@
     a.stz(Z.attackTimer); a.stz(Z.shieldFlag);
     a.stz(Z.promptCur);
     a.lda8(2); a.sta(Z.dmaMode);
+    a.lda8(sfxCmdFor('talk')); a.jsr('playSfx');
     a.rts();
 
     a.label('advanceDialogue');
@@ -3787,10 +4000,12 @@
     a.ldaAbs(Z.pageLo); a.adc8(0x80); a.sta(Z.pageLo);
     a.ldaAbs(Z.pageHi); a.adc8(0x01); a.sta(Z.pageHi);
     a.lda8(2); a.sta(Z.dmaMode);
+    a.lda8(sfxCmdFor('talk')); a.jsr('playSfx');
     a.rts();
     a.label('dlgClose');
     a.stz(Z.dialogueActive);
     a.lda8(3); a.sta(Z.dmaMode);
+    a.lda8(sfxCmdFor('menu')); a.jsr('playSfx');
     a.rts();
   }
 
@@ -3802,8 +4017,34 @@
     a.sta(0x30);
     a.ldx16(0);
     a.label('ueLoop');
-    a.ldaAbsX(0x0800); a.cmp8(0x02); a.beq('ueEnemy');
+    a.ldaAbsX(0x0800); a.cmp8(0x04); a.beq('uePickup');
+    a.cmp8(0x02); a.beq('ueEnemy');
     a.cmp8(0x03); a.beq('ueBoss');
+    a.bra('ueNext');
+    a.label('uePickup');
+    a.ldaAbs(Z.heroX); a.cmpAbsX(0x0802); a.bcc('upkDxNeg');
+    a.sec(); a.sbcAbsX(0x0802); a.sta(0x52); a.bra('upkDxOk');
+    a.label('upkDxNeg');
+    a.ldaAbsX(0x0802); a.sec(); a.sbcAbs(Z.heroX); a.sta(0x52);
+    a.label('upkDxOk');
+    a.ldaAbs(0x52); a.cmp8(14); a.bcs('ueNext');
+    a.ldaAbs(Z.heroY); a.cmpAbsX(0x0803); a.bcc('upkDyNeg');
+    a.sec(); a.sbcAbsX(0x0803); a.sta(0x54); a.bra('upkDyOk');
+    a.label('upkDyNeg');
+    a.ldaAbsX(0x0803); a.sec(); a.sbcAbs(Z.heroY); a.sta(0x54);
+    a.label('upkDyOk');
+    a.ldaAbs(0x54); a.cmp8(14); a.bcs('ueNext');
+    a.ldaAbsX(0x0805); a.sta(0x56);
+    a.and8(0x01); a.beq('upkNoHeal');
+    a.ldaAbs(Z.hp); a.cmpAbs(Z.maxHp); a.bcs('upkNoHeal');
+    a.incAbs(Z.hp);
+    a.label('upkNoHeal');
+    a.lda8(0x00); a.staAbsX(0x0800);
+    a.ldaAbs(0x56); a.and8(0x02); a.beq('upkPickupSfx');
+    a.lda8(sfxCmdFor('rupee')); a.jsr('playSfx');
+    a.bra('ueNext');
+    a.label('upkPickupSfx');
+    a.lda8(sfxCmdFor('pickup')); a.jsr('playSfx');
     a.bra('ueNext');
     a.label('ueEnemy');
     a.ldaAbsX(0x0804); a.beq('ueNext');
@@ -3920,12 +4161,14 @@
     a.ldaAbs(0x5C); a.sec(); a.sbc8(4); a.staAbsX(0x0A02);
     a.ldaAbs(0x5D); a.staAbsX(0x0A03);
     a.ldaAbs(0x5E); a.staAbsX(0x0A04);
+    a.lda8(sfxCmdFor('enemy_shot')); a.jsr('playSfx');
     a.plx(); a.rts();
 
     a.label('updateProjectiles');
     a.ldx16(0);
     a.label('upLoop');
     a.ldaAbsX(0x0A00); a.beq('upNext');
+    a.cmp8(2); a.beq('upNext');
     a.ldaAbsX(0x0A01); a.sta(0x40);
     a.ldaAbsX(0x0A02); a.sta(0x41);
     a.ldaAbs(0x40); a.clc(); a.adcAbsX(0x0A03); a.sta(0x40);
@@ -3969,6 +4212,136 @@
     a.label('upNext');
     for (let i = 0; i < 16; i++) a.inx();
     a.cpx16(0x0080); a.bne('upLoop');
+    a.rts();
+  }
+
+  function emitBeamsFinal(c) {
+    const a = c.a, Z = c.Z;
+    a.label('trySpawnBeam');
+    a.ldaAbs(Z.hp); a.cmpAbs(Z.maxHp); a.beq('tsbFull'); a.rts();
+    a.label('tsbFull');
+    a.phx();
+    a.ldx16(0);
+    a.label('tsbFind');
+    a.ldaAbsX(0x0A00); a.beq('tsbFound');
+    for (let i = 0; i < 16; i++) a.inx();
+    a.cpx16(0x0080); a.bne('tsbFind');
+    a.plx(); a.rts();
+    a.label('tsbFound');
+    a.lda8(2); a.staAbsX(0x0A00);
+    a.lda8(20); a.staAbsX(0x0A06);
+    a.ldaAbs(Z.dir); a.staAbsX(0x0A05);
+    a.beq('tsbDown');
+    a.cmp8(1); a.beq('tsbUp');
+    a.cmp8(2); a.beq('tsbLeft');
+    a.ldaAbs(Z.heroX); a.clc(); a.adc8(12); a.staAbsX(0x0A01);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(4); a.staAbsX(0x0A02);
+    a.lda8(3); a.staAbsX(0x0A03);
+    a.lda8(0); a.staAbsX(0x0A04);
+    a.bra('tsbDone');
+    a.label('tsbLeft');
+    a.ldaAbs(Z.heroX); a.cmp8(4); a.bcc('tsbLeftZero');
+    a.sec(); a.sbc8(4); a.bra('tsbLeftSet');
+    a.label('tsbLeftZero'); a.lda8(0);
+    a.label('tsbLeftSet'); a.staAbsX(0x0A01);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(4); a.staAbsX(0x0A02);
+    a.lda8(0xFD); a.staAbsX(0x0A03);
+    a.lda8(0); a.staAbsX(0x0A04);
+    a.bra('tsbDone');
+    a.label('tsbDown');
+    a.ldaAbs(Z.heroX); a.clc(); a.adc8(4); a.staAbsX(0x0A01);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(12); a.staAbsX(0x0A02);
+    a.lda8(0); a.staAbsX(0x0A03);
+    a.lda8(3); a.staAbsX(0x0A04);
+    a.bra('tsbDone');
+    a.label('tsbUp');
+    a.ldaAbs(Z.heroX); a.clc(); a.adc8(4); a.staAbsX(0x0A01);
+    a.ldaAbs(Z.heroY); a.cmp8(4); a.bcc('tsbUpZero');
+    a.sec(); a.sbc8(4); a.bra('tsbUpSet');
+    a.label('tsbUpZero'); a.lda8(0);
+    a.label('tsbUpSet'); a.staAbsX(0x0A02);
+    a.lda8(0); a.staAbsX(0x0A03);
+    a.lda8(0xFD); a.staAbsX(0x0A04);
+    a.label('tsbDone');
+    a.plx(); a.rts();
+
+    a.label('updateBeams');
+    a.ldx16(0);
+    a.label('ubLoop');
+    a.ldaAbsX(0x0A00); a.cmp8(2); a.bne('ubNext');
+    a.ldaAbsX(0x0A01); a.sta(0x40);
+    a.ldaAbsX(0x0A02); a.sta(0x41);
+    a.ldaAbs(0x40); a.clc(); a.adcAbsX(0x0A03); a.sta(0x40);
+    a.ldaAbs(0x41); a.clc(); a.adcAbsX(0x0A04); a.sta(0x41);
+    a.ldaAbs(0x40); a.staAbsX(0x0A01);
+    a.ldaAbs(0x41); a.staAbsX(0x0A02);
+    a.decAbsX(0x0A06); a.beq('ubKill');
+    a.ldaAbs(0x40); a.cmp8(4); a.bcc('ubKill');
+    a.cmp8(0xFC); a.bcs('ubKill');
+    a.ldaAbs(0x41); a.cmp8(4); a.bcc('ubKill');
+    a.cmp8(0xEC); a.bcs('ubKill');
+    a.ldaAbs(0x40); a.clc(); a.adc8(4); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x56);
+    a.ldaAbs(0x41); a.clc(); a.adc8(4); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x57);
+    a.ldaAbs(0x57); a.asl(); a.asl(); a.asl(); a.asl(); a.oraAbs(0x56); a.sta(0x58);
+    a.stz(0x59);
+    a.ldyAbs(0x58);
+    a.ldaAbsY(0x0500); a.bne('ubKill');
+    a.ldaAbs(Z.entityCount); a.beq('ubNext');
+    a.sta(0x30);
+    a.phx();
+    a.ldx16(0);
+    a.label('ubEntLoop');
+    a.ldaAbsX(0x0800); a.cmp8(2); a.beq('ubEntCheck');
+    a.cmp8(3); a.bne('ubEntNext');
+    a.label('ubEntCheck');
+    a.ldaAbsX(0x0804); a.beq('ubEntNext');
+    a.ldaAbsX(0x0800); a.cmp8(3); a.beq('ubBossOff');
+    a.lda8(8); a.bra('ubOffSet');
+    a.label('ubBossOff'); a.lda8(16);
+    a.label('ubOffSet'); a.sta(0x5D);
+    a.ldaAbsX(0x0802); a.clc(); a.adcAbs(0x5D); a.sta(0x5B);
+    a.ldaAbsX(0x0803); a.clc(); a.adcAbs(0x5D); a.sta(0x5C);
+    a.ldaAbs(0x40); a.clc(); a.adc8(4); a.sta(0x50);
+    a.ldaAbs(0x41); a.clc(); a.adc8(4); a.sta(0x51);
+    a.ldaAbs(0x5B); a.cmpAbs(0x50); a.bcc('ubDxNeg');
+    a.sec(); a.sbcAbs(0x50); a.sta(0x52); a.bra('ubDxOk');
+    a.label('ubDxNeg');
+    a.ldaAbs(0x50); a.sec(); a.sbcAbs(0x5B); a.sta(0x52);
+    a.label('ubDxOk');
+    a.ldaAbs(0x52); a.cmp8(14); a.bcs('ubEntNext');
+    a.ldaAbs(0x5C); a.cmpAbs(0x51); a.bcc('ubDyNeg');
+    a.sec(); a.sbcAbs(0x51); a.sta(0x54); a.bra('ubDyOk');
+    a.label('ubDyNeg');
+    a.ldaAbs(0x51); a.sec(); a.sbcAbs(0x5C); a.sta(0x54);
+    a.label('ubDyOk');
+    a.ldaAbs(0x54); a.cmp8(14); a.bcs('ubEntNext');
+    a.decAbsX(0x0804);
+    a.beq('ubEntKilled');
+    a.ldaAbsX(0x0800); a.cmp8(3); a.beq('ubHitBoss');
+    a.lda8(sfxCmdFor('enemy_hit')); a.jsr('playSfx'); a.bra('ubHitDone');
+    a.label('ubHitBoss');
+    a.lda8(sfxCmdFor('boss_hit')); a.jsr('playSfx'); a.bra('ubHitDone');
+    a.label('ubEntKilled');
+    a.ldaAbsX(0x0800); a.cmp8(3); a.beq('ubKillBoss');
+    a.lda8(sfxCmdFor('enemy_die')); a.jsr('playSfx'); a.bra('ubRemove');
+    a.label('ubKillBoss');
+    a.lda8(sfxCmdFor('boss_die')); a.jsr('playSfx');
+    a.label('ubRemove');
+    a.lda8(0); a.staAbsX(0x0800);
+    a.label('ubHitDone');
+    a.plx();
+    a.lda8(0); a.staAbsX(0x0A00);
+    a.bra('ubNext');
+    a.label('ubEntNext');
+    for (let i = 0; i < 16; i++) a.inx();
+    a.decAbs(0x30); a.bne('ubEntLoop');
+    a.plx();
+    a.bra('ubNext');
+    a.label('ubKill');
+    a.lda8(0); a.staAbsX(0x0A00);
+    a.label('ubNext');
+    for (let i = 0; i < 16; i++) a.inx();
+    a.cpx16(0x0080); a.bne('ubLoop');
     a.rts();
   }
 
@@ -4117,6 +4490,11 @@
     a.ldaAbs(Z.apuToken); a.incA(); a.sta(Z.apuToken); a.sta(0x2140);
     a.label('smDone');
     a.rts();
+
+    a.label('playSfx');
+    a.sta(0x2141);
+    a.ldaAbs(Z.apuToken); a.incA(); a.sta(Z.apuToken); a.sta(0x2140);
+    a.rts();
   }
 
   function buildPlayableCodeFinal(assets) {
@@ -4126,6 +4504,7 @@
     emitHeroFinal(c);
     emitDialogueFinal(c);
     emitEntitiesFinal(c);
+    emitBeamsFinal(c);
     emitPromptFinal(c);
     emitAudioFinal(c);
     const a = c.a;

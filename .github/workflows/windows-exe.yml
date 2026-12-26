@@ -167,10 +167,16 @@ jobs:
       - name: Publish the GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.4.6
-          name: SNES Game Builder v1.4.6
+          tag_name: v1.4.7
+          name: SNES Game Builder v1.4.7
           body: |
             SNES Game Builder — a Zelda-style adventure game maker with a block editor, custom block studio, 16×16 4-frame pixel sprites, clue-giving NPCs, sword/shooter/cave-bat/armored-knight enemies, multi-hit bosses, SFX studio, multi-tune tracker, full adventure Play Test and .sfc ROM export.
+
+            **New in v1.4.7:**
+            - **ROM music now plays at the right tempo** — fixed the SPC700 timer rate that made exported ROM tunes crawl, so every area's music (lead, bass and noise drums) now plays at the tempo set in the tracker.
+            - **Hero sound effects in the ROM** — exported ROMs now play sound effects using the project's SFX Studio settings: sword swings, sword/enemy/boss hits and defeats, shield blocks, taking damage, NPC talk and dialogue pages, pickups, enemy shots and menu/close blips.
+            - **Full-health sword beam** — at full health each sword swing in the exported ROM launches a visible glowing sword beam in the facing direction. It stops at walls, travels a short range, damages enemies and bosses, and stops appearing as soon as the hero takes damage.
+            - **HUD and pickup fixes** — hearts now sit on the area-name row so the full-width controls/prompt line is never covered, and Pickup entities (rupees, heart pieces and other collectibles) are collected on touch with their sound effect; heart pieces restore a heart.
 
             **New in v1.4.6:**
             - **Exported ROM maps fixed** — the lower half of every area is no longer overwritten with repeated tiles, so roads, exits, water and landmarks are all visible, and the one-pixel background shift is gone. HUD prompt lines now draw across the full width.
