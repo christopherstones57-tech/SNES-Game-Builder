@@ -42,12 +42,12 @@ Opening **Play Test** shows a title screen over a dimmed, slowly drifting view o
 - `js/tiles.js` — built-in block library, custom block renderer, tile cache
 - `js/data.js` — enemies/bosses/tunes/SFX defaults, demo adventure, project validation
 - `js/audio.js` — Web Audio synth, SFX and music scheduler
-- `js/rom.js` — SNES ROM builder (palette quantizer, tile packer, playable 65816 game code, header/checksum)
+- `js/rom.js` — SNES ROM builder (palette quantizer, tile/sprite atlases, playable 65816 multi-area game code, header/checksum)
 - `js/game.js` — playable engine (combat, enemies, bosses, dialogue, map)
 - `js/studio.js` — Block Studio, sprite gallery, SFX Studio, Music tracker
 - `js/app.js` — level editor, saving, world map grid, inspector, project I/O
 
 ## Notes
 
-- The exported `.sfc` is a bootable **playable starting-area cartridge** (D-pad / arrow keys move the hero with solid-block collision, Start resets to the start point, eight background palettes for up to 128 colours) with the full project embedded; full gameplay and audio live in the browser Play Test. Everything is validated locally (header, checksum, palettes, VRAM/CGRAM/OAM upload and game code logic).
+- The exported `.sfc` is a bootable **playable multi-area cartridge**: all of the project's built areas are compiled in with their tiles, collision, NPCs and enemies. Use the D-pad / arrow keys to move, **B / Y** to swing the sword or talk to NPCs (multi-page dialogue panels), and **A / X** to hold the shield. Walking off an open area edge enters the connected neighbouring area, enemies chase and shoot projectiles, and the sword and shield work against them. The ROM uses 8 background palettes (up to 128 colours), a 65816 game loop, DMA uploads and the full project; audio and the other Play Test systems live in the browser Play Test. Everything is validated locally (header, checksum, palettes, VRAM/CGRAM/OAM upload and game code logic).
 - Saving uses this device's local storage. Use **Project → Download Backup (.json)** to keep an extra copy or move a project to another device.

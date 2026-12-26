@@ -167,10 +167,15 @@ jobs:
       - name: Publish the GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.4.4
-          name: SNES Game Builder v1.4.4
+          tag_name: v1.4.5
+          name: SNES Game Builder v1.4.5
           body: |
             SNES Game Builder — a Zelda-style adventure game maker with a block editor, custom block studio, 16×16 4-frame pixel sprites, clue-giving NPCs, sword/shooter/cave-bat/armored-knight enemies, multi-hit bosses, SFX studio, multi-tune tracker, full adventure Play Test and .sfc ROM export.
+
+            **New in v1.4.5:**
+            - **Playable .sfc ROM adventure** — exported ROMs now include real gameplay instead of a single static room. Talk to NPCs with **B / Y** to open multi-page dialogue panels, swing the sword and hold the shield with **A / X**, and walk off an open edge to enter the connected neighbouring area. Each built area keeps its own tiles, collision, NPCs, enemies and boss, and the HUD updates with the area name.
+            - **Combat and enemies in the ROM** — Stalfos, Moblins, Octoroks, Wizzrobes and other project enemies chase the hero, shooters fire projectiles that stop at walls, the sword damages and defeats them, the shield blocks contact and shots from the front, and the hero respawns at the start when all hearts are lost.
+            - **Controller-ready** — D-pad / arrow keys move, **B / Y** sword and talk, **A / X** shield, with multi-page NPC dialogue and smooth edge-to-edge area transitions.
 
             **New in v1.4.4:**
             - **Much better .sfc ROM graphics** — exported ROMs now use all 8 SNES background palettes (with the shared backdrop colour) instead of a single 16-colour palette, so roofs, paths, grass, trees and HUD text keep their real colours. The playfield is aligned 1:1 with the screen, the HUD text uses a clean 1-pixel shadow, and a visible **D-PAD MOVE / START RESET** hint sits under the area name.

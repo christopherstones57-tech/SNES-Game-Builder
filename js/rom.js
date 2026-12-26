@@ -1,8 +1,8 @@
 /* SNES Game Builder — SNES ROM export
-   Builds a real 128 KB LoROM .sfc cartridge image (valid header, checksum, 65816 game code)
-   that boots on SNES hardware/emulators and displays the project's starting area as a playable
-   room: the hero sprite walks around with the D-pad / arrow keys, blocked by solid blocks from
-   the project. The project JSON is embedded in banks 2-3 of the cartridge when it fits (<= 64 KB). */
+   Builds a real LoROM .sfc cartridge image (valid header, checksum, 65816 game code)
+   that compiles the project's built areas into a playable SNES game: the hero walks with
+   the D-pad, swings the sword, raises the shield, talks to NPCs, fights enemies and leaves
+   each area through its edges into the connected neighbouring area. */
 (function () {
   'use strict';
   const SGB = window.SGB = window.SGB || {};
@@ -32,13 +32,12 @@
     '-': '00000,00000,00000,11111,00000,00000,00000', '!': '00100,00100,00100,00100,00100,00000,00100',
     '?': '01110,10001,00001,00010,00100,00000,00100', "'": '00100,00100,01000,00000,00000,00000,00000',
     '/': '00001,00010,00010,00100,01000,01000,10000', '+': '00000,00100,00100,11111,00100,00100,00000',
-    '·': '00000,00000,00000,01110,01110,00000,00000', '×': '00000,10001,01010,00100,01010,10001,00000'
+    '×': '00000,10001,01010,00100,01010,10001,00000'
   };
   const glyphRows = {};
   Object.keys(FONT).forEach((k) => { glyphRows[k] = FONT[k].split(','); });
 
-  /* Shared crisp 5x7 bitmap text for the in-game HUD and maps. Text is cached as
-     pixel-exact canvases so it stays sharp when the 256x224 game canvas is scaled. */
+  /* Shared crisp 5x7 bitmap text for the in-game HUD and maps (Play Test). */
   const pfCache = new Map();
   function pfNormalize(s) {
     return String(s == null ? '' : s).toUpperCase()
@@ -107,102 +106,162 @@
 
   function cleanText(s, maxLen) {
     const out = String(s || '').toUpperCase().replace(/[^A-Z0-9 .,:!?'/+\-]/g, ' ').replace(/\s+/g, ' ').trim();
-    return out.slice(0, maxLen);
-  }
-  function pixelText(g, text, x, y, color, shadow) {
-    const t = cleanText(text, 80);
-    if (shadow) drawRaw(g, t, x + 1, y + 1, shadow, 1);
-    drawRaw(g, t, x, y, color, 1);
-  }
-  function drawRaw(g, t, x, y, color, scale) {
-    g.fillStyle = color;
-    let cx = x;
-    for (let i = 0; i < t.length; i++) {
-      const rows = glyphRows[t.charAt(i)] || glyphRows[' '];
-      for (let r = 0; r < 7; r++) for (let c = 0; c < 5; c++) {
-        if (rows[r].charAt(c) === '1') g.fillRect(cx + c * scale, y + r * scale, scale, scale);
-      }
-      cx += 6 * scale;
-    }
+    return maxLen ? out.slice(0, maxLen) : out;
   }
 
-  /* --------------------------------------------------------- attract scene */
-  function renderScene(project, opts) {
-    opts = opts || {};
-    const W = 256, H = 224;
-    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
-    const g = cv.getContext('2d'); g.imageSmoothingEnabled = false;
-    g.fillStyle = '#0d0a1c'; g.fillRect(0, 0, W, H);
-    // HUD panel
-    g.fillStyle = '#17122f'; g.fillRect(0, 0, W, 30);
-    g.fillStyle = '#241c4a'; g.fillRect(0, 0, W, 2);
-    g.fillStyle = '#ffcf4a'; g.fillRect(0, 30, W, 2);
-    g.fillStyle = '#7a5a14'; g.fillRect(0, 29, W, 1);
+  /* --------------------------------------------------------- 65816 builder */
+  function Asm(origin) {
+    this.origin = origin; this.b = []; this.labels = {}; this.fix = [];
+  }
+  Asm.prototype.pc = function () { return this.origin + this.b.length; };
+  Asm.prototype.emit = function () { for (let i = 0; i < arguments.length; i++) this.b.push(arguments[i] & 255); };
+  Asm.prototype.label = function (n) { this.labels[n] = this.pc(); };
+  Asm.prototype.lda8 = function (v) { this.emit(0xA9, v & 255); };
+  Asm.prototype.lda16 = function (v) { this.emit(0xA9, v & 255, (v >> 8) & 255); };
+  Asm.prototype.ldaAbs = function (addr) { this.emit(0xAD, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.ldaAbsX = function (addr) { this.emit(0xBD, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.ldaAbsY = function (addr) { this.emit(0xB9, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.ldaLong = function (addr) { this.emit(0xAF, addr & 255, (addr >> 8) & 255, (addr >> 16) & 255); };
+  Asm.prototype.ldaLongX = function (addr) { this.emit(0xBF, addr & 255, (addr >> 8) & 255, (addr >> 16) & 255); };
+  Asm.prototype.ldaLongInd = function (dp) { this.emit(0xA7, dp & 255); };
+  Asm.prototype.ldaLongIndY = function (dp) { this.emit(0xB7, dp & 255); };
+  Asm.prototype.ldaIndY = function (dp) { this.emit(0xB1, dp & 255); };
+  Asm.prototype.sta = function (addr) { this.emit(0x8D, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.staAbs = Asm.prototype.sta;
+  Asm.prototype.staAbsX = function (addr) { this.emit(0x9D, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.staAbsY = function (addr) { this.emit(0x99, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.staLong = function (addr) { this.emit(0x8F, addr & 255, (addr >> 8) & 255, (addr >> 16) & 255); };
+  Asm.prototype.staLongInd = function (dp) { this.emit(0x87, dp & 255); };
+  Asm.prototype.staLongIndY = function (dp) { this.emit(0x97, dp & 255); };
+  Asm.prototype.staIndY = function (dp) { this.emit(0x91, dp & 255); };
+  Asm.prototype.stz = function (addr) { this.emit(0x9C, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.stzAbsX = function (addr) { this.emit(0x9E, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.ldx16 = function (v) { this.emit(0xA2, v & 255, (v >> 8) & 255); };
+  Asm.prototype.ldy16 = function (v) { this.emit(0xA0, v & 255, (v >> 8) & 255); };
+  Asm.prototype.ldxAbs = function (addr) { this.emit(0xAE, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.ldyAbs = function (addr) { this.emit(0xAC, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.bitAbs = function (addr) { this.emit(0x2C, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.oraAbs = function (addr) { this.emit(0x0D, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.andAbs = function (addr) { this.emit(0x2D, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.eorAbs = function (addr) { this.emit(0x4D, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.cmpAbs = function (addr) { this.emit(0xCD, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.cmpAbsX = function (addr) { this.emit(0xDD, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.cmpAbsY = function (addr) { this.emit(0xD9, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.adcAbs = function (addr) { this.emit(0x6D, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.adcAbsX = function (addr) { this.emit(0x7D, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.sbcAbs = function (addr) { this.emit(0xED, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.sbcAbsX = function (addr) { this.emit(0xFD, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.andAbsX = function (addr) { this.emit(0x3D, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.oraAbsX = function (addr) { this.emit(0x1D, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.eorAbsX = function (addr) { this.emit(0x5D, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.decAbsX = function (addr) { this.emit(0xDE, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.incAbsX = function (addr) { this.emit(0xFE, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.adc16 = function (v) { this.emit(0x69, v & 255, (v >> 8) & 255); };
+  Asm.prototype.cmp8 = function (v) { this.emit(0xC9, v & 255); };
+  Asm.prototype.cmp16 = function (v) { this.emit(0xC9, v & 255, (v >> 8) & 255); };
+  Asm.prototype.cpx16 = function (v) { this.emit(0xE0, v & 255, (v >> 8) & 255); };
+  Asm.prototype.cpy16 = function (v) { this.emit(0xC0, v & 255, (v >> 8) & 255); };
+  Asm.prototype.and8 = function (v) { this.emit(0x29, v & 255); };
+  Asm.prototype.ora8 = function (v) { this.emit(0x09, v & 255); };
+  Asm.prototype.eor8 = function (v) { this.emit(0x49, v & 255); };
+  Asm.prototype.adc8 = function (v) { this.emit(0x69, v & 255); };
+  Asm.prototype.sbc8 = function (v) { this.emit(0xE9, v & 255); };
+  Asm.prototype.rolAbs = function (addr) { this.emit(0x2E, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.rorAbs = function (addr) { this.emit(0x6E, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.aslAbs = function (addr) { this.emit(0x0E, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.lsrAbs = function (addr) { this.emit(0x4E, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.incAbs = function (addr) { this.emit(0xEE, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.decAbs = function (addr) { this.emit(0xCE, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.inxA = function () { this.emit(0xE8); };
+  Asm.prototype.inx = function () { this.emit(0xE8); };
+  Asm.prototype.dex = function () { this.emit(0xCA); };
+  Asm.prototype.iny = function () { this.emit(0xC8); };
+  Asm.prototype.dey = function () { this.emit(0x88); };
+  Asm.prototype.incA = function () { this.emit(0x1A); };
+  Asm.prototype.decA = function () { this.emit(0x3A); };
+  Asm.prototype.clc = function () { this.emit(0x18); };
+  Asm.prototype.sec = function () { this.emit(0x38); };
+  Asm.prototype.clv = function () { this.emit(0xB8); };
+  Asm.prototype.cld = function () { this.emit(0xD8); };
+  Asm.prototype.sei = function () { this.emit(0x78); };
+  Asm.prototype.cli = function () { this.emit(0x58); };
+  Asm.prototype.lsr = function () { this.emit(0x4A); };
+  Asm.prototype.asl = function () { this.emit(0x0A); };
+  Asm.prototype.rep = function (v) { this.emit(0xC2, v & 255); };
+  Asm.prototype.sep = function (v) { this.emit(0xE2, v & 255); };
+  Asm.prototype.pha = function () { this.emit(0x48); };
+  Asm.prototype.pla = function () { this.emit(0x68); };
+  Asm.prototype.phx = function () { this.emit(0xDA); };
+  Asm.prototype.plx = function () { this.emit(0xFA); };
+  Asm.prototype.phy = function () { this.emit(0x5A); };
+  Asm.prototype.ply = function () { this.emit(0x7A); };
+  Asm.prototype.php = function () { this.emit(0x08); };
+  Asm.prototype.plp = function () { this.emit(0x28); };
+  Asm.prototype.phb = function () { this.emit(0x8B); };
+  Asm.prototype.plb = function () { this.emit(0xAB); };
+  Asm.prototype.tax = function () { this.emit(0xAA); };
+  Asm.prototype.txa = function () { this.emit(0x8A); };
+  Asm.prototype.tay = function () { this.emit(0xA8); };
+  Asm.prototype.tya = function () { this.emit(0x98); };
+  Asm.prototype.txy = function () { this.emit(0x9B); };
+  Asm.prototype.tyx = function () { this.emit(0xBB); };
+  Asm.prototype.txs = function () { this.emit(0x9A); };
+  Asm.prototype.tsx = function () { this.emit(0xBA); };
+  Asm.prototype.tcd = function () { this.emit(0x5B); };
+  Asm.prototype.tcs = function () { this.emit(0x1B); };
+  Asm.prototype.nop = function () { this.emit(0xEA); };
+  Asm.prototype.branch = function (op, label) {
+    if (op === 0x80) {
+      this.emit(0x4C, 0, 0);
+      this.fix.push({ rel: false, at: this.b.length - 2, label });
+      return;
+    }
+    const inv = {
+      0x10: 0x30, 0x30: 0x10, 0x50: 0x70, 0x70: 0x50,
+      0x90: 0xB0, 0xB0: 0x90, 0xD0: 0xF0, 0xF0: 0xD0
+    }[op];
+    if (!inv) throw new Error('ROM asm: bad branch opcode ' + op);
+    // long conditional branch: inverted short branch over a 16-bit JMP
+    this.emit(inv, 0x03, 0x4C, 0, 0);
+    this.fix.push({ rel: false, at: this.b.length - 2, label });
+  };
+  Asm.prototype.bpl = function (l) { this.branch(0x10, l); };
+  Asm.prototype.bmi = function (l) { this.branch(0x30, l); };
+  Asm.prototype.bvc = function (l) { this.branch(0x50, l); };
+  Asm.prototype.bvs = function (l) { this.branch(0x70, l); };
+  Asm.prototype.bcc = function (l) { this.branch(0x90, l); };
+  Asm.prototype.bcs = function (l) { this.branch(0xB0, l); };
+  Asm.prototype.bne = function (l) { this.branch(0xD0, l); };
+  Asm.prototype.beq = function (l) { this.branch(0xF0, l); };
+  Asm.prototype.bra = function (l) { this.branch(0x80, l); };
+  Asm.prototype.jmp = function (label) { this.emit(0x4C, 0, 0); this.fix.push({ rel: false, at: this.b.length - 2, label }); };
+  Asm.prototype.jsr = function (label) { this.emit(0x20, 0, 0); this.fix.push({ rel: false, at: this.b.length - 2, label }); };
+  Asm.prototype.rts = function () { this.emit(0x60); };
+  Asm.prototype.rti = function () { this.emit(0x40); };
+  Asm.prototype.resolve = function () {
+    for (const f of this.fix) {
+      const target = this.labels[f.label];
+      if (target === undefined) throw new Error('ROM asm: missing label ' + f.label);
+      if (f.rel) {
+        const off = target - f.base;
+        if (off < -128 || off > 127) throw new Error('ROM asm: branch out of range for ' + f.label + ' (' + off + ')');
+        this.b[f.at] = off & 255;
+      } else {
+        this.b[f.at] = target & 255; this.b[f.at + 1] = (target >> 8) & 255;
+      }
+    }
+    return new Uint8Array(this.b);
+  };
 
-    let start = project.start && project.sections && project.sections[project.start.section] ? project.start : null;
-    if (!start && project.sections) {
-      const keys = Object.keys(project.sections);
-      if (keys.length) start = { section: keys[0], x: 8, y: 6 };
-    }
-    const sec = start ? project.sections[start.section] : null;
-    const title = cleanText(project.title || 'SNES Adventure', 30);
-    pixelText(g, title, 8, 4, '#ffe27a', '#5a3a00');
-    pixelText(g, 'AREA: ' + cleanText(sec ? sec.name : 'NO AREA', 24), 8, 14, '#8fe0ff', '#102a3a');
-    pixelText(g, 'D-PAD MOVE  START RESET', 8, 23, '#8fe0ff', '#102a3a');
-    // little hearts on the HUD
-    const heart = ['0110110', '1111111', '1111111', '0111110', '0011100', '0001000'];
-    for (let h = 0; h < 3; h++) {
-      for (let ry = 0; ry < 6; ry++) for (let rx = 0; rx < 7; rx++) {
-        if (heart[ry].charAt(rx) === '1') { g.fillStyle = '#22182e'; g.fillRect(221 + h * 10 + rx, 17 + ry, 1, 1); }
-      }
-      for (let ry = 0; ry < 6; ry++) for (let rx = 0; rx < 7; rx++) {
-        if (heart[ry].charAt(rx) === '1') {
-          g.fillStyle = (rx === 1 && ry === 1) ? '#ffd0d8' : '#ff4d6d';
-          g.fillRect(220 + h * 10 + rx, 17 + ry, 1, 1);
-        }
-      }
-    }
 
-    g.save();
-    g.translate(0, 32);
-    g.beginPath(); g.rect(0, 0, 256, 192); g.clip();
-    if (sec && Array.isArray(sec.tiles)) {
-      for (let r = 0; r < 12; r++) for (let c = 0; c < 16; c++) {
-        const id = sec.tiles[r * 16 + c] || 'grass';
-        const img = SGB.Tiles.getImage(id, project, 0);
-        g.drawImage(img, c * 16, r * 16);
-      }
-      (sec.entities || []).forEach((e) => {
-        try {
-          if (e.type === 'npc') {
-            g.drawImage(SGB.Sprites.getFrame('npc:' + e.kind, 0), e.x * 16, e.y * 16);
-          } else if (e.type === 'enemy') {
-            g.drawImage(SGB.Sprites.getFrame(e.kind, 0), e.x * 16, e.y * 16);
-          } else if (e.type === 'boss') {
-            const img = SGB.Sprites.getFrame(e.kind, 0, { scale: 2 });
-            const dx = Math.max(0, Math.min(224, e.x * 16 + 8 - 16));
-            const dy = Math.max(0, Math.min(160, e.y * 16 + 8 - 16));
-            g.drawImage(img, dx, dy);
-          }
-        } catch (err) { /* skip bad entity */ }
-      });
-      if (!opts.hideHero && start && project.start && project.start.section === start.section) {
-        g.drawImage(SGB.Sprites.getFrame('hero:down', 0), start.x * 16, start.y * 16);
-      }
-    } else {
-      for (let r = 0; r < 12; r++) for (let c = 0; c < 16; c++) g.drawImage(SGB.Tiles.getImage(r < 2 || r > 9 || c < 2 || c > 13 ? 'tree' : 'grass', project, 0), c * 16, r * 16);
-      pixelText(g, 'NO AREA TO SHOW', 76, 80, '#ffe27a', '#3a2a00');
-      pixelText(g, 'BUILD A SECTION FIRST', 62, 96, '#ffffff', '#102a3a');
-    }
-    g.restore();
-    return { imageData: g.getImageData(0, 0, W, H), width: W, height: H, start, sec, secName: sec ? sec.name : null };
+  /* ---------------------------------------------------- colour quantizer */
+  function toBgr16(c) {
+    return (((c[2] >> 3) & 31) << 10) | (((c[1] >> 3) & 31) << 5) | ((c[0] >> 3) & 31);
   }
 
-  /* ------------------------------------------- palettes + tiles (8 x 16) */
-  function quantizeScene(imageData) {
+  function quantizeImage(imageData, NP) {
     const data = imageData.data;
     const W = imageData.width, H = imageData.height;
-    // Count exact colours; the rendered pixel-art scenes keep this small.
     const counts = new Map();
     for (let i = 0; i < data.length; i += 4) {
       const key = (data[i] << 16) | (data[i + 1] << 8) | data[i + 2];
@@ -212,7 +271,6 @@
     const K = Math.min(128, all.length);
     const cols = all.slice(0, K).map(([key, w]) => ({ r: (key >> 16) & 255, g: (key >> 8) & 255, b: key & 255, w }));
     const backdrop = { r: cols[0].r, g: cols[0].g, b: cols[0].b };
-    // Map every pixel to its nearest source colour (colour 0 is the backdrop).
     const px = new Uint8Array(W * H);
     for (let i = 0, p = 0; i < data.length; i += 4, p++) {
       const r = data[i], g = data[i + 1], b = data[i + 2];
@@ -225,11 +283,7 @@
       }
       px[p] = best;
     }
-    // Group the non-backdrop colours into 8 SNES background palettes of 15
-    // colours each (index 0 of every palette is the shared backdrop colour).
-    // The two most common contrasting colours (usually the path and dark ink)
-    // are repeated in every palette so mixed text, HUD and sprite tiles keep them.
-    const NP = 8, MAXC = 15;
+    const MAXC = 15;
     const other = [];
     for (let i = 1; i < K; i++) other.push(i);
     const reservedIdx = [];
@@ -293,7 +347,6 @@
         }
       }
     }
-    // Build the palettes, merging near colours when a cluster is over capacity.
     const palettes = [];
     for (let p = 0; p < NP; p++) {
       const entries = [];
@@ -327,7 +380,6 @@
       while (pal.length < 16) pal.push(backdrop);
       palettes.push(pal);
     }
-    // Nearest colour inside each palette for every source colour.
     const toLocal = [];
     const errors = [];
     for (let p = 0; p < NP; p++) {
@@ -347,7 +399,6 @@
       }
       toLocal.push(map); errors.push(err);
     }
-    // Choose the palette for each 8x8 tile that reproduces its pixels closest.
     const tw = Math.ceil(W / 8), th = Math.ceil(H / 8);
     const paletteIdx = new Uint8Array(W * H);
     const colorIdx = new Uint8Array(W * H);
@@ -387,555 +438,3055 @@
     for (let p = 0; p < NP; p++) {
       for (let q = 0; q < 16; q++) {
         const c = palettes[p][q];
-        const bgr = (((c.b >> 3) & 31) << 10) | (((c.g >> 3) & 31) << 5) | ((c.r >> 3) & 31);
+        const bgr = toBgr16([c.r, c.g, c.b]);
         const at = (p * 16 + q) * 2;
         paletteBytes[at] = bgr & 255;
         paletteBytes[at + 1] = (bgr >> 8) & 255;
       }
     }
-    return { palettes: paletteBytes, paletteIdx, colorIdx, W, H, paletteCount: NP, colorCount: K };
+    return { palettes: paletteBytes, paletteIdx, colorIdx, W, H, backdrop };
   }
 
-  function packTiles(q) {
-    const W = q.W, H = q.H, pidx = q.paletteIdx, pix = q.colorIdx;
-    const tiles = [], index = new Map();
-    const cols = Math.ceil(W / 8), rows = Math.ceil(H / 8);
-    const tilemap = new Uint8Array(2048);
-    for (let ty = 0; ty < rows; ty++) {
-      for (let tx = 0; tx < cols; tx++) {
-        const pal = pidx[(ty * 8) * W + tx * 8] & 7;
-        const b = new Uint8Array(32);
-        for (let y = 0; y < 8; y++) {
-          let p0 = 0, p1 = 0, p2 = 0, p3 = 0;
-          for (let x = 0; x < 8; x++) {
-            const sx = tx * 8 + x, sy = ty * 8 + y;
-            const c = (sx < W && sy < H) ? pix[sy * W + sx] : 0;
-            const bit = 7 - x;
-            if (c & 1) p0 |= 1 << bit;
-            if (c & 2) p1 |= 1 << bit;
-            if (c & 4) p2 |= 1 << bit;
-            if (c & 8) p3 |= 1 << bit;
+  function packTile4bpp(pixels) {
+    const b = new Uint8Array(32);
+    for (let y = 0; y < 8; y++) {
+      let p0 = 0, p1 = 0, p2 = 0, p3 = 0;
+      for (let x = 0; x < 8; x++) {
+        const c = pixels[y * 8 + x];
+        const bit = 7 - x;
+        if (c & 1) p0 |= 1 << bit;
+        if (c & 2) p1 |= 1 << bit;
+        if (c & 4) p2 |= 1 << bit;
+        if (c & 8) p3 |= 1 << bit;
+      }
+      b[y * 2] = p0; b[y * 2 + 1] = p1;
+      b[16 + y * 2] = p2; b[16 + y * 2 + 1] = p3;
+    }
+    return b;
+  }
+
+  function makeBgAtlas() {
+    const tiles = [];
+    const index = new Map();
+    function add(bytes) {
+      const key = Array.from(bytes).join(',');
+      let i = index.get(key);
+      if (i === undefined) {
+        if (tiles.length >= 1024) throw new Error('Too many background tiles for the SNES cartridge');
+        i = tiles.length;
+        tiles.push(bytes);
+        index.set(key, i);
+      }
+      return i;
+    }
+    return { tiles, add };
+  }
+
+  function renderWorldTileMap(project, tileIds) {
+    const atlas = makeBgAtlas();
+    const idList = Array.from(tileIds);
+    const cols = 16;
+    const rows = Math.max(1, Math.ceil(idList.length / cols));
+    const W = cols * 16, H = rows * 16;
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const g = cv.getContext('2d'); g.imageSmoothingEnabled = false;
+    const imgs = new Map();
+    idList.forEach((id, i) => {
+      let img;
+      try { img = SGB.Tiles.getImage(id, project, 0); } catch (err) { img = SGB.Tiles.getImage('grass', project, 0); }
+      imgs.set(id, img);
+      g.drawImage(img, (i % cols) * 16, Math.floor(i / cols) * 16);
+    });
+    const sheet = g.getImageData(0, 0, W, H);
+    const q = quantizeImage(sheet, 7);
+    const entryMap = new Map();
+    idList.forEach((id, i) => {
+      const tc = i % cols, tr = Math.floor(i / cols);
+      const entries = new Array(4);
+      for (let by = 0; by < 2; by++) {
+        for (let bx = 0; bx < 2; bx++) {
+          const blockX = tc * 2 + bx, blockY = tr * 2 + by;
+          const pal = q.paletteIdx[(blockY * 8) * W + blockX * 8] & 7;
+          const pixels = new Uint8Array(64);
+          for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+            pixels[y * 8 + x] = q.colorIdx[(blockY * 8 + y) * W + (blockX * 8 + x)];
           }
-          // SNES 4bpp: planes 0/1 interleaved per row (16 bytes), then planes 2/3 (16 bytes)
-          b[y * 2] = p0; b[y * 2 + 1] = p1;
-          b[16 + y * 2] = p2; b[16 + y * 2 + 1] = p3;
+          const tileIndex = atlas.add(packTile4bpp(pixels));
+          entries[by * 2 + bx] = tileIndex | (pal << 10);
         }
-        const key = Array.from(b).join(',');
-        let ti = index.get(key);
-        if (ti === undefined) { ti = tiles.length; tiles.push(b); index.set(key, ti); }
-        const off = (ty * 32 + tx) * 2;
-        tilemap[off] = ti & 255;
-        tilemap[off + 1] = ((ti >> 8) & 3) | ((pal & 7) << 2);
       }
-    }
-    return { tiles, tilemap };
+      entryMap.set(id, entries);
+    });
+    return { atlas, entryMap, backdrop: q.backdrop, palettes: q.palettes };
   }
 
-  /* --------------------------------------------------------- 65816 builder */
-  function Asm(origin) {
-    this.origin = origin; this.b = []; this.labels = {}; this.fix = [];
-  }
-  Asm.prototype.pc = function () { return this.origin + this.b.length; };
-  Asm.prototype.emit = function () { for (let i = 0; i < arguments.length; i++) this.b.push(arguments[i] & 255); };
-  Asm.prototype.label = function (n) { this.labels[n] = this.pc(); };
-  Asm.prototype.lda8 = function (v) { this.emit(0xA9, v); };
-  Asm.prototype.lda16 = function (v) { this.emit(0xA9, v & 255, (v >> 8) & 255); };
-  Asm.prototype.ldaAbs = function (addr) { this.emit(0xAD, addr & 255, (addr >> 8) & 255); };
-  Asm.prototype.sta = function (addr) { this.emit(0x8D, addr & 255, (addr >> 8) & 255); };
-  Asm.prototype.stz = function (addr) { this.emit(0x9C, addr & 255, (addr >> 8) & 255); };
-  Asm.prototype.ldx16 = function (v) { this.emit(0xA2, v & 255, (v >> 8) & 255); };
-  Asm.prototype.ldxAbs = function (addr) { this.emit(0xAE, addr & 255, (addr >> 8) & 255); };
-  Asm.prototype.ldaAbsX = function (addr) { this.emit(0xBD, addr & 255, (addr >> 8) & 255); };
-  Asm.prototype.staAbsX = function (addr) { this.emit(0x9D, addr & 255, (addr >> 8) & 255); };
-  Asm.prototype.ldaLongX = function (addr) { this.emit(0xBF, addr & 255, (addr >> 8) & 255, (addr >> 16) & 255); };
-  Asm.prototype.bitAbs = function (addr) { this.emit(0x2C, addr & 255, (addr >> 8) & 255); };
-  Asm.prototype.oraAbs = function (addr) { this.emit(0x0D, addr & 255, (addr >> 8) & 255); };
-  Asm.prototype.cmp8 = function (v) { this.emit(0xC9, v & 255); };
-  Asm.prototype.cmp16 = function (v) { this.emit(0xC9, v & 255, (v >> 8) & 255); };
-  Asm.prototype.cpx16 = function (v) { this.emit(0xE0, v & 255, (v >> 8) & 255); };
-  Asm.prototype.cpy16 = function (v) { this.emit(0xC0, v & 255, (v >> 8) & 255); };
-  Asm.prototype.and8 = function (v) { this.emit(0x29, v & 255); };
-  Asm.prototype.ora8 = function (v) { this.emit(0x09, v & 255); };
-  Asm.prototype.adc8 = function (v) { this.emit(0x69, v & 255); };
-  Asm.prototype.sbc8 = function (v) { this.emit(0xE9, v & 255); };
-  Asm.prototype.inx = function () { this.emit(0xE8); };
-  Asm.prototype.dex = function () { this.emit(0xCA); };
-  Asm.prototype.clc = function () { this.emit(0x18); };
-  Asm.prototype.sec = function () { this.emit(0x38); };
-  Asm.prototype.lsr = function () { this.emit(0x4A); };
-  Asm.prototype.asl = function () { this.emit(0x0A); };
-  Asm.prototype.branch = function (op, label) { this.emit(op, 0); this.fix.push({ rel: true, at: this.b.length - 1, label, base: this.pc() }); };
-  Asm.prototype.jmp = function (label) { this.emit(0x4C, 0, 0); this.fix.push({ rel: false, at: this.b.length - 2, label }); };
-  Asm.prototype.jsr = function (label) { this.emit(0x20, 0, 0); this.fix.push({ rel: false, at: this.b.length - 2, label }); };
-  Asm.prototype.rts = function () { this.emit(0x60); };
-  Asm.prototype.rti = function () { this.emit(0x40); };
-  Asm.prototype.resolve = function () {
-    for (const f of this.fix) {
-      const target = this.labels[f.label];
-      if (target === undefined) throw new Error('ROM asm: missing label ' + f.label);
-      if (f.rel) {
-        const off = target - f.base;
-        if (off < -128 || off > 127) throw new Error('ROM asm: branch out of range for ' + f.label + ' (' + off + ')');
-        this.b[f.at] = off & 255;
-      } else {
-        this.b[f.at] = target & 255; this.b[f.at + 1] = (target >> 8) & 255;
-      }
+  function addUiAndFontTiles(atlas, backdrop) {
+    const PAL7 = 7 << 10;
+    function tileWord(fn) {
+      const pixels = new Uint8Array(64);
+      for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) pixels[y * 8 + x] = fn(x, y);
+      return atlas.add(packTile4bpp(pixels)) | PAL7;
     }
-    return new Uint8Array(this.b);
-  };
-
-  /* -------------------------------------------------- playable hero sprite */
-  function buildHeroSprite() {
-    const dirs = ['down', 'up', 'left', 'right'];
-    const frames = [];
-    const colorCounts = new Map();
-    for (let d = 0; d < 4; d++) {
-      frames[d] = [];
-      for (let f = 0; f < 4; f++) {
-        const cv = SGB.Sprites.getFrame('hero:' + dirs[d], f);
-        const img = cv.getContext('2d').getImageData(0, 0, 16, 16);
-        frames[d][f] = img;
-        const data = img.data;
-        for (let i = 0; i < data.length; i += 4) {
-          if (data[i + 3] < 128) continue;
-          const key = (data[i] << 16) | (data[i + 1] << 8) | data[i + 2];
-          colorCounts.set(key, (colorCounts.get(key) || 0) + 1);
-        }
-      }
-    }
-    let entries = Array.from(colorCounts.entries()).map(([key, w]) => ({
-      r: (key >> 16) & 255, g: (key >> 8) & 255, b: key & 255, w
-    }));
-    if (!entries.length) entries = [{ r: 255, g: 255, b: 255, w: 1 }];
-    while (entries.length > 15) {
-      let bi = 0, bj = 1, bd = Infinity;
-      for (let a = 0; a < entries.length; a++) {
-        for (let b = a + 1; b < entries.length; b++) {
-          const dr = entries[a].r - entries[b].r, dg = entries[a].g - entries[b].g, db = entries[a].b - entries[b].b;
-          const d = dr * dr * 0.3 + dg * dg * 0.59 + db * db * 0.11;
-          if (d < bd) { bd = d; bi = a; bj = b; }
-        }
-      }
-      const A = entries[bi], B = entries[bj];
-      const w = A.w + B.w;
-      entries[bi] = {
-        r: Math.round((A.r * A.w + B.r * B.w) / w),
-        g: Math.round((A.g * A.w + B.g * B.w) / w),
-        b: Math.round((A.b * A.w + B.b * B.w) / w),
-        w
-      };
-      entries.splice(bj, 1);
-    }
-    entries.sort((a, b) => (a.r * 0.299 + a.g * 0.587 + a.b * 0.114) - (b.r * 0.299 + b.g * 0.587 + b.b * 0.114));
-    const pal = entries.map((c) => [c.r, c.g, c.b]);
-    const palette = new Uint8Array(32);
+    const uiDark = tileWord(() => 2);
+    const uiTop = tileWord((x, y) => (y === 0 ? 3 : 2));
+    const uiBottom = tileWord((x, y) => (y >= 6 ? 3 : 2));
+    const fontMap = new Uint16Array(128);
+    for (let i = 0; i < 128; i++) fontMap[i] = uiDark;
+    Object.keys(FONT).forEach((ch) => {
+      if (ch.length !== 1) return;
+      const code = ch.charCodeAt(0);
+      if (code < 32 || code >= 127) return;
+      if (ch === ' ') { fontMap[code] = uiDark; return; }
+      const rows = glyphRows[ch];
+      const word = tileWord((x, y) => {
+        if (y < 7 && x >= 1 && x <= 5 && rows[y].charAt(x - 1) === '1') return 1;
+        return 2;
+      });
+      fontMap[code] = word;
+    });
+    const uiPal = new Uint8Array(32);
+    const colors = [
+      backdrop || [0, 0, 0],
+      [255, 255, 255], [18, 16, 42], [255, 207, 74], [143, 224, 255],
+      [255, 77, 109], [63, 191, 104], [120, 128, 160], [255, 160, 64],
+      [18, 16, 42], [18, 16, 42], [18, 16, 42], [18, 16, 42],
+      [18, 16, 42], [18, 16, 42], [18, 16, 42]
+    ];
     for (let i = 0; i < 16; i++) {
-      const c = i === 0 || i > pal.length ? [0, 0, 0] : pal[i - 1];
-      const bgr = (((c[2] >> 3) & 31) << 10) | (((c[1] >> 3) & 31) << 5) | ((c[0] >> 3) & 31);
-      palette[i * 2] = bgr & 255;
-      palette[i * 2 + 1] = (bgr >> 8) & 255;
+      const bgr = toBgr16(colors[i]);
+      uiPal[i * 2] = bgr & 255;
+      uiPal[i * 2 + 1] = (bgr >> 8) & 255;
+    }
+    return { uiDark, uiTop, uiBottom, fontMap, uiPal };
+  }
+
+  /* ------------------------------------------------------- sprite atlas */
+  function quantizeSpriteFrames(frameList) {
+    const counts = new Map();
+    for (const f of frameList) {
+      const d = f.data;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 3] < 128) continue;
+        const key = (d[i] << 16) | (d[i + 1] << 8) | d[i + 2];
+        counts.set(key, (counts.get(key) || 0) + 1);
+      }
+    }
+    let cols = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]).map(([key, w]) => ({
+      key, r: (key >> 16) & 255, g: (key >> 8) & 255, b: key & 255, w
+    }));
+    if (!cols.length) cols = [{ key: 0xffffff, r: 255, g: 255, b: 255, w: 1 }];
+    const K = Math.min(cols.length, 128);
+    cols = cols.slice(0, K);
+    const keyToIdx = new Map();
+    cols.forEach((c, i) => keyToIdx.set(c.key, i));
+    const NP = 8, MAXC = 15;
+    const nRes = Math.min(2, cols.length);
+    const reserved = cols.slice(0, nRes);
+    const free = [];
+    for (let i = nRes; i < K; i++) free.push(i);
+    const clusterCap = Math.max(1, MAXC - nRes);
+    const centers = [];
+    if (free.length > 0) {
+      centers.push({ r: cols[free[0]].r, g: cols[free[0]].g, b: cols[free[0]].b });
+      while (centers.length < NP && centers.length < free.length) {
+        let best = -1, bestScore = -1;
+        for (const idx of free) {
+          const c = cols[idx];
+          let md = Infinity;
+          for (const ce of centers) {
+            const dr = ce.r - c.r, dg = ce.g - c.g, db = ce.b - c.b;
+            const d = dr * dr * 0.3 + dg * dg * 0.59 + db * db * 0.11;
+            if (d < md) md = d;
+          }
+          const score = md * (1 + Math.sqrt(c.w));
+          if (score > bestScore) { bestScore = score; best = idx; }
+        }
+        if (best < 0) {
+          for (const idx of free) { if (!centers.some((ce) => ce.idx === idx)) { best = idx; break; } }
+        }
+        if (best < 0) break;
+        const c = cols[best];
+        centers.push({ r: c.r, g: c.g, b: c.b });
+      }
+    }
+    while (centers.length < NP) centers.push({ r: 0, g: 0, b: 0 });
+    const assign = new Uint8Array(K);
+    if (free.length > 0) {
+      for (let iter = 0; iter < 20; iter++) {
+        const sums = Array.from({ length: NP }, () => ({ r: 0, g: 0, b: 0, w: 0 }));
+        for (const idx of free) {
+          const c = cols[idx];
+          let best = 0, bd = Infinity;
+          for (let j = 0; j < NP; j++) {
+            const ce = centers[j];
+            const dr = ce.r - c.r, dg = ce.g - c.g, db = ce.b - c.b;
+            const d = dr * dr * 0.3 + dg * dg * 0.59 + db * db * 0.11;
+            if (d < bd) { bd = d; best = j; }
+          }
+          assign[idx] = best;
+          const s = sums[best]; s.r += c.r * c.w; s.g += c.g * c.w; s.b += c.b * c.w; s.w += c.w;
+        }
+        for (let j = 0; j < NP; j++) {
+          const s = sums[j];
+          if (s.w > 0) centers[j] = { r: s.r / s.w, g: s.g / s.w, b: s.b / s.w };
+        }
+      }
+    }
+    const palettes = [];
+    for (let p = 0; p < NP; p++) {
+      const entries = [];
+      for (const idx of free) {
+        if (assign[idx] !== p) continue;
+        const c = cols[idx];
+        entries.push({ r: c.r, g: c.g, b: c.b, w: c.w });
+      }
+      while (entries.length > clusterCap) {
+        let bi = 0, bj = 1, bd = Infinity;
+        for (let a = 0; a < entries.length; a++) {
+          for (let b = a + 1; b < entries.length; b++) {
+            const dr = entries[a].r - entries[b].r, dg = entries[a].g - entries[b].g, db = entries[a].b - entries[b].b;
+            const d = dr * dr * 0.3 + dg * dg * 0.59 + db * db * 0.11;
+            if (d < bd) { bd = d; bi = a; bj = b; }
+          }
+        }
+        const A = entries[bi], B = entries[bj];
+        const w = A.w + B.w;
+        entries[bi] = {
+          r: Math.round((A.r * A.w + B.r * B.w) / w),
+          g: Math.round((A.g * A.w + B.g * B.w) / w),
+          b: Math.round((A.b * A.w + B.b * B.w) / w),
+          w
+        };
+        entries.splice(bj, 1);
+      }
+      const pal = [{ r: 0, g: 0, b: 0 }];
+      for (const e of reserved) pal.push({ r: e.r, g: e.g, b: e.b, w: e.w });
+      for (const e of entries) pal.push(e);
+      while (pal.length < 16) pal.push({ r: 0, g: 0, b: 0 });
+      palettes.push(pal);
+    }
+    const toLocal = [];
+    for (let p = 0; p < NP; p++) {
+      const map = new Uint8Array(K);
+      for (let i = 0; i < K; i++) {
+        const c = cols[i];
+        let best = 1, bd = Infinity;
+        for (let q = 1; q < 16; q++) {
+          const pc = palettes[p][q];
+          const dr = pc.r - c.r, dg = pc.g - c.g, db = pc.b - c.b;
+          const d = dr * dr * 0.3 + dg * dg * 0.59 + db * db * 0.11;
+          if (d < bd) { bd = d; best = q; }
+        }
+        map[i] = best;
+      }
+      toLocal.push(map);
+    }
+    const paletteBytes = new Uint8Array(NP * 32);
+    for (let p = 0; p < NP; p++) {
+      for (let q = 0; q < 16; q++) {
+        const c = palettes[p][q];
+        const bgr = toBgr16([c.r, c.g, c.b]);
+        const at = (p * 16 + q) * 2;
+        paletteBytes[at] = bgr & 255;
+        paletteBytes[at + 1] = (bgr >> 8) & 255;
+      }
     }
     const tiles = [];
-    const sub = [[0, 0], [8, 0], [0, 8], [8, 8]];
-    for (let d = 0; d < 4; d++) {
-      for (let f = 0; f < 4; f++) {
-        const data = frames[d][f].data;
-        const idx = new Uint8Array(256);
-        for (let p = 0; p < 256; p++) {
-          if (data[p * 4 + 3] < 128) { idx[p] = 0; continue; }
-          const r = data[p * 4], gg = data[p * 4 + 1], b = data[p * 4 + 2];
-          let best = 1, bd = Infinity;
-          for (let k = 0; k < pal.length; k++) {
-            const dr = pal[k][0] - r, dg = pal[k][1] - gg, db = pal[k][2] - b;
-            const dist = dr * dr * 0.3 + dg * dg * 0.59 + db * db * 0.11;
-            if (dist < bd) { bd = dist; best = k + 1; }
-          }
-          idx[p] = best;
-        }
-        for (const [ox, oy] of sub) {
-          const tile = new Uint8Array(32);
-          for (let y = 0; y < 8; y++) {
-            let p0 = 0, p1 = 0, p2 = 0, p3 = 0;
-            for (let x = 0; x < 8; x++) {
-              const c = idx[(oy + y) * 16 + (ox + x)];
-              const bit = 7 - x;
-              if (c & 1) p0 |= 1 << bit;
-              if (c & 2) p1 |= 1 << bit;
-              if (c & 4) p2 |= 1 << bit;
-              if (c & 8) p3 |= 1 << bit;
+    const tileIndex = new Map();
+    function addTile(bytes) {
+      const key = Array.from(bytes).join(',');
+      let i = tileIndex.get(key);
+      if (i === undefined) {
+        if (tiles.length >= 512) throw new Error('Too many sprite tiles for the SNES cartridge');
+        i = tiles.length;
+        tiles.push(bytes);
+        tileIndex.set(key, i);
+      }
+      return i;
+    }
+    function nearestColorIndex(r, g, b) {
+      const key = (r << 16) | (g << 8) | b;
+      const exact = keyToIdx.get(key);
+      if (exact !== undefined) return exact;
+      let best = 0, bd = Infinity;
+      for (let i = 0; i < K; i++) {
+        const cc = cols[i];
+        const dr = cc.r - r, dg = cc.g - g, db = cc.b - b;
+        const d = dr * dr * 0.3 + dg * dg * 0.59 + db * db * 0.11;
+        if (d < bd) { bd = d; best = i; }
+      }
+      return best;
+    }
+    const frameEntries = [];
+    for (const f of frameList) {
+      const bw = Math.ceil(f.width / 8), bh = Math.ceil(f.height / 8);
+      const fw = f.width, fh = f.height;
+      const opaque = new Uint8Array(fw * fh);
+      const ciMap = new Uint8Array(fw * fh);
+      for (let i = 0, p = 0; i < f.data.length; i += 4, p++) {
+        if (f.data[i + 3] < 128) { opaque[p] = 0; continue; }
+        opaque[p] = 1;
+        ciMap[p] = nearestColorIndex(f.data[i], f.data[i + 1], f.data[i + 2]);
+      }
+      const entries = [];
+      for (let by = 0; by < bh; by++) {
+        for (let bx = 0; bx < bw; bx++) {
+          let bestP = 0, bestErr = Infinity;
+          for (let p = 0; p < NP && bestErr > 0; p++) {
+            let err = 0;
+            const map = toLocal[p];
+            for (let y = 0; y < 8 && err < bestErr; y++) {
+              const sy = by * 8 + y;
+              if (sy >= fh) break;
+              for (let x = 0; x < 8; x++) {
+                const sx = bx * 8 + x;
+                if (sx >= fw) continue;
+                const pos = sy * fw + sx;
+                if (!opaque[pos]) continue;
+                const o = pos * 4;
+                const q = map[ciMap[pos]];
+                const pc = palettes[p][q];
+                const dr = pc.r - f.data[o], dg = pc.g - f.data[o + 1], db = pc.b - f.data[o + 2];
+                err += dr * dr * 0.3 + dg * dg * 0.59 + db * db * 0.11;
+                if (err >= bestErr) break;
+              }
             }
-            tile[y * 2] = p0; tile[y * 2 + 1] = p1;
-            tile[16 + y * 2] = p2; tile[16 + y * 2 + 1] = p3;
+            if (err < bestErr) { bestErr = err; bestP = p; }
           }
-          tiles.push(tile);
+          const map = toLocal[bestP];
+          const pixels = new Uint8Array(64);
+          for (let y = 0; y < 8; y++) {
+            const sy = by * 8 + y;
+            for (let x = 0; x < 8; x++) {
+              const sx = bx * 8 + x;
+              if (sx >= fw || sy >= fh) { pixels[y * 8 + x] = 0; continue; }
+              const pos = sy * fw + sx;
+              if (!opaque[pos]) { pixels[y * 8 + x] = 0; continue; }
+              pixels[y * 8 + x] = map[ciMap[pos]];
+            }
+          }
+          const ti = addTile(packTile4bpp(pixels));
+          const tileLow = ti & 255;
+          const attrLow = (bestP << 1) | (ti >= 256 ? 1 : 0);
+          entries.push(tileLow, attrLow);
         }
       }
+      frameEntries.push(entries);
     }
-    return { palette, tiles };
+    return { palettes: paletteBytes, tiles, frameEntries };
   }
 
-  function buildCode(opts) {
-    const tilesBytes = opts.tilesBytes;
-    const heroTilesBytes = opts.heroTilesBytes;
-    const startX = opts.startX | 0;
-    const startY = opts.startY | 0;
+  function getFrameImageData(kind, frame, opts) {
+    const cv = SGB.Sprites.getFrame(kind, frame, opts || {});
+    return cv.getContext('2d').getImageData(0, 0, cv.width, cv.height);
+  }
+
+  function customCanvasFrame(w, h, drawFn) {
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    const g = cv.getContext('2d'); g.imageSmoothingEnabled = false;
+    drawFn(g);
+    return g.getImageData(0, 0, w, h);
+  }
+
+
+  if (false) {
+  /* ---------------------------------------------------- game asset plan */
+  function planGameAssets(project) {
+    const sections = project.sections || {};
+    const keys = Object.keys(sections);
+    const activeSectionKeys = [];
+    const areaByKey = {};
+    const validKeys = new Set(keys);
+    const edgeList = [];
+    const edgeIndex = new Map();
+    const npcList = [];
+    const npcIndex = new Map();
+    const enemyList = [];
+    const enemyIndex = new Map();
+    const bossList = [];
+    const bossIndex = new Map();
+
+    const tileIds = new Set();
+    const bgIds = [];
+    keys.forEach((k) => {
+      const sec = sections[k];
+      if (!sec || !Array.isArray(sec.tiles)) return;
+      const idx = activeSectionKeys.length;
+      activeSectionKeys.push(k);
+      const tiles = new Uint8Array(192);
+      for (let i = 0; i < 192; i++) {
+        const id = sec.tiles[i] || 'grass';
+        let def = null;
+        try { def = SGB.Tiles.getDef(id, project); } catch (err) { def = null; }
+        tiles[i] = def && (def.solid || def.liquid) ? 1 : 0;
+        if (def && def.hazard) tiles[i] |= 2;
+        if (def && def.liquid) tiles[i] |= 4;
+        tileIds.add(id);
+      }
+      areaByKey[k] = idx;
+    });
+    Array.from(tileIds).forEach((id) => bgIds.push(id));
+    bgIds.push('grass', 'tree', 'path', 'water');
+    const bgIdIndex = new Map();
+    bgIds.forEach((id, i) => { if (!bgIdIndex.has(id)) bgIdIndex.set(id, i); });
+
+    keys.forEach((k) => {
+      const sec = sections[k];
+      if (!sec || !areaByKey.hasOwnProperty(k)) return;
+      const areaIdx = areaByKey[k];
+      const [cx, cy] = k.split(',').map(Number);
+      const dirs = [
+        ['left', cx - 1, cy, 0], ['right', cx + 1, cy, 1],
+        ['up', cx, cy - 1, 2], ['down', cx, cy + 1, 3]
+      ];
+      dirs.forEach(([side, nx, ny, dir]) => {
+        const nk = nx + ',' + ny;
+        if (!validKeys.has(nk) || !areaByKey.hasOwnProperty(nk)) return;
+        const toIdx = areaByKey[nk];
+        const ek = areaIdx + '>' + toIdx + ':' + dir;
+        if (edgeIndex.has(ek)) return;
+        const eIdx = edgeList.length;
+        edgeIndex.set(ek, eIdx);
+        edgeList.push({ from: areaIdx, to: toIdx, dir, toKey: nk });
+      });
+      (sec.entities || []).forEach((e) => {
+        if (!e || typeof e !== 'object') return;
+        if (e.type === 'npc') {
+          const fk = 'npc:' + (SGB.Sprites && SGB.Sprites.hasNpc && SGB.Sprites.hasNpc(e.kind) ? e.kind : 'elder');
+          let frameId = npcIndex.get(fk);
+          if (frameId === undefined) { frameId = npcList.length; npcIndex.set(fk, frameId); npcList.push(fk); }
+          let x = e.x | 0, y = e.y | 0;
+          x = Math.max(0, Math.min(15, x)); y = Math.max(0, Math.min(11, y));
+          const txt = encodeGameText(e.name || 'VILLAGER', e.text || 'HELLO, HERO!');
+          const strIdx = pushGameStrings(txt);
+          const rec = { area: areaIdx, x, y, frameId, nameStr: strIdx.name, textStr: strIdx.text, kind: e.kind || 'elder' };
+          areaExtras[areaIdx] = areaExtras[areaIdx] || [];
+          areaExtras[areaIdx].push({ type: 1, ...rec });
+        } else if (e.type === 'enemy' && SGB.Data && SGB.Data.ENEMIES && SGB.Data.ENEMIES[e.kind]) {
+          const def = SGB.Data.ENEMIES[e.kind];
+          let fk = null;
+          if (SGB.Sprites && SGB.Sprites.hasEnemy && SGB.Sprites.hasEnemy(e.kind)) fk = e.kind;
+          else fk = 'stalfos';
+          let frameId = enemyIndex.get(fk);
+          if (frameId === undefined) { frameId = enemyList.length; enemyIndex.set(fk, frameId); enemyList.push(fk); }
+          const hp = def.hpRange ? Math.max(def.hpRange[0], Math.min(def.hpRange[1], (e.hp | 0) || def.hp)) : (def.hp || 2);
+          areaExtras[areaIdx] = areaExtras[areaIdx] || [];
+          areaExtras[areaIdx].push({
+            type: 2, x: Math.max(0, Math.min(15, e.x | 0)), y: Math.max(0, Math.min(11, e.y | 0)),
+            frameId, hp: Math.max(1, Math.min(9, hp)), speed: Math.max(1, Math.min(255, Math.round((def.speed || 0.5) * 60))),
+            dmg: Math.max(1, Math.min(4, def.damage || 1)), category: def.category === 'shooter' ? 1 : 0
+          });
+        } else if (e.type === 'boss' && SGB.Data && SGB.Data.BOSSES && SGB.Data.BOSSES[e.kind]) {
+          const def = SGB.Data.BOSSES[e.kind];
+          let fk = null;
+          if (SGB.Sprites && SGB.Sprites.hasEnemy && SGB.Sprites.hasEnemy(e.kind)) fk = e.kind;
+          else fk = 'stalfos';
+          let frameId = bossIndex.get(fk);
+          if (frameId === undefined) { frameId = bossList.length; bossIndex.set(fk, frameId); bossList.push(fk); }
+          const hp = Math.max(3, Math.min(9, (e.hp | 0) || def.hp || 5));
+          areaExtras[areaIdx] = areaExtras[areaIdx] || [];
+          areaExtras[areaIdx].push({
+            type: 3, x: Math.max(0, Math.min(15, e.x | 0)), y: Math.max(0, Math.min(11, e.y | 0)),
+            frameId, hp, speed: Math.max(1, Math.min(255, Math.round((def.speed || 0.45) * 60))),
+            dmg: 1, category: def.category === 'shooter' ? 1 : 0
+          });
+        }
+      });
+    });
+
+    return {
+      activeSectionKeys, areaByKey, edgeList, npcList, enemyList, bossList,
+      bgIds, bgIdIndex, areaExtras, sections
+    };
+  }
+
+  const gameStringPool = [];
+  const gameStringIndex = new Map();
+  function pushGameStrings(pair) {
+    if (!pair) return { name: 0, text: 0 };
+    function push(s) {
+      if (gameStringIndex.has(s)) return gameStringIndex.get(s);
+      let off = 0;
+      for (const item of gameStringPool) off += item.length;
+      const idx = off;
+      gameStringPool.push(s);
+      gameStringIndex.set(s, idx);
+      return idx;
+    }
+    return { name: push(pair.name), text: push(pair.text) };
+  }
+  function encodeGameText(name, text) {
+    const clean = (s, max) => cleanText(s, max || 0);
+    const n = clean(name, 24) || 'VILLAGER';
+    let t = clean(text, 360);
+    t = t.replace(/\s+/g, ' ');
+    // split long text into <= 32-char display chunks, separated by '-'
+    const words = t.split(' ').filter(Boolean);
+    const chunks = [];
+    let cur = '';
+    for (const w of words) {
+      if ((cur + ' ' + w).trim().length > 31) { if (cur) chunks.push(cur); cur = w; } else cur = (cur ? cur + ' ' : '') + w;
+    }
+    if (cur) chunks.push(cur);
+    const joined = (chunks.join('-') || 'HELLO').slice(0, 420);
+    return { name: n + '\0', text: joined + '\0' };
+  }
+  /* The string pool is module-level but rebuilt per export by planGameAssets. */
+  function resetGameStrings() {
+    gameStringPool.length = 0;
+    gameStringIndex.clear();
+  }
+  let areaExtras = {};
+
+  /* ---------------------------------------------------- 65816 game code */
+  function buildGameCode(project, plan, assets) {
+    const C = {
+      TILE: 16, COLS: 16, ROWS: 12, VIEW_W: 256, VIEW_H: 192, HUD_H: 32,
+      SCREEN_W: 256, SCREEN_H: 224
+    };
+    const W = 256, PH = 192;
+    const start = project.start && plan.areaByKey.hasOwnProperty(project.start.section)
+      ? project.start : { section: plan.activeSectionKeys[0] || '0,0', x: 8, y: 5 };
+    const startArea = plan.areaByKey[start.section];
+    if (startArea === undefined) throw new Error('The project has no built areas to export');
+    const startCol = Math.max(0, Math.min(15, start.x | 0));
+    const startRow = Math.max(0, Math.min(11, start.y | 0));
+
     const a = new Asm(0x8000);
-    // native mode, clean 16-bit registers while setting stack/direct page, then 16-bit X/Y + 8-bit A
+    // zero page / low WRAM state
+    const Z = {
+      heroX: 0x10, heroY: 0x11, heroDir: 0x12, heroFrame: 0x13, heroAnim: 0x14,
+      padCur: 0x15, padPrev: 0x16, padEdge: 0x17, heroMoving: 0x18,
+      attackTimer: 0x19, attackDir: 0x1A, attackCooldown: 0x1B,
+      shieldDown: 0x1C, t1: 0x1D, t2: 0x1E, t3: 0x1F, t4: 0x20,
+      areaIdx: 0x22, areaBase: 0x24, areaBaseHi: 0x25,
+      frameTick: 0x26, nmiFlag: 0x28, dlgTimer: 0x29,
+      transition: 0x30, flashTimer: 0x31, invuln: 0x32, msgTimer: 0x33,
+      dlgNameP: 0x36, dlgNameB: 0x38, dlgTextP: 0x3A, dlgTextB: 0x3C,
+      strPos: 0x40, strRemain: 0x41, strLine: 0x42, readBank: 0x43, readPtr: 0x44,
+      cellRow: 0x46, cellCol: 0x47, cellVal: 0x48,
+      tryX: 0x4A, tryY: 0x4C, boxX: 0x4E, boxY: 0x50, boxW: 0x52, boxH: 0x53,
+      dmgX: 0x54, dmgY: 0x56, hitCount: 0x58, enemyCnt: 0x59,
+      hitX: 0x5A, hitY: 0x5C, hitW: 0x5E, hitH: 0x5F, hitSource: 0x60,
+      curAreaTileBase: 0x62, curAreaNpcBase: 0x64,
+      tmpWord: 0x66, tmpWord2: 0x68, tmpByte: 0x6A, ppuTick: 0x6B,
+      bossHp: 0x6C, bossMax: 0x6D, heroHp: 0x6E, heroHpMax: 0x6F
+    };
+    const abs = (addr) => { a.emit(0x0D, addr & 255, (addr >> 8) & 255); };
+    const ldaZ = (z) => { a.emit(0xA5, z & 255); };
+    const staZ = (z) => { a.emit(0x85, z & 255); };
+    const ldxZ = (z) => { a.emit(0xA6, z & 255); };
+    const ldyZ = (z) => { a.emit(0xA4, z & 255); };
+    const stxZ = (z) => { a.emit(0x86, z & 255); };
+    const incZ = (z) => { a.emit(0xE6, z & 255); };
+    const decZ = (z) => { a.emit(0xC6, z & 255); };
+    const cmpZ = (z) => { a.emit(0xC5, z & 255); };
+    const ldaZAbsX = (z) => { a.emit(0xB5, z & 255); };
+    const staZAbsX = (z) => { a.emit(0x95, z & 255); };
+    const adcZ = (z) => { a.emit(0x65, z & 255); };
+    const sbcZ = (z) => { a.emit(0xE5, z & 255); };
+    const andZ = (z) => { a.emit(0x25, z & 255); };
+    const oraZ = (z) => { a.emit(0x05, z & 255); };
+    const ldaZInd = (z) => { a.emit(0xB2, z & 255); };
+    const staZInd = (z) => { a.emit(0x92, z & 255); };
+    const ldaZIndY = (z) => { a.emit(0xB1, z & 255); };
+
     a.emit(0x78, 0x18, 0xFB, 0xD8); // SEI; CLC; XCE; CLD
-    a.emit(0xC2, 0x30);             // REP #$30
-    a.lda16(0x1FFF); a.emit(0x1B);  // TCS
-    a.lda16(0x0000); a.emit(0x5B);  // TCD
-    a.emit(0xE2, 0x20);             // SEP #$20 (8-bit A, 16-bit X/Y)
-    a.lda8(0x00); a.emit(0x48, 0xAB); // PHA; PLB -> data bank 0
-    // reset CPU I/O: interrupts off, no DMA/HDMA, slow ROM, standard controller port
+    a.rep(0x30);
+    a.lda16(0x1FFF); a.tcs();
+    a.lda16(0x0000); a.tcd();
+    a.sep(0x20);
+    a.lda8(0x00); a.pha(); a.plb();
     a.lda8(0x00);
     [0x4200, 0x4201, 0x420B, 0x420C, 0x420D].forEach((r) => a.sta(r));
-    // PPU warm-up: forced blank, then wait for two vblanks
     a.lda8(0x80); a.sta(0x2100);
-    a.label('vb1'); a.bitAbs(0x4212); a.branch(0x10, 'vb1');
-    a.label('vb2'); a.bitAbs(0x4212); a.branch(0x10, 'vb2');
-    // full PPU register initialization while forced blank
-    a.lda8(0x01);
-    a.sta(0x2101);                  // OBJSEL: OBJ tiles at VRAM word $2000, 8x8 / 16x16
-    a.sta(0x2105);                  // BGMODE: mode 1, 8x8 tiles
-    a.sta(0x210B);                  // BG12NBA: BG1 tiles at VRAM word $1000
+    a.label('vb0'); a.bitAbs(0x4212); a.bpl('vb0');
+    a.label('vb0b'); a.bitAbs(0x4212); a.bpl('vb0b');
+    // PPU init
     a.lda8(0x00);
-    [0x2102, 0x2103, 0x2106, 0x2107, 0x2108, 0x2109, 0x210A, 0x210C,
-     0x2116, 0x2117, 0x211A, 0x2121, 0x2122, 0x2123, 0x2124, 0x2125,
-     0x2126, 0x2127, 0x2128, 0x2129, 0x212A, 0x212B, 0x212C, 0x212D,
-     0x212E, 0x212F, 0x2130, 0x2131, 0x2132, 0x2133].forEach((r) => a.sta(r));
-    // clear scroll latches ($210D-$2114) and mode 7 registers ($211B-$2120)
-    for (let r = 0x210D; r <= 0x2120; r++) { a.sta(r); a.sta(r); }
-    a.lda8(0x80); a.sta(0x2115);    // VMAIN: increment word address after high byte write
-    // DMA upload helper on channel 0: A-bus -> B-bus, 16-bit length
-    const dma = (srcBank, srcAddr, bReg, len, mode) => {
-      a.lda8(mode || 0); a.sta(0x4300);                 // direction A->B, transfer mode
-      a.lda8(bReg); a.sta(0x4301);                      // B-bus register
-      a.lda8(srcAddr & 255); a.sta(0x4302);             // source address low
-      a.lda8((srcAddr >> 8) & 255); a.sta(0x4303);      // source address high
-      a.lda8(srcBank & 255); a.sta(0x4304);             // source bank
-      a.lda8(len & 255); a.sta(0x4305);                 // length low
-      a.lda8((len >> 8) & 255); a.sta(0x4306);          // length high
-      a.lda8(0x01); a.sta(0x420B);                      // trigger DMA channel 0
-    };
-    // CGRAM: 8 background palettes ($00:A000, 256 bytes) and sprite palette 0 ($00:AC20)
-    a.lda8(0x00); a.sta(0x2121);
-    dma(0x00, 0xA000, 0x22, 0x0100);
-    a.lda8(0x80); a.sta(0x2121);
-    dma(0x00, 0xAC20, 0x22, 0x20);
-    // VRAM tilemap from $00:A100 (2048 bytes) at word $0000
-    a.lda8(0x00); a.sta(0x2116); a.sta(0x2117);
-    dma(0x00, 0xA100, 0x18, 0x0800, 0x01);
-    // VRAM background tiles from bank 1 ($01:8000) at word $1000
-    a.lda8(0x00); a.sta(0x2116);
-    a.lda8(0x10); a.sta(0x2117);
-    dma(0x01, 0x8000, 0x18, tilesBytes, 0x01);
-    // VRAM hero sprite tiles from $00:B000 at word $2000
-    a.lda8(0x00); a.sta(0x2116);
-    a.lda8(0x20); a.sta(0x2117);
-    dma(0x00, 0xB000, 0x18, heroTilesBytes, 0x01);
-    // copy the 544-byte OAM template from $00:AA00 into WRAM $0200
-    a.ldx16(0x0000);
-    a.label('oamCopy');
-    a.ldaAbsX(0xAA00); a.staAbsX(0x0200); a.inx();
-    a.cpx16(0x0220); a.branch(0xD0, 'oamCopy');
-    // hero starting position and state (zero-page WRAM $10-$27)
-    a.lda8(startX); a.sta(0x10); a.sta(0x25); // hero X and Start-reset X
-    a.lda8(startY); a.sta(0x11); a.sta(0x26); // hero Y and Start-reset Y
-    a.lda8(0x00); a.sta(0x12); a.sta(0x13); a.sta(0x14); a.sta(0x27);
-    // first OAM copy, then enable BG1 + OBJ and turn the display on in vblank
-    a.jsr('updateOam');
-    a.jsr('oamDma');
-    a.lda8(0x11); a.sta(0x212C);
-    // horizontal scroll 0, vertical scroll -1 so source row 0 shows on screen row 0
+    [0x2101, 0x2102, 0x2103, 0x2105, 0x2106, 0x2107, 0x2108, 0x2109, 0x210A, 0x210B, 0x210C,
+      0x210F, 0x2110, 0x2111, 0x2112, 0x2113, 0x2114, 0x211A, 0x211B, 0x211C, 0x211D, 0x211E,
+      0x211F, 0x2120, 0x2123, 0x2124, 0x2125, 0x2126, 0x2127, 0x2128, 0x2129, 0x212A, 0x212B,
+      0x212C, 0x212D, 0x212E, 0x212F, 0x2130, 0x2131, 0x2132, 0x2133].forEach((r) => a.sta(r));
+    // scroll: BG1 horizontal 0, vertical -1
     a.lda8(0x00); a.sta(0x210D); a.sta(0x210D);
     a.lda8(0xFF); a.sta(0x210E); a.sta(0x210E);
+    a.lda8(0x80); a.sta(0x2115);
+    // VRAM: tilemap at word $0000 (BG1SC=0), tiles at word $1000 (BG12NBA=1 -> $1000), sprite tiles $2000 (OBSEL=1)
+    a.lda8(0x00); a.sta(0x2116); a.sta(0x2117);
+    a.lda8(0x00); a.sta(0x4300); a.lda8(0x18); a.sta(0x4301);
+    a.lda8(0x00); a.sta(0x4302); a.lda8(0xA0); a.sta(0x4303); a.lda8(0x00); a.sta(0x4304);
+    a.lda8(0x00); a.sta(0x4305); a.lda8(0x08); a.sta(0x4306);
+    a.lda8(0x01); a.sta(0x420B); // tilemap from bank 0 $A000? (see file layout)
+    // BG palette + UI palette from bank 0 $B000
+    a.lda8(0x00); a.sta(0x2121);
+    dmaFrom(a, 0x00, 0xB000, 0x22, 0x0100, 0x00);
+    // BG tile atlas from bank 0 $C000 (or bank 4) at word $1000
+    a.lda8(0x00); a.sta(0x2116); a.lda8(0x10); a.sta(0x2117);
+    dmaFrom(a, assets.bgTileBank, 0x8000, 0x18, assets.bgTileLen, 0x01);
+    // sprite tiles at word $2000
+    a.lda8(0x00); a.sta(0x2116); a.lda8(0x20); a.sta(0x2117);
+    dmaFrom(a, assets.spriteTileBank, 0x8000, 0x18, assets.spriteTileLen, 0x01);
+    // object palette at CGRAM 128
+    a.lda8(0x80); a.sta(0x2121);
+    dmaFrom(a, 0x00, assets.spritePalOff, 0x22, 0x0100, 0x00);
+    // OAM template: hide all sprites
+    a.ldx16(0x0000);
+    a.label('oamInit');
+    a.lda8(0x00); a.staAbsX(0x0200); a.lda8(0xE0); a.staAbsX(0x0201);
+    a.lda8(0x00); a.staAbsX(0x0202); a.lda8(0x00); a.staAbsX(0x0203);
+    a.inx(); a.inx(); a.inx(); a.inx();
+    a.cpx16(0x0200); a.bne('oamInit');
+    a.ldx16(0x0000);
+    a.label('hiInit'); a.lda8(0x00); a.staAbsX(0x0400); a.inx(); a.cpx16(0x0020); a.bne('hiInit');
+    // clear hero + dynamic state
+    a.lda8(startCol * 16); a.sta(Z.heroX); a.sta(Z.heroX + 0x30);
+    a.lda8(startRow * 16); a.sta(Z.heroY); a.sta(Z.heroY + 0x30);
+    a.lda8(0x02); a.sta(Z.heroDir);
+    a.lda8(0x00);
+    [Z.heroFrame, Z.heroAnim, Z.padCur, Z.padPrev, Z.padEdge, Z.heroMoving, Z.attackTimer,
+      Z.attackDir, Z.attackCooldown, Z.shieldDown, Z.frameTick, Z.nmiFlag, Z.dlgTimer,
+      Z.transition, Z.flashTimer, Z.invuln, Z.msgTimer, Z.areaIdx, Z.heroHp, Z.heroHpMax,
+      Z.bossHp, Z.bossMax].forEach((z) => a.sta(z));
+    a.lda8(0x05); a.sta(Z.heroHpMax); a.sta(Z.heroHp);
+    a.lda8(startArea); a.sta(Z.areaIdx);
+    a.jsr('loadArea');
+    a.lda8(0x01); a.sta(0x212C); // enable BG1+OBJ
+    a.lda8(0x0F); a.sta(0x2100);
+    a.lda8(0x80); a.sta(0x4200); // NMI on
+    a.cli();
+    a.label('forever');
+    a.jsr('waitFrame');
+    a.jsr('gameFrame');
+    a.jmp('forever');
+
+    function dmaFrom(asm, srcBank, srcAddr, bReg, len, mode) {
+      asm.lda8(mode || 0); asm.sta(0x4300);
+      asm.lda8(bReg); asm.sta(0x4301);
+      asm.lda8(srcAddr & 255); asm.sta(0x4302);
+      asm.lda8((srcAddr >> 8) & 255); asm.sta(0x4303);
+      asm.lda8(srcBank & 255); asm.sta(0x4304);
+      asm.lda8(len & 255); asm.sta(0x4305);
+      asm.lda8((len >> 8) & 255); asm.sta(0x4306);
+      asm.lda8(0x01); asm.sta(0x420B);
+    }
+
+    // NMI handler
+    a.label('nmi');
+    a.pha(); a.phx(); a.phy(); a.phb();
+    a.lda8(0x00); a.pha(); a.plb();
+    a.ldaAbs(0x4210);
+    a.lda8(0x01); a.sta(Z.nmiFlag);
+    a.lda8(0x40); a.sta(0x2119); // ack? harmless
+    a.jsr('oamDma');
+    a.ldx16(0x0000); a.stxZ(Z.strPos);
+    a.plb(); a.ply(); a.plx(); a.pla();
+    a.rti();
+
+    // waitFrame: wait for NMI flag
+    a.label('waitFrame');
+    a.lda8(0x00); a.sta(Z.nmiFlag);
+    a.label('wfLoop'); a.ldaAbs(0x4210); a.ldaAbs(Z.nmiFlag); a.beq('wfLoop');
+    a.lda8(0x00); a.sta(Z.nmiFlag);
+    a.rts();
+
+    // loadArea: read current area descriptor, load BG tilemap, clear enemies
+    a.label('loadArea');
+    // area descriptor = 16 bytes each at bank 5:$8000
+    a.ldaAbs(Z.areaIdx);
+    a.rep(0x20); a.asl(); a.asl(); a.asl(); a.asl(); a.tax();
+    a.sep(0x20);
+    a.ldaLongX(0x058000); a.sta(Z.curAreaTileBase);
+    a.ldaLongX(0x058001); a.sta(Z.curAreaTileBase + 1);
+    a.ldaLongX(0x058002); a.sta(Z.curAreaNpcBase);
+    a.ldaLongX(0x058003); a.sta(Z.curAreaNpcBase + 1);
+    a.jsr('uploadTilemap');
+    // reset enemies
+    a.lda8(0x00); a.sta(Z.enemyCnt);
+    // reset attack state
+    a.lda8(0x00); a.sta(Z.attackTimer); a.sta(Z.attackCooldown); a.sta(Z.shieldDown); a.sta(Z.heroAnim);
+    a.lda8(0x00); a.sta(Z.bossHp);
+    a.jsr('spawnAreaEnemies');
+    a.jsr('updateOam');
+    a.rts();
+
+    // uploadTilemap: 32x32 BG tilemap to VRAM $0000, centered 256x224 window from 16x12 source
+    a.label('uploadTilemap');
+    a.rep(0x30);
+    a.lda16(0x0000); a.sta(0x2116); // VRAM word address $0000
+    a.sep(0x20);
+    a.ldy16(0x0000);
+    a.label('utRow');
+    a.ldx16(0x0000);
+    a.label('utCol');
+    // write tile word for screen position X=col, Y=row: source = scene shifted by -8,-16 on X/Y
+    // xSrc = col - 8, ySrc = row - 16 -> both multiples of 8; tile coords = xSrc/8, ySrc/8
+    // if out of 0..31 -> tile 0 (grass)
+    a.tya(); a.clc(); a.sbc8(0x10); // ySrc = row - 16 -> can be negative; use 0..27? tile rows 0..31 from 16..31? We store 16x12 tiles at tile col 0..15,row 0..11
+    a.jmp('utWriteZero'); // placeholder replaced below
+    a.label('utWriteZero');
+    a.lda8(0x00);
+    a.sta(0x2118); a.sta(0x2119);
+    a.inx(); a.cpx16(0x0020); a.bne('utCol');
+    a.iny(); a.cpy16(0x0020); a.bne('utRow');
+    a.rts();
+
+    /* Everything past the boot stub is appended by the second half of this file:
+       input, movement, sword, shield, NPC dialogue, enemies, OAM and area transitions. */
+    return { a, Z, W, PH, abs, ldaZ, staZ, ldxZ, ldyZ, stxZ, incZ, decZ, cmpZ, ldaZAbsX, staZAbsX, adcZ, sbcZ, andZ, oraZ, ldaZInd, staZInd, ldaZIndY, dmaFrom, startCol, startRow, startArea, assets, plan, project };
+  }
+  }
+
+
+
+  if (false) {
+  /* ==================================================== playable ROM engine */
+  function makeCodeContext(assets) {
+    const a = new Asm(0x8000);
+    const Z = {
+      heroX: 0x10, heroY: 0x11, dir: 0x12, frame: 0x13, walkTimer: 0x14,
+      pad: 0x15, padExtra: 0x16, prevSword: 0x17,
+      attackTimer: 0x18, attackCooldown: 0x19, attackDir: 0x1A, shieldFlag: 0x1B,
+      hp: 0x1C, maxHp: 0x1D, invuln: 0x1E, frameCounter: 0x1F,
+      section: 0x20, sectionHi: 0x21, dialogueActive: 0x22, dialoguePage: 0x23,
+      dialoguePages: 0x24, deathFlag: 0x25, entityCount: 0x26, dmaMode: 0x28,
+      pageLo: 0x38, pageHi: 0x39, pageBank: 0x3A,
+      dlgLo: 0x3B, dlgHi: 0x3C, dlgBank: 0x3D,
+      oamLo: 0x60, oamHi: 0x61,
+      descLo: 0x70, descHi: 0x71
+    };
+    return { a, Z, assets };
+  }
+
+  function emitBoot(c) {
+    const a = c.a, Z = c.Z, assets = c.assets;
+    a.emit(0x78, 0x18, 0xFB, 0xD8); // SEI; CLC; XCE; CLD
+    a.rep(0x30);
+    a.lda16(0x1FFF); a.tcs();
+    a.lda16(0x0000); a.tcd();
+    a.sep(0x20);
+    a.lda8(0x00); a.pha(); a.plb();
+    a.lda8(0x00);
+    [0x4200, 0x4201, 0x420B, 0x420C, 0x420D].forEach((r) => a.sta(r));
+    a.lda8(0x80); a.sta(0x2100);
+    a.label('vb0'); a.bitAbs(0x4212); a.bpl('vb0');
+    a.label('vb0b'); a.bitAbs(0x4212); a.bpl('vb0b');
+    // PPU register setup
+    a.lda8(0x02); a.sta(0x2101); // OBJSEL: 8x8/16x16, name base 2 -> word $4000
+    a.lda8(0x01); a.sta(0x2105); // BGMODE: mode 1
+    a.lda8(0x1F); a.sta(0x2107); // BG1SC: tilemap at word $7C00
+    a.lda8(0x00); a.sta(0x210B); // BG12NBA: BG1 tiles at word $0000
+    a.lda8(0x00);
+    [0x2102, 0x2103, 0x2106, 0x2108, 0x2109, 0x210A, 0x210C, 0x211A, 0x211B, 0x211C, 0x211D,
+      0x211E, 0x211F, 0x2120, 0x2123, 0x2124, 0x2125, 0x2126, 0x2127, 0x2128, 0x2129, 0x212A,
+      0x212B, 0x212C, 0x212D, 0x212E, 0x212F, 0x2130, 0x2131, 0x2132, 0x2133].forEach((r) => a.sta(r));
+    a.lda8(0x00); a.sta(0x210D); a.sta(0x210D); // BG1HOFS = 0
+    a.lda8(0xFF); a.sta(0x210E); a.sta(0x210E); // BG1VOFS = -1 (row 0 at top)
+    a.lda8(0x80); a.sta(0x2115); // VMAIN: increment word after high byte
+    // BG palettes
+    a.lda8(0x00); a.sta(0x2121);
+    dmaSetup(a, 0x00, 0xC000, 0x22, 0x0100, 0x00);
+    // OBJ palettes
+    a.lda8(0x80); a.sta(0x2121);
+    dmaSetup(a, 0x00, 0xC100, 0x22, 0x0100, 0x00);
+    // BG tiles -> VRAM word $0000
+    a.lda8(0x00); a.sta(0x2116); a.sta(0x2117);
+    dmaSetup(a, assets.bgTileBank, 0x8000, 0x18, assets.bgTileLen, 0x01);
+    // OBJ tiles -> VRAM word $4000
+    a.lda8(0x00); a.sta(0x2116); a.lda8(0x40); a.sta(0x2117);
+    dmaSetup(a, assets.spriteTileBank, 0x8000, 0x18, assets.spriteTileLen, 0x01);
+    // clear OAM high table $0400-$041F
+    a.ldx16(0x0000);
+    a.label('bootHiClear');
+    a.lda8(0x00); a.staAbsX(0x0400); a.inx(); a.cpx16(0x0020); a.bne('bootHiClear');
+    // reset game state
+    a.lda8(0x00);
+    [Z.dir, Z.frame, Z.walkTimer, Z.pad, Z.padExtra, Z.prevSword, Z.attackTimer, Z.attackCooldown,
+      Z.attackDir, Z.shieldFlag, Z.invuln, Z.frameCounter, Z.sectionHi, Z.dialogueActive,
+      Z.dialoguePage, Z.dialoguePages, Z.deathFlag, Z.entityCount, Z.dmaMode].forEach((z) => a.sta(z));
+    a.lda8(0x03); a.sta(Z.hp); a.sta(Z.maxHp);
+    a.lda8(0x00); a.sta(Z.section);
+    // hero position from globals at $C520: [0]=startArea, [1]=startCol, [2]=startRow
+    a.ldaAbs(0xC520); a.sta(Z.section);
+    a.ldaAbs(0xC521); a.asl(); a.asl(); a.asl(); a.asl(); a.sta(Z.heroX);
+    a.ldaAbs(0xC522); a.asl(); a.asl(); a.asl(); a.asl(); a.sta(Z.heroY);
+    a.jsr('loadSection');
+    a.jsr('processDmaMode');
+    a.lda8(0x11); a.sta(0x212C); // enable BG1 + OBJ on main screen
+    a.jsr('buildOam');
+    a.jsr('oamDma');
     a.jsr('waitVblank');
     a.lda8(0x0F); a.sta(0x2100);
-    // main loop: one input/move/OAM update per frame
+    a.jmp('mainLoop');
+  }
+
+  function dmaSetup(a, srcBank, srcAddr, bReg, len, mode) {
+    a.lda8(mode || 0); a.sta(0x4300);
+    a.lda8(bReg); a.sta(0x4301);
+    a.lda8(srcAddr & 255); a.sta(0x4302);
+    a.lda8((srcAddr >> 8) & 255); a.sta(0x4303);
+    a.lda8(srcBank & 255); a.sta(0x4304);
+    a.lda8(len & 255); a.sta(0x4305);
+    a.lda8((len >> 8) & 255); a.sta(0x4306);
+    a.lda8(0x01); a.sta(0x420B);
+  }
+
+  function emitCore(c) {
+    const a = c.a, Z = c.Z, assets = c.assets;
+    const heroKind = assets.heroKind, shieldKind = assets.shieldKind, slashKind = assets.slashKind;
+    const shotKind = assets.shotKind, heartFullKind = assets.heartFullKind, heartEmptyKind = assets.heartEmptyKind;
+
     a.label('mainLoop');
     a.jsr('readPad');
-    a.jsr('checkStart');
+    a.incAbs(Z.frameCounter);
+    // sword button edge (B/Y): $15 & $C0
+    a.ldaAbs(Z.pad); a.and8(0xC0); a.sta(0x30);
+    a.ldaAbs(Z.prevSword); a.eor8(0xFF); a.andAbs(0x30); a.sta(0x31);
+    a.ldaAbs(0x30); a.sta(Z.prevSword);
+    // shield buttons (A/X/L/R): $16 & $0F
+    a.ldaAbs(Z.padExtra); a.and8(0x0F); a.sta(0x32);
+    // dialogue?
+    a.ldaAbs(Z.dialogueActive); a.bne('mainDialogue');
+    a.ldaAbs(0x31); a.beq('noAction');
+    a.jsr('tryTalkOrAttack');
+    a.label('noAction');
+    a.stz(Z.shieldFlag);
+    a.ldaAbs(0x32); a.beq('shieldDone');
+    a.ldaAbs(Z.attackTimer); a.bne('shieldDone');
+    a.lda8(0x01); a.sta(Z.shieldFlag);
+    a.label('shieldDone');
+    a.ldaAbs(Z.attackTimer); a.beq('atZero'); a.decAbs(Z.attackTimer);
+    a.label('atZero');
+    a.ldaAbs(Z.attackCooldown); a.beq('acZero'); a.decAbs(Z.attackCooldown);
+    a.label('acZero');
+    a.ldaAbs(Z.invuln); a.beq('invZero'); a.decAbs(Z.invuln);
+    a.label('invZero');
     a.jsr('updateHero');
-    a.jsr('updateOam');
+    a.jsr('updateEntities');
+    a.jsr('updateProjectiles');
+    a.ldaAbs(Z.deathFlag); a.beq('mainOam');
+    a.jsr('respawnRun');
+    a.bra('mainOam');
+    a.label('mainDialogue');
+    a.stz(Z.shieldFlag);
+    a.ldaAbs(0x31); a.beq('mainOam');
+    a.jsr('advanceDialogue');
+    a.label('mainOam');
+    a.jsr('buildOam');
     a.jsr('waitVblank');
     a.jsr('oamDma');
+    a.jsr('processDmaMode');
     a.jmp('mainLoop');
-    // checkStart: pressing Start returns the hero to the starting tile (on press edge)
-    a.label('checkStart');
-    a.ldaAbs(0x15); a.and8(0x10); a.branch(0xF0, 'csNo');
-    a.ldaAbs(0x27); a.and8(0x10); a.branch(0xD0, 'csNo');
-    a.ldaAbs(0x25); a.sta(0x10);
-    a.ldaAbs(0x26); a.sta(0x11);
-    a.stz(0x12); a.stz(0x13); a.stz(0x14); a.stz(0x16);
-    a.label('csNo');
-    a.ldaAbs(0x15); a.sta(0x27);
-    a.rts();
-    // readPad: latch controller port 1 and read the first 8 button bits
-    // (B Y Select Start Up Down Left Right -> $15 bits 7..0)
+
+    // readPad: 12 bits -> $15 (B,Y,Select,Start,Up,Down,Left,Right) and $16 (A,X,L,R)
     a.label('readPad');
     a.lda8(0x01); a.sta(0x4016);
     a.lda8(0x00); a.sta(0x4016);
-    a.stz(0x15);
+    a.stz(Z.pad);
     a.ldx16(0x0008);
-    a.label('padLoop');
-    a.ldaAbs(0x4016);
-    a.lsr();
-    a.emit(0x2E, 0x15, 0x00);       // ROL $0015
-    a.dex();
-    a.branch(0xD0, 'padLoop');
+    a.label('padLoop1');
+    a.ldaAbs(0x4016); a.lsr(); a.rolAbs(Z.pad); a.dex(); a.bne('padLoop1');
+    a.stz(Z.padExtra);
+    a.ldx16(0x0004);
+    a.label('padLoop2');
+    a.ldaAbs(0x4016); a.lsr(); a.rolAbs(Z.padExtra); a.dex(); a.bne('padLoop2');
     a.rts();
-    // updateHero: D-pad movement (2 px/frame) with solid-block collision and 4-frame walk cycle
-    a.label('updateHero');
-    a.ldaAbs(0x15); a.and8(0x08); a.branch(0xD0, 'goUp');
-    a.ldaAbs(0x15); a.and8(0x04); a.branch(0xD0, 'goDown');
-    a.ldaAbs(0x15); a.and8(0x02); a.branch(0xD0, 'goLeft');
-    a.ldaAbs(0x15); a.and8(0x01); a.branch(0xD0, 'goRight');
-    a.stz(0x13); a.stz(0x14);
+
+    a.label('waitVblank');
+    a.label('wvClear'); a.bitAbs(0x4212); a.bmi('wvClear');
+    a.label('wvSet'); a.bitAbs(0x4212); a.bpl('wvSet');
     a.rts();
-    a.label('goUp');
-    a.lda8(0x01); a.sta(0x12);
-    a.ldaAbs(0x10); a.sta(0x17);
-    a.ldaAbs(0x11); a.cmp8(0x02); a.branch(0x90, 'upClamp');
-    a.sec(); a.sbc8(0x02); a.jmp('setUpY');
-    a.label('upClamp'); a.lda8(0x00);
-    a.label('setUpY'); a.sta(0x18); a.jmp('tryMove');
-    a.label('goDown');
-    a.lda8(0x00); a.sta(0x12);
-    a.ldaAbs(0x10); a.sta(0x17);
-    a.ldaAbs(0x11); a.clc(); a.adc8(0x02); a.sta(0x18); a.jmp('tryMove');
-    a.label('goLeft');
-    a.lda8(0x02); a.sta(0x12);
-    a.ldaAbs(0x11); a.sta(0x18);
-    a.ldaAbs(0x10); a.cmp8(0x02); a.branch(0x90, 'leftClamp');
-    a.sec(); a.sbc8(0x02); a.jmp('setLeftX');
-    a.label('leftClamp'); a.lda8(0x00);
-    a.label('setLeftX'); a.sta(0x17); a.jmp('tryMove');
-    a.label('goRight');
-    a.lda8(0x03); a.sta(0x12);
-    a.ldaAbs(0x11); a.sta(0x18);
-    a.ldaAbs(0x10); a.clc(); a.adc8(0x02); a.sta(0x17); a.jmp('tryMove');
-    // tryMove: validate the candidate position in $17 (X) / $18 (Y)
-    a.label('tryMove');
-    a.ldaAbs(0x17); a.cmp8(0xF1); a.branch(0xB0, 'moveBlocked');
-    a.ldaAbs(0x18); a.cmp8(0xB1); a.branch(0xB0, 'moveBlocked');
-    a.ldaAbs(0x18); a.clc(); a.adc8(0x02);
-    for (let i = 0; i < 4; i++) a.lsr();
-    a.sta(0x1A);                    // row top
-    a.ldaAbs(0x18); a.clc(); a.adc8(0x0D);
-    for (let i = 0; i < 4; i++) a.lsr();
-    a.sta(0x1B);                    // row bottom
-    a.ldaAbs(0x17); a.clc(); a.adc8(0x02);
-    for (let i = 0; i < 4; i++) a.lsr();
-    a.sta(0x1C);                    // column left
-    a.ldaAbs(0x17); a.clc(); a.adc8(0x0D);
-    for (let i = 0; i < 4; i++) a.lsr();
-    a.sta(0x1D);                    // column right
-    a.jsr('checkCorners');
-    a.branch(0xD0, 'moveBlocked');
-    a.ldaAbs(0x17); a.sta(0x10);
-    a.ldaAbs(0x18); a.sta(0x11);
-    a.lda8(0x01); a.sta(0x16);
-    a.ldaAbs(0x14); a.clc(); a.adc8(0x01); a.sta(0x14);
-    a.cmp8(0x08); a.branch(0x90, 'moveDone');
-    a.stz(0x14);
-    a.ldaAbs(0x13); a.clc(); a.adc8(0x01); a.and8(0x03); a.sta(0x13);
-    a.label('moveDone'); a.rts();
-    a.label('moveBlocked'); a.stz(0x13); a.stz(0x14); a.rts();
-    // checkCorners: returns A=1 if any of the four hitbox corners hits a solid block
-    a.label('checkCorners');
-    a.ldaAbs(0x1A); a.sta(0x1E); a.ldaAbs(0x1C); a.sta(0x1F); a.jsr('cellSolid');
-    a.branch(0xF0, 'cc1'); a.rts();
-    a.label('cc1');
-    a.ldaAbs(0x1A); a.sta(0x1E); a.ldaAbs(0x1D); a.sta(0x1F); a.jsr('cellSolid');
-    a.branch(0xF0, 'cc2'); a.rts();
-    a.label('cc2');
-    a.ldaAbs(0x1B); a.sta(0x1E); a.ldaAbs(0x1C); a.sta(0x1F); a.jsr('cellSolid');
-    a.branch(0xF0, 'cc3'); a.rts();
-    a.label('cc3');
-    a.ldaAbs(0x1B); a.sta(0x1E); a.ldaAbs(0x1D); a.sta(0x1F); a.jsr('cellSolid');
-    a.rts();
-    // cellSolid: look up the 12x16 collision map at $00:A900 using row $1E and column $1F
-    a.label('cellSolid');
-    a.ldaAbs(0x1E);
-    for (let i = 0; i < 4; i++) a.asl();
-    a.oraAbs(0x1F);
-    a.sta(0x20); a.stz(0x21);
-    a.ldxAbs(0x20);
-    a.ldaAbsX(0xA900);
-    a.rts();
-    // updateOam: place the four 8x8 hero sprites (2x2 grid) into the OAM shadow at WRAM $0200
-    a.label('updateOam');
-    a.ldaAbs(0x12);
-    for (let i = 0; i < 4; i++) a.asl();
-    a.sta(0x22);                    // direction * 16
-    a.ldaAbs(0x13); a.asl(); a.asl(); // frame * 4
-    a.oraAbs(0x22);
-    a.sta(0x23);                    // tile base
-    a.ldaAbs(0x11); a.clc(); a.adc8(0x1F); a.sta(0x24); // screen Y = HUD 32 + hero Y (sprite offset)
-    // sprite 0 (top-left)
-    a.ldaAbs(0x10); a.sta(0x0200);
-    a.ldaAbs(0x24); a.sta(0x0201);
-    a.ldaAbs(0x23); a.sta(0x0202);
-    a.lda8(0x30); a.sta(0x0203);
-    // sprite 1 (top-right)
-    a.ldaAbs(0x10); a.clc(); a.adc8(0x08); a.sta(0x0204);
-    a.ldaAbs(0x24); a.sta(0x0205);
-    a.ldaAbs(0x23); a.clc(); a.adc8(0x01); a.sta(0x0206);
-    a.lda8(0x30); a.sta(0x0207);
-    // sprite 2 (bottom-left)
-    a.ldaAbs(0x10); a.sta(0x0208);
-    a.ldaAbs(0x24); a.clc(); a.adc8(0x08); a.sta(0x0209);
-    a.ldaAbs(0x23); a.clc(); a.adc8(0x02); a.sta(0x020A);
-    a.lda8(0x30); a.sta(0x020B);
-    // sprite 3 (bottom-right)
-    a.ldaAbs(0x10); a.clc(); a.adc8(0x08); a.sta(0x020C);
-    a.ldaAbs(0x24); a.clc(); a.adc8(0x08); a.sta(0x020D);
-    a.ldaAbs(0x23); a.clc(); a.adc8(0x03); a.sta(0x020E);
-    a.lda8(0x30); a.sta(0x020F);
-    a.rts();
-    // oamDma: copy all 544 bytes of the OAM shadow (WRAM $7E:0200) to OAM
+
     a.label('oamDma');
     a.lda8(0x00); a.sta(0x2102); a.sta(0x2103);
-    a.lda8(0x02); a.sta(0x4300);
-    a.lda8(0x04); a.sta(0x4301);
-    a.lda8(0x00); a.sta(0x4302);
-    a.lda8(0x02); a.sta(0x4303);
-    a.lda8(0x7E); a.sta(0x4304);
-    a.lda8(0x20); a.sta(0x4305);
-    a.lda8(0x02); a.sta(0x4306);
+    a.lda8(0x00); a.sta(0x4300); a.lda8(0x04); a.sta(0x4301);
+    a.lda8(0x00); a.sta(0x4302); a.lda8(0x02); a.sta(0x4303); a.lda8(0x7E); a.sta(0x4304);
+    a.lda8(0x20); a.sta(0x4305); a.lda8(0x02); a.sta(0x4306);
     a.lda8(0x01); a.sta(0x420B);
     a.rts();
-    // waitVblank: wait for the current vblank to end, then for the next one to start
-    a.label('waitVblank');
-    a.label('waitVblankClear');
-    a.bitAbs(0x4212); a.branch(0x30, 'waitVblankClear');
-    a.label('waitVblankSet');
-    a.bitAbs(0x4212); a.branch(0x10, 'waitVblankSet');
+
+    // processDmaMode: 1 full tilemap, 2 dialogue page overlay, 3 restore bottom rows
+    a.label('processDmaMode');
+    a.ldaAbs(Z.dmaMode); a.beq('pdDone');
+    a.cmp8(0x01); a.beq('pdFull');
+    a.cmp8(0x02); a.beq('pdPage');
+    a.cmp8(0x03); a.beq('pdRestore');
+    a.label('pdDone');
+    a.stz(Z.dmaMode); a.rts();
+    a.label('pdFull');
+    a.lda8(0x00); a.sta(0x2116); a.lda8(0x7C); a.sta(0x2117);
+    a.lda8(0x80); a.sta(0x2115);
+    a.lda8(0x01); a.sta(0x4300); a.lda8(0x18); a.sta(0x4301);
+    a.ldy16(1); a.ldaIndY(Z.descLo); a.sta(0x4302);
+    a.ldy16(2); a.ldaIndY(Z.descLo); a.sta(0x4303);
+    a.ldy16(0); a.ldaIndY(Z.descLo); a.sta(0x4304);
+    a.lda8(0x00); a.sta(0x4305); a.lda8(0x08); a.sta(0x4306);
+    a.lda8(0x01); a.sta(0x420B);
+    a.stz(Z.dmaMode); a.rts();
+    a.label('pdPage');
+    a.lda8(0xC0); a.sta(0x2116); a.lda8(0x7E); a.sta(0x2117);
+    a.ldaAbs(Z.pageLo); a.sta(0x4302); a.ldaAbs(Z.pageHi); a.sta(0x4303); a.ldaAbs(Z.pageBank); a.sta(0x4304);
+    a.lda8(0x80); a.sta(0x4305); a.lda8(0x01); a.sta(0x4306);
+    a.lda8(0x01); a.sta(0x420B);
+    a.stz(Z.dmaMode); a.rts();
+    a.label('pdRestore');
+    a.lda8(0xC0); a.sta(0x2116); a.lda8(0x7E); a.sta(0x2117);
+    a.lda8(0x01); a.sta(0x4300); a.lda8(0x18); a.sta(0x4301);
+    a.ldy16(1); a.ldaIndY(Z.descLo); a.clc(); a.adc8(0x80); a.sta(0x4302);
+    a.ldy16(2); a.ldaIndY(Z.descLo); a.adc8(0x05); a.sta(0x4303);
+    a.ldy16(0); a.ldaIndY(Z.descLo); a.sta(0x4304);
+    a.lda8(0x00); a.sta(0x4305); a.lda8(0x01); a.sta(0x4306);
+    a.lda8(0x01); a.sta(0x420B);
+    a.stz(Z.dmaMode); a.rts();
+
+    // loadSection: compute descriptor addr in $70/$71, copy collision + entities, clear projectiles
+    a.label('loadSection');
+    a.rep(0x20);
+    a.ldaAbs(Z.section);
+    a.asl(); a.asl(); a.asl(); a.asl();
+    a.clc(); a.adc16(0xC320);
+    a.staAbs(Z.descLo);
+    a.sep(0x20);
+    // collision pointer
+    a.ldy16(3); a.ldaIndY(Z.descLo); a.sta(0x46);
+    a.ldy16(4); a.ldaIndY(Z.descLo); a.sta(0x44);
+    a.ldy16(5); a.ldaIndY(Z.descLo); a.sta(0x45);
+    a.ldx16(0); a.ldy16(0);
+    a.label('lsCollLoop');
+    a.ldaLongIndY(0x44);
+    a.staAbsX(0x0500);
+    a.inx(); a.iny();
+    a.cpx16(0x00C0); a.bne('lsCollLoop');
+    // entity list pointer
+    a.ldy16(6); a.ldaIndY(Z.descLo); a.sta(0x46);
+    a.ldy16(7); a.ldaIndY(Z.descLo); a.sta(0x44);
+    a.ldy16(8); a.ldaIndY(Z.descLo); a.sta(0x45);
+    a.ldx16(0); a.ldy16(0); a.stz(Z.entityCount);
+    a.label('lsEntLoop');
+    a.ldaLongIndY(0x44);
+    a.beq('lsEntDone');
+    a.lda8(16); a.sta(0x30);
+    a.label('lsEntCopy');
+    a.ldaLongIndY(0x44);
+    a.staAbsX(0x0800);
+    a.iny(); a.inx();
+    a.decAbs(0x30); a.bne('lsEntCopy');
+    a.incAbs(Z.entityCount);
+    a.ldaAbs(Z.entityCount); a.cmp8(32); a.bcc('lsEntLoop');
+    a.label('lsEntDone');
+    // clear projectiles
+    a.ldx16(0);
+    a.label('lsProjLoop');
+    a.lda8(0x00); a.staAbsX(0x0A00);
+    for (let i = 0; i < 16; i++) a.inx();
+    a.cpx16(0x0080); a.bne('lsProjLoop');
+    a.stz(Z.dialogueActive);
+    a.lda8(0x01); a.sta(Z.dmaMode);
     a.rts();
-    a.label('irq_handler'); a.rti();
-    return { code: a.resolve(), labels: a.labels, size: a.b.length };
+
+    // buildOam
+    a.label('buildOam');
+    a.ldx16(0);
+    a.lda8(0xF0);
+    a.label('boHide');
+    a.staAbsX(0x0201);
+    for (let i = 0; i < 4; i++) a.inx();
+    a.cpx16(0x0200); a.bne('boHide');
+    a.lda8(0x00); a.sta(Z.oamLo); a.lda8(0x02); a.sta(Z.oamHi);
+    // hero
+    a.ldaAbs(Z.heroX); a.sta(0x40);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(0x1F); a.sta(0x41);
+    a.lda8(heroKind); a.sta(0x42);
+    a.ldaAbs(Z.dir); a.asl(); a.asl(); a.oraAbs(Z.frame); a.sta(0x43);
+    a.stz(0x44);
+    a.jsr('drawSprite');
+    // shield overlay
+    a.ldaAbs(Z.shieldFlag); a.beq('boNoShield');
+    a.ldaAbs(Z.heroX); a.sta(0x40);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(0x1F); a.sta(0x41);
+    a.lda8(shieldKind); a.sta(0x42);
+    a.ldaAbs(Z.dir); a.sta(0x43);
+    a.stz(0x44);
+    a.jsr('drawSprite');
+    a.label('boNoShield');
+    // sword slash
+    a.ldaAbs(Z.attackTimer); a.beq('boNoSlash');
+    a.ldaAbs(Z.heroX); a.sta(0x40);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(0x1F); a.sta(0x41);
+    a.ldaAbs(Z.attackDir); a.beq('slashDown');
+    a.cmp8(0x01); a.beq('slashUp');
+    a.cmp8(0x02); a.beq('slashLeft');
+    // right
+    a.ldaAbs(Z.heroX); a.clc(); a.adc8(0x0A); a.sta(0x40);
+    a.bra('slashDraw');
+    a.label('slashDown'); a.ldaAbs(0x41); a.clc(); a.adc8(0x0A); a.sta(0x41); a.bra('slashDraw');
+    a.label('slashUp'); a.ldaAbs(0x41); a.sec(); a.sbc8(0x0A); a.sta(0x41); a.bra('slashDraw');
+    a.label('slashLeft');
+    a.ldaAbs(Z.heroX); a.cmp8(0x0A); a.bcc('slashLeftZero');
+    a.sec(); a.sbc8(0x0A); a.sta(0x40); a.bra('slashDraw');
+    a.label('slashLeftZero'); a.lda8(0x00); a.sta(0x40);
+    a.label('slashDraw');
+    a.lda8(slashKind); a.sta(0x42);
+    a.ldaAbs(Z.attackDir); a.sta(0x43);
+    a.stz(0x44);
+    a.jsr('drawSprite');
+    a.label('boNoSlash');
+    // draw entities
+    a.ldaAbs(Z.entityCount); a.beq('boNoEnt');
+    a.sta(0x30);
+    a.ldx16(0);
+    a.label('boEntLoop');
+    a.ldaAbsX(0x0800); a.beq('boEntNext');
+    a.pha();
+    a.ldaAbsX(0x0802); a.sta(0x40);
+    a.ldaAbsX(0x0803); a.clc(); a.adc8(0x1F); a.sta(0x41);
+    a.ldaAbsX(0x0801); a.sta(0x42);
+    a.pla();
+    a.cmp8(0x01); a.beq('boNpcFrame');
+    // enemy/boss/pickup frame
+    a.ldaAbs(Z.frameCounter); a.lsr(); a.lsr(); a.and8(0x03); a.sta(0x43);
+    a.ldaAbsX(0x0808); a.and8(0x01); a.sta(0x44);
+    a.bra('boEntDraw');
+    a.label('boNpcFrame');
+    a.stz(0x43); a.stz(0x44);
+    a.label('boEntDraw');
+    a.phx();
+    a.jsr('drawSprite');
+    a.plx();
+    a.label('boEntNext');
+    for (let i = 0; i < 16; i++) a.inx();
+    a.decAbs(0x30); a.bne('boEntLoop');
+    a.label('boNoEnt');
+    // draw projectiles
+    a.ldx16(0);
+    a.label('boProjLoop');
+    a.ldaAbsX(0x0A00); a.beq('boProjNext');
+    a.ldaAbsX(0x0A01); a.sta(0x40);
+    a.ldaAbsX(0x0A02); a.clc(); a.adc8(0x1F); a.sta(0x41);
+    a.lda8(shotKind); a.sta(0x42);
+    a.stz(0x43); a.stz(0x44);
+    a.phx(); a.jsr('drawSprite'); a.plx();
+    a.label('boProjNext');
+    for (let i = 0; i < 16; i++) a.inx();
+    a.cpx16(0x0080); a.bne('boProjLoop');
+    // HUD hearts
+    a.stz(0x30);
+    a.label('boHeartLoop');
+    a.ldaAbs(0x30); a.cmp8(0x03); a.bcs('boDone');
+    a.ldaAbs(Z.hp); a.beq('boHeartEmpty');
+    a.cmpAbs(0x30); a.beq('boHeartEmpty'); a.bcc('boHeartEmpty');
+    a.lda8(heartFullKind); a.bra('boHeartKind');
+    a.label('boHeartEmpty');
+    a.lda8(heartEmptyKind);
+    a.label('boHeartKind');
+    a.sta(0x42);
+    a.ldaAbs(0x30); a.asl(); a.sta(0x31); a.asl(); a.asl(); a.clc(); a.adcAbs(0x31);
+    a.clc(); a.adc8(220); a.sta(0x40);
+    a.lda8(0x10); a.sta(0x41);
+    a.stz(0x43); a.stz(0x44);
+    a.jsr('drawSprite');
+    a.incAbs(0x30);
+    a.bra('boHeartLoop');
+    a.label('boDone');
+    a.rts();
+
+    // drawSprite: params $40 x, $41 y(OAM), $42 kind, $43 frame, $44 flags(bit0 flipH)
+    a.label('drawSprite');
+    a.ldaAbs(Z.oamHi); a.cmp8(0x04); a.bcc('dsStart');
+    a.jmp('dsDone');
+    a.label('dsStart');
+    // descriptor offset = kind * 8 into $52/$53
+    a.ldaAbs(0x42); a.sta(0x52); a.stz(0x53);
+    a.aslAbs(0x52); a.rolAbs(0x53);
+    a.aslAbs(0x52); a.rolAbs(0x53);
+    a.aslAbs(0x52); a.rolAbs(0x53);
+    a.ldxAbs(0x52);
+    a.ldaAbsX(0xE000); a.sta(0x45); // widthTiles
+    a.ldaAbsX(0xE001); a.sta(0x46); // heightTiles
+    a.ldaAbsX(0xE002); a.sta(0x48); // frameMask
+    a.ldaAbsX(0xE004); a.sta(0x4A);
+    a.ldaAbsX(0xE005); a.sta(0x4B);
+    a.ldaAbs(0x43); a.andAbs(0x48); a.sta(0x49); // masked frame
+    // stride = width * height * 2
+    a.stz(0x50); a.stz(0x51);
+    a.ldaAbs(0x46); a.sta(0x54);
+    a.label('dsStride');
+    a.ldaAbs(0x54); a.beq('dsStrideDone');
+    a.clc(); a.ldaAbs(0x50); a.adcAbs(0x45); a.sta(0x50);
+    a.ldaAbs(0x51); a.adc8(0x00); a.sta(0x51);
+    a.decAbs(0x54); a.bra('dsStride');
+    a.label('dsStrideDone');
+    a.aslAbs(0x50); a.rolAbs(0x51);
+    // frameOffset += frame * stride
+    a.ldaAbs(0x49); a.beq('dsMulDone');
+    a.label('dsMul');
+    a.clc(); a.ldaAbs(0x4A); a.adcAbs(0x50); a.sta(0x4A);
+    a.ldaAbs(0x4B); a.adcAbs(0x51); a.sta(0x4B);
+    a.decAbs(0x49); a.bne('dsMul');
+    a.label('dsMulDone');
+    a.ldxAbs(0x4A);
+    // rows
+    a.ldaAbs(0x41); a.sta(0x4D);
+    a.stz(0x47);
+    a.label('dsRowLoop');
+    a.ldaAbs(0x47); a.cmpAbs(0x46); a.bcs('dsDone');
+    a.ldaAbs(0x40); a.sta(0x4C);
+    a.stz(0x48);
+    a.label('dsColLoop');
+    a.ldaAbs(0x48); a.cmpAbs(0x45); a.bcs('dsRowNext');
+    a.ldy16(0); a.ldaAbs(0x4C); a.staIndY(0x60);
+    a.ldy16(1); a.ldaAbs(0x4D); a.staIndY(0x60);
+    a.ldy16(2); a.ldaAbsX(0xD000); a.staIndY(0x60);
+    a.ldaAbsX(0xD001); a.ora8(0x30); a.sta(0x4F);
+    a.ldaAbs(0x44); a.and8(0x01); a.beq('dsNoFlip');
+    a.ldaAbs(0x4F); a.ora8(0x40); a.sta(0x4F);
+    a.label('dsNoFlip');
+    a.ldy16(3); a.ldaAbs(0x4F); a.staIndY(0x60);
+    a.inx(); a.inx();
+    a.clc(); a.ldaAbs(0x60); a.adc8(0x04); a.sta(0x60);
+    a.ldaAbs(0x61); a.adc8(0x00); a.sta(0x61);
+    a.ldaAbs(0x61); a.cmp8(0x04); a.bcs('dsDone');
+    a.ldaAbs(0x4C); a.clc(); a.adc8(0x08); a.sta(0x4C);
+    a.incAbs(0x48); a.bra('dsColLoop');
+    a.label('dsRowNext');
+    a.ldaAbs(0x4D); a.clc(); a.adc8(0x08); a.sta(0x4D);
+    a.incAbs(0x47); a.jmp('dsRowLoop');
+    a.label('dsDone');
+    a.rts();
   }
 
-  /* ------------------------------------------------------------ ROM build */
-  function buildRom(project) {
-    const scene = renderScene(project, { hideHero: true });
-    const q = quantizeScene(scene.imageData);
-    const packed = packTiles(q);
-    const tilesBytes = packed.tiles.length * 32;
-    if (tilesBytes > 0x8000) throw new Error('Too many unique tiles for the preview cartridge (' + packed.tiles.length + ')');
-    const hero = buildHeroSprite();
-    const heroTilesBytes = hero.tiles.length * 32;
-    // 16 x 12 collision map for the starting area (1 = solid/liquid, cannot walk)
-    const solid = new Uint8Array(192);
-    if (scene.sec && Array.isArray(scene.sec.tiles)) {
+
+  function emitHero(c) {
+    const a = c.a, Z = c.Z;
+    // updateHero: read d-pad and move
+    a.label('updateHero');
+    a.ldaAbs(Z.pad); a.and8(0x08); a.bne('goUp');
+    a.ldaAbs(Z.pad); a.and8(0x04); a.bne('goDown');
+    a.ldaAbs(Z.pad); a.and8(0x02); a.bne('goLeft');
+    a.ldaAbs(Z.pad); a.and8(0x01); a.bne('goRight');
+    a.stz(Z.frame); a.stz(Z.walkTimer);
+    a.rts();
+    a.label('goUp');
+    a.ldaAbs(Z.heroY); a.bne('upMove');
+    a.jsr('tryTransUp'); a.rts();
+    a.label('upMove');
+    a.lda8(0x01); a.sta(Z.dir);
+    a.ldaAbs(Z.heroX); a.sta(0x58);
+    a.ldaAbs(Z.heroY); a.cmp8(0x02); a.bcc('upClamp');
+    a.sec(); a.sbc8(0x02); a.bra('upSetY');
+    a.label('upClamp'); a.lda8(0x00);
+    a.label('upSetY'); a.sta(0x59); a.jmp('tryMove');
+    a.label('goDown');
+    a.ldaAbs(Z.heroY); a.cmp8(0xB0); a.bcs('goDownTrans');
+    a.lda8(0x00); a.sta(Z.dir);
+    a.ldaAbs(Z.heroX); a.sta(0x58);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(0x02); a.sta(0x59); a.jmp('tryMove');
+    a.label('goDownTrans'); a.jsr('tryTransDown'); a.rts();
+    a.label('goLeft');
+    a.ldaAbs(Z.heroX); a.bne('leftMove');
+    a.jsr('tryTransLeft'); a.rts();
+    a.label('leftMove');
+    a.lda8(0x02); a.sta(Z.dir);
+    a.ldaAbs(Z.heroY); a.sta(0x59);
+    a.ldaAbs(Z.heroX); a.cmp8(0x02); a.bcc('leftClamp');
+    a.sec(); a.sbc8(0x02); a.bra('leftSetX');
+    a.label('leftClamp'); a.lda8(0x00);
+    a.label('leftSetX'); a.sta(0x58); a.jmp('tryMove');
+    a.label('goRight');
+    a.ldaAbs(Z.heroX); a.cmp8(0xF0); a.bcs('goRightTrans');
+    a.lda8(0x03); a.sta(Z.dir);
+    a.ldaAbs(Z.heroY); a.sta(0x59);
+    a.ldaAbs(Z.heroX); a.clc(); a.adc8(0x02); a.sta(0x58); a.jmp('tryMove');
+    a.label('goRightTrans'); a.jsr('tryTransRight'); a.rts();
+
+    a.label('tryMove');
+    a.ldaAbs(0x58); a.cmp8(0xF1); a.bcs('moveBlocked');
+    a.ldaAbs(0x59); a.cmp8(0xB1); a.bcs('moveBlocked');
+    a.jsr('checkPos');
+    a.bne('moveBlocked');
+    a.ldaAbs(0x58); a.sta(Z.heroX);
+    a.ldaAbs(0x59); a.sta(Z.heroY);
+    a.incAbs(Z.walkTimer);
+    a.ldaAbs(Z.walkTimer); a.cmp8(8); a.bcc('moveDone');
+    a.stz(Z.walkTimer);
+    a.ldaAbs(Z.frame); a.incA(); a.and8(3); a.sta(Z.frame);
+    a.label('moveDone'); a.rts();
+    a.label('moveBlocked');
+    a.stz(Z.frame); a.stz(Z.walkTimer);
+    a.rts();
+
+    a.label('checkPos');
+    a.ldaAbs(0x59); a.clc(); a.adc8(0x02); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x50);
+    a.ldaAbs(0x59); a.clc(); a.adc8(0x0D); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x51);
+    a.ldaAbs(0x58); a.clc(); a.adc8(0x02); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x52);
+    a.ldaAbs(0x58); a.clc(); a.adc8(0x0D); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x53);
+    a.jsr('checkCorners');
+    a.rts();
+    a.label('checkCorners');
+    a.ldaAbs(0x50); a.sta(0x54); a.ldaAbs(0x52); a.sta(0x55); a.jsr('cellSolid'); a.bne('ccBlocked');
+    a.ldaAbs(0x50); a.sta(0x54); a.ldaAbs(0x53); a.sta(0x55); a.jsr('cellSolid'); a.bne('ccBlocked');
+    a.ldaAbs(0x51); a.sta(0x54); a.ldaAbs(0x52); a.sta(0x55); a.jsr('cellSolid'); a.bne('ccBlocked');
+    a.ldaAbs(0x51); a.sta(0x54); a.ldaAbs(0x53); a.sta(0x55); a.jsr('cellSolid'); a.bne('ccBlocked');
+    a.lda8(0x00); a.rts();
+    a.label('ccBlocked'); a.lda8(0x01); a.rts();
+    a.label('cellSolid');
+    a.ldaAbs(0x54); a.asl(); a.asl(); a.asl(); a.asl(); a.oraAbs(0x55); a.sta(0x56);
+    a.stz(0x57);
+    a.ldyAbs(0x56);
+    a.ldaAbsY(0x0500);
+    a.rts();
+
+    a.label('tryTransLeft'); a.lda8(0x00); a.sta(0x5E); a.ldy16(9); a.bra('transCommon');
+    a.label('tryTransRight'); a.lda8(0x01); a.sta(0x5E); a.ldy16(10); a.bra('transCommon');
+    a.label('tryTransUp'); a.lda8(0x02); a.sta(0x5E); a.ldy16(11); a.bra('transCommon');
+    a.label('tryTransDown'); a.lda8(0x03); a.sta(0x5E); a.ldy16(12); a.bra('transCommon');
+    a.label('transCommon');
+    a.ldaIndY(Z.descLo);
+    a.cmp8(0xFF); a.bne('transGo'); a.jmp('transNone');
+    a.label('transGo');
+    a.sta(Z.section); a.stz(Z.sectionHi);
+    a.jsr('loadSection');
+    a.ldaAbs(0x5E); a.beq('transDoLeft');
+    a.cmp8(0x01); a.beq('transDoRight');
+    a.cmp8(0x02); a.beq('transDoUp');
+    a.lda8(0x00); a.sta(Z.heroY); a.bra('adjX');
+    a.label('transDoLeft'); a.lda8(0xF0); a.sta(Z.heroX); a.bra('adjY');
+    a.label('transDoRight'); a.lda8(0x00); a.sta(Z.heroX); a.bra('adjY');
+    a.label('transDoUp'); a.lda8(0xB0); a.sta(Z.heroY); a.bra('adjX');
+    a.label('adjY');
+    a.lda8(12); a.sta(0x5F);
+    a.label('adjYLoop');
+    a.ldaAbs(Z.heroX); a.sta(0x58);
+    a.ldaAbs(Z.heroY); a.sta(0x59);
+    a.jsr('checkPos'); a.beq('transDone');
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(0x10); a.sta(Z.heroY);
+    a.cmp8(0xC0); a.bcc('adjYNext');
+    a.lda8(0x00); a.sta(Z.heroY);
+    a.label('adjYNext');
+    a.decAbs(0x5F); a.bne('adjYLoop');
+    a.bra('transDone');
+    a.label('adjX');
+    a.lda8(16); a.sta(0x5F);
+    a.label('adjXLoop');
+    a.ldaAbs(Z.heroX); a.sta(0x58);
+    a.ldaAbs(Z.heroY); a.sta(0x59);
+    a.jsr('checkPos'); a.beq('transDone');
+    a.ldaAbs(Z.heroX); a.clc(); a.adc8(0x10); a.sta(Z.heroX);
+    a.decAbs(0x5F); a.bne('adjXLoop');
+    a.label('transDone');
+    a.stz(Z.attackTimer); a.stz(Z.attackCooldown);
+    a.rts();
+    a.label('transNone');
+    a.rts();
+
+    // tryTalkOrAttack
+    a.label('tryTalkOrAttack');
+    a.ldaAbs(Z.entityCount); a.beq('ttaAttack');
+    a.sta(0x30);
+    a.ldx16(0);
+    a.label('ttaLoop');
+    a.ldaAbsX(0x0800); a.cmp8(0x01); a.bne('ttaNext');
+    // dx = |x - heroX|
+    a.ldaAbsX(0x0802); a.cmpAbs(Z.heroX); a.bcc('ttaDxNeg');
+    a.sec(); a.sbcAbs(Z.heroX); a.bra('ttaDxSet');
+    a.label('ttaDxNeg'); a.ldaAbs(Z.heroX); a.sec(); a.sbcAbsX(0x0802);
+    a.label('ttaDxSet'); a.cmp8(23); a.bcs('ttaNext');
+    // dy = |y - heroY|
+    a.ldaAbsX(0x0803); a.cmpAbs(Z.heroY); a.bcc('ttaDyNeg');
+    a.sec(); a.sbcAbs(Z.heroY); a.bra('ttaDySet');
+    a.label('ttaDyNeg'); a.ldaAbs(Z.heroY); a.sec(); a.sbcAbsX(0x0803);
+    a.label('ttaDySet'); a.cmp8(23); a.bcs('ttaNext');
+    a.jsr('openDialogueX');
+    a.rts();
+    a.label('ttaNext');
+    for (let i = 0; i < 16; i++) a.inx();
+    a.decAbs(0x30); a.bne('ttaLoop');
+    a.label('ttaAttack');
+    a.ldaAbs(Z.attackCooldown); a.bne('ttaDone');
+    a.lda8(12); a.sta(Z.attackTimer);
+    a.lda8(22); a.sta(Z.attackCooldown);
+    a.ldaAbs(Z.dir); a.sta(Z.attackDir);
+    a.jsr('doSwordHit');
+    a.label('ttaDone'); a.rts();
+
+    // doSwordHit: check enemies/bosses in the sword arc once per swing
+    a.label('doSwordHit');
+    a.ldaAbs(Z.entityCount); a.beq('dshDone');
+    a.sta(0x30);
+    a.ldx16(0);
+    a.label('dshLoop');
+    a.ldaAbsX(0x0800); a.cmp8(0x02); a.beq('dshCheck');
+    a.cmp8(0x03); a.bne('dshNext');
+    a.label('dshCheck');
+    a.ldaAbsX(0x0804); a.beq('dshNext');
+    // center offset: boss 16 else 8
+    a.ldaAbsX(0x0800); a.cmp8(0x03); a.beq('dshBossOff');
+    a.lda8(8); a.bra('dshOffSet');
+    a.label('dshBossOff'); a.lda8(16);
+    a.label('dshOffSet'); a.sta(0x5D);
+    a.ldaAbsX(0x0802); a.clc(); a.adcAbs(0x5D); a.sta(0x5B); // ex
+    a.ldaAbsX(0x0803); a.clc(); a.adcAbs(0x5D); a.sta(0x5C); // ey
+    // hero center $50/$51
+    a.ldaAbs(Z.heroX); a.clc(); a.adc8(8); a.sta(0x50);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(8); a.sta(0x51);
+    // dxAbs $52, signX $53
+    a.ldaAbs(0x5B); a.cmpAbs(0x50); a.bcc('dshDxNeg');
+    a.sec(); a.sbcAbs(0x50); a.sta(0x52); a.lda8(1); a.sta(0x53); a.bra('dshDxOk');
+    a.label('dshDxNeg');
+    a.ldaAbs(0x50); a.sec(); a.sbcAbs(0x5B); a.sta(0x52); a.stz(0x53);
+    a.label('dshDxOk');
+    // dyAbs $54, signY $55
+    a.ldaAbs(0x5C); a.cmpAbs(0x51); a.bcc('dshDyNeg');
+    a.sec(); a.sbcAbs(0x51); a.sta(0x54); a.lda8(1); a.sta(0x55); a.bra('dshDyOk');
+    a.label('dshDyNeg');
+    a.ldaAbs(0x51); a.sec(); a.sbcAbs(0x5C); a.sta(0x54); a.stz(0x55);
+    a.label('dshDyOk');
+    a.ldaAbs(Z.attackDir); a.beq('dshDown'); a.cmp8(1); a.beq('dshUp'); a.cmp8(2); a.beq('dshLeft');
+    // right
+    a.ldaAbs(0x52); a.beq('dshNext'); a.cmp8(25); a.bcs('dshNext');
+    a.ldaAbs(0x53); a.beq('dshNext');
+    a.ldaAbs(0x54); a.cmp8(17); a.bcs('dshNext'); a.bra('dshHit');
+    a.label('dshLeft');
+    a.ldaAbs(0x52); a.beq('dshNext'); a.cmp8(25); a.bcs('dshNext');
+    a.ldaAbs(0x53); a.bne('dshNext');
+    a.ldaAbs(0x54); a.cmp8(17); a.bcs('dshNext'); a.bra('dshHit');
+    a.label('dshDown');
+    a.ldaAbs(0x54); a.beq('dshNext'); a.cmp8(25); a.bcs('dshNext');
+    a.ldaAbs(0x55); a.beq('dshNext');
+    a.ldaAbs(0x52); a.cmp8(17); a.bcs('dshNext'); a.bra('dshHit');
+    a.label('dshUp');
+    a.ldaAbs(0x54); a.beq('dshNext'); a.cmp8(25); a.bcs('dshNext');
+    a.ldaAbs(0x55); a.bne('dshNext');
+    a.ldaAbs(0x52); a.cmp8(17); a.bcs('dshNext');
+    a.label('dshHit');
+    a.decAbsX(0x0804);
+    a.bne('dshNext');
+    a.lda8(0x00); a.staAbsX(0x0800);
+    a.label('dshNext');
+    for (let i = 0; i < 16; i++) a.inx();
+    a.decAbs(0x30); a.bne('dshLoop');
+    a.label('dshDone'); a.rts();
+
+    // checkShieldBlock: source center in $5B/$5C -> A=1 if shield faces it
+    a.label('checkShieldBlock');
+    a.ldaAbs(Z.shieldFlag); a.beq('csbNo');
+    a.ldaAbs(Z.heroX); a.clc(); a.adc8(8); a.sta(0x50);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(8); a.sta(0x51);
+    a.ldaAbs(0x5B); a.sec(); a.sbcAbs(0x50); a.sta(0x52);
+    a.ldaAbs(0x5C); a.sec(); a.sbcAbs(0x51); a.sta(0x53);
+    a.ldaAbs(Z.dir); a.beq('csbDown'); a.cmp8(1); a.beq('csbUp'); a.cmp8(2); a.beq('csbLeft');
+    // right
+    a.ldaAbs(0x52); a.beq('csbNo'); a.cmp8(41); a.bcs('csbNo'); a.bra('csbYes');
+    a.label('csbDown');
+    a.ldaAbs(0x53); a.beq('csbNo'); a.cmp8(41); a.bcs('csbNo'); a.bra('csbYes');
+    a.label('csbUp');
+    a.ldaAbs(0x53); a.cmp8(0xD8); a.bcc('csbNo'); a.bra('csbYes');
+    a.label('csbLeft');
+    a.ldaAbs(0x52); a.cmp8(0xD8); a.bcc('csbNo');
+    a.label('csbYes'); a.lda8(0x01); a.rts();
+    a.label('csbNo'); a.lda8(0x00); a.rts();
+
+    a.label('hurtHero');
+    a.ldaAbs(Z.invuln); a.bne('hurtDone');
+    a.decAbs(Z.hp);
+    a.ldaAbs(Z.hp); a.beq('hurtDeath');
+    a.bra('hurtSetInv');
+    a.label('hurtDeath');
+    a.lda8(0x01); a.sta(Z.deathFlag);
+    a.label('hurtSetInv');
+    a.lda8(75); a.sta(Z.invuln);
+    a.label('hurtDone'); a.rts();
+
+    a.label('respawnRun');
+    a.lda8(0x00); a.sta(Z.section); a.stz(Z.sectionHi);
+    a.ldaAbs(0xC521); a.asl(); a.asl(); a.asl(); a.asl(); a.sta(Z.heroX);
+    a.ldaAbs(0xC522); a.asl(); a.asl(); a.asl(); a.asl(); a.sta(Z.heroY);
+    a.lda8(3); a.sta(Z.hp);
+    a.lda8(0x3C); a.sta(Z.invuln);
+    a.stz(Z.attackTimer); a.stz(Z.attackCooldown); a.stz(Z.shieldFlag);
+    a.stz(Z.dialogueActive); a.stz(Z.deathFlag); a.stz(Z.frame); a.stz(Z.walkTimer);
+    a.jsr('loadSection');
+    a.rts();
+  }
+
+  function emitDialogue(c) {
+    const a = c.a, Z = c.Z;
+    // openDialogueX: X = entity offset
+    a.label('openDialogueX');
+    a.ldaAbsX(0x0806); a.sta(Z.dlgLo);
+    a.ldaAbsX(0x0807); a.sta(Z.dlgHi);
+    a.ldaAbsX(0x0808); a.sta(Z.dlgBank);
+    a.ldy16(0); a.ldaLongIndY(Z.dlgLo); a.sta(Z.dialoguePages);
+    a.stz(Z.dialoguePage);
+    // page pointer = desc + 4
+    a.ldaAbs(Z.dlgLo); a.clc(); a.adc8(4); a.sta(Z.pageLo);
+    a.ldaAbs(Z.dlgHi); a.adc8(0); a.sta(Z.pageHi);
+    a.ldaAbs(Z.dlgBank); a.sta(Z.pageBank);
+    a.lda8(1); a.sta(Z.dialogueActive);
+    a.stz(Z.attackTimer); a.stz(Z.shieldFlag);
+    a.lda8(2); a.sta(Z.dmaMode);
+    a.rts();
+
+    a.label('advanceDialogue');
+    a.ldaAbs(Z.dialoguePage); a.incA(); a.sta(0x50);
+    a.cmpAbs(Z.dialoguePages); a.bcs('dlgClose');
+    a.ldaAbs(0x50); a.sta(Z.dialoguePage);
+    // advance page pointer by 384 = 0x0180
+    a.clc();
+    a.ldaAbs(Z.pageLo); a.adc8(0x80); a.sta(Z.pageLo);
+    a.ldaAbs(Z.pageHi); a.adc8(0x01); a.sta(Z.pageHi);
+    a.lda8(2); a.sta(Z.dmaMode);
+    a.rts();
+    a.label('dlgClose');
+    a.stz(Z.dialogueActive);
+    a.lda8(3); a.sta(Z.dmaMode);
+    a.rts();
+  }
+
+
+  function emitEntities(c) {
+    const a = c.a, Z = c.Z;
+    // updateEntities
+    a.label('updateEntities');
+    a.ldaAbs(Z.entityCount); a.beq('ueDone');
+    a.sta(0x30);
+    a.ldx16(0);
+    a.label('ueLoop');
+    a.ldaAbsX(0x0800); a.cmp8(0x02); a.beq('ueEnemy');
+    a.cmp8(0x03); a.beq('ueBoss');
+    a.bra('ueNext');
+    a.label('ueEnemy');
+    a.ldaAbsX(0x0804); a.beq('ueNext');
+    // dx = heroX - ex; dy = heroY - ey
+    a.ldaAbs(Z.heroX); a.sec(); a.sbcAbsX(0x0802); a.sta(0x50);
+    a.ldaAbs(Z.heroY); a.sec(); a.sbcAbsX(0x0803); a.sta(0x51);
+    // abs values $52, $54
+    a.ldaAbs(0x50); a.bne('ueAxNZ'); a.stz(0x52); a.stz(0x53); a.bra('ueAxDone');
+    a.label('ueAxNZ');
+    a.cmp8(0x80); a.bcs('ueAxNeg');
+    a.sta(0x52); a.lda8(1); a.sta(0x53); a.bra('ueAxDone');
+    a.label('ueAxNeg'); a.eor8(0xFF); a.incA(); a.sta(0x52); a.lda8(0xFF); a.sta(0x53);
+    a.label('ueAxDone');
+    a.ldaAbs(0x51); a.bne('ueAyNZ'); a.stz(0x54); a.stz(0x55); a.bra('ueAyDone');
+    a.label('ueAyNZ');
+    a.cmp8(0x80); a.bcs('ueAyNeg');
+    a.sta(0x54); a.lda8(1); a.sta(0x55); a.bra('ueAyDone');
+    a.label('ueAyNeg'); a.eor8(0xFF); a.incA(); a.sta(0x54); a.lda8(0xFF); a.sta(0x55);
+    a.label('ueAyDone');
+    // aggro if |dx| < 140 and |dy| < 120
+    a.ldaAbs(0x52); a.cmp8(140); a.bcs('ueNext');
+    a.ldaAbs(0x54); a.cmp8(120); a.bcs('ueNext');
+    // contact damage check (overlap)
+    a.ldaAbs(0x52); a.cmp8(17); a.bcs('ueNoTouch');
+    a.ldaAbs(0x54); a.cmp8(17); a.bcs('ueNoTouch');
+    // shield facing?
+    a.ldaAbsX(0x0802); a.clc(); a.adc8(8); a.sta(0x5B);
+    a.ldaAbsX(0x0803); a.clc(); a.adc8(8); a.sta(0x5C);
+    a.jsr('checkShieldBlock');
+    a.bne('ueNext');
+    a.phx(); a.jsr('hurtHero'); a.plx();
+    a.label('ueNoTouch');
+    // move toward hero along dominant axis
+    a.ldaAbs(0x52); a.cmpAbs(0x54); a.bcs('ueMoveX');
+    // Y axis
+    a.ldaAbs(0x55); a.bmi('ueMoveUp');
+    a.ldaAbsX(0x0803); a.clc(); a.adcAbsX(0x080A); a.sta(0x56);
+    a.staAbsX(0x0803); a.bra('ueNext');
+    a.label('ueMoveUp');
+    a.ldaAbsX(0x0803); a.sec(); a.sbcAbsX(0x080A); a.staAbsX(0x0803); a.bra('ueNext');
+    a.label('ueMoveX');
+    a.ldaAbs(0x53); a.bmi('ueMoveLeft');
+    a.ldaAbsX(0x0802); a.clc(); a.adcAbsX(0x080A); a.staAbsX(0x0802); a.bra('ueNext');
+    a.label('ueMoveLeft');
+    a.ldaAbsX(0x0802); a.sec(); a.sbcAbsX(0x080A); a.staAbsX(0x0802);
+    a.bra('ueNext');
+    a.label('ueBoss');
+    a.ldaAbsX(0x0804); a.beq('ueNext');
+    a.ldaAbs(Z.heroX); a.cmpAbsX(0x0802); a.bcc('ubDxNeg');
+    a.sec(); a.sbcAbsX(0x0802); a.sta(0x52); a.lda8(1); a.sta(0x53); a.bra('ubDxZero');
+    a.label('ubDxNeg');
+    a.ldaAbsX(0x0802); a.sec(); a.sbcAbs(Z.heroX); a.sta(0x52); a.lda8(0xFF); a.sta(0x53);
+    a.label('ubDxZero');
+    a.ldaAbs(0x52); a.bne('ubDyStart'); a.stz(0x53);
+    a.label('ubDyStart');
+    a.ldaAbs(Z.heroY); a.cmpAbsX(0x0803); a.bcc('ubDyNeg');
+    a.sec(); a.sbcAbsX(0x0803); a.sta(0x54); a.lda8(1); a.sta(0x55); a.bra('ubDyZero');
+    a.label('ubDyNeg');
+    a.ldaAbsX(0x0803); a.sec(); a.sbcAbs(Z.heroY); a.sta(0x54); a.lda8(0xFF); a.sta(0x55);
+    a.label('ubDyZero');
+    a.ldaAbs(0x54); a.bne('ubDeltaDone'); a.stz(0x55);
+    a.label('ubDeltaDone');
+    // boss contact
+    a.ldaAbs(0x52); a.cmp8(27); a.bcs('ueNoTouchB');
+    a.ldaAbs(0x54); a.cmp8(27); a.bcs('ueNoTouchB');
+    a.ldaAbsX(0x0802); a.clc(); a.adc8(16); a.sta(0x5B);
+    a.ldaAbsX(0x0803); a.clc(); a.adc8(16); a.sta(0x5C);
+    a.jsr('checkShieldBlock');
+    a.bne('ueNext');
+    a.phx(); a.jsr('hurtHero'); a.plx();
+    a.label('ueNoTouchB');
+    a.ldaAbsX(0x0805); a.and8(0x01); a.bne('ueShooter');
+    a.ldaAbs(0x52); a.cmpAbs(0x54); a.bcs('ubMoveX');
+    a.ldaAbs(0x55); a.bmi('ubMoveUp');
+    a.ldaAbsX(0x0803); a.clc(); a.adcAbsX(0x080A); a.staAbsX(0x0803); a.bra('ueNext');
+    a.label('ubMoveUp');
+    a.ldaAbsX(0x0803); a.sec(); a.sbcAbsX(0x080A); a.staAbsX(0x0803); a.bra('ueNext');
+    a.label('ubMoveX');
+    a.ldaAbs(0x53); a.bmi('ubMoveLeft');
+    a.ldaAbsX(0x0802); a.clc(); a.adcAbsX(0x080A); a.staAbsX(0x0802); a.bra('ueNext');
+    a.label('ubMoveLeft');
+    a.ldaAbsX(0x0802); a.sec(); a.sbcAbsX(0x080A); a.staAbsX(0x0802);
+    a.bra('ueNext');
+    a.label('ueShooter');
+    a.ldaAbsX(0x080B); a.bne('ueShooterTick');
+    a.lda8(75); a.staAbsX(0x080B);
+    a.ldaAbs(0x52); a.cmpAbs(0x54); a.bcc('ueShootVert');
+    a.ldaAbs(0x53); a.bne('ueShootHx'); a.lda8(1); a.sta(0x53);
+    a.label('ueShootHx');
+    a.ldaAbs(0x53); a.asl(); a.sta(0x5D); a.stz(0x5E); a.bra('ueShootPos');
+    a.label('ueShootVert');
+    a.ldaAbs(0x55); a.bne('ueShootVy'); a.lda8(1); a.sta(0x55);
+    a.label('ueShootVy');
+    a.ldaAbs(0x55); a.asl(); a.sta(0x5E); a.stz(0x5D);
+    a.label('ueShootPos');
+    a.ldaAbsX(0x0805); a.and8(0x04); a.bne('ueShootBoss');
+    a.ldaAbsX(0x0802); a.clc(); a.adc8(8); a.sta(0x5B);
+    a.ldaAbsX(0x0803); a.clc(); a.adc8(8); a.sta(0x5C); a.bra('ueShootGo');
+    a.label('ueShootBoss');
+    a.ldaAbsX(0x0802); a.clc(); a.adc8(16); a.sta(0x5B);
+    a.ldaAbsX(0x0803); a.clc(); a.adc8(16); a.sta(0x5C);
+    a.label('ueShootGo');
+    a.phx(); a.jsr('spawnShot'); a.plx();
+    a.bra('ueNext');
+    a.label('ueShooterTick');
+    a.decA(); a.staAbsX(0x080B); a.bra('ueNext');
+    a.label('ueNext');
+    for (let i = 0; i < 16; i++) a.inx();
+    a.decAbs(0x30); a.bne('ueLoop');
+    a.label('ueDone'); a.rts();
+    a.label('spawnShot');
+    a.phx();
+    a.ldx16(0);
+    a.label('spawnFind');
+    a.ldaAbsX(0x0A00); a.beq('spawnFound');
+    for (let i = 0; i < 16; i++) a.inx();
+    a.cpx16(0x0080); a.bne('spawnFind');
+    a.plx(); a.rts();
+    a.label('spawnFound');
+    a.lda8(1); a.staAbsX(0x0A00);
+    a.ldaAbs(0x5B); a.sec(); a.sbc8(4); a.staAbsX(0x0A01);
+    a.ldaAbs(0x5C); a.sec(); a.sbc8(4); a.staAbsX(0x0A02);
+    a.ldaAbs(0x5D); a.staAbsX(0x0A03);
+    a.ldaAbs(0x5E); a.staAbsX(0x0A04);
+    a.plx(); a.rts();
+
+    // updateProjectiles: move enemy shots at $0A00.. (8 slots × 16 bytes: active, x, y, vx, vy)
+    a.label('updateProjectiles');
+    a.ldx16(0);
+    a.label('upLoop');
+    a.ldaAbsX(0x0A00); a.beq('upNext');
+    a.ldaAbsX(0x0A01); a.sta(0x40);
+    a.ldaAbsX(0x0A02); a.sta(0x41);
+    // move by vx/vy ($0A03/$0A04 signed)
+    a.ldaAbsX(0x0A03); a.beq('upNoVx');
+    a.bmi('upVxNeg');
+    a.ldaAbs(0x40); a.clc(); a.adcAbsX(0x0A03); a.sta(0x40); a.bra('upNoVx');
+    a.label('upVxNeg');
+    a.ldaAbs(0x40); a.clc(); a.adcAbsX(0x0A03); a.sta(0x40);
+    a.label('upNoVx');
+    a.ldaAbsX(0x0A04); a.beq('upNoVy');
+    a.ldaAbs(0x41); a.clc(); a.adcAbsX(0x0A04); a.sta(0x41);
+    a.label('upNoVy');
+    a.staAbsX(0x0A02);
+    a.ldaAbs(0x40); a.staAbsX(0x0A01);
+    // off-screen?
+    a.ldaAbs(0x40); a.cmp8(4); a.bcc('upKill');
+    a.cmp8(0xFC); a.bcs('upKill');
+    a.ldaAbs(0x41); a.cmp8(4); a.bcc('upKill');
+    a.cmp8(0xEC); a.bcs('upKill');
+    a.ldaAbs(0x40); a.clc(); a.adc8(4); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x56);
+    a.ldaAbs(0x41); a.clc(); a.adc8(4); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x57);
+    a.ldaAbs(0x57); a.asl(); a.asl(); a.asl(); a.asl(); a.oraAbs(0x56); a.sta(0x58);
+    a.stz(0x59);
+    a.ldyAbs(0x58);
+    a.ldaAbsY(0x0500);
+    a.bne('upKill');
+    // hit hero?
+    a.ldaAbs(0x40); a.clc(); a.adc8(4); a.sta(0x5B);
+    a.ldaAbs(0x41); a.clc(); a.adc8(4); a.sta(0x5C);
+    a.ldaAbs(Z.heroX); a.clc(); a.adc8(8); a.sta(0x50);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(8); a.sta(0x51);
+    a.ldaAbs(0x5B); a.cmpAbs(0x50); a.bcc('upDxNeg');
+    a.sec(); a.sbcAbs(0x50); a.sta(0x52); a.bra('upDxDone');
+    a.label('upDxNeg');
+    a.ldaAbs(0x50); a.sec(); a.sbcAbs(0x5B); a.sta(0x52);
+    a.label('upDxDone');
+    a.ldaAbs(0x52); a.cmp8(12); a.bcs('upNoHit');
+    a.ldaAbs(0x5C); a.cmpAbs(0x51); a.bcc('upDyNeg');
+    a.sec(); a.sbcAbs(0x51); a.sta(0x54); a.bra('upDyDone');
+    a.label('upDyNeg');
+    a.ldaAbs(0x51); a.sec(); a.sbcAbs(0x5C); a.sta(0x54);
+    a.label('upDyDone');
+    a.ldaAbs(0x54); a.cmp8(12); a.bcs('upNoHit');
+    a.jsr('checkShieldBlock');
+    a.bne('upKill');
+    a.phx(); a.jsr('hurtHero'); a.plx();
+    a.label('upKill');
+    a.lda8(0x00); a.staAbsX(0x0A00);
+    a.bra('upNext');
+    a.label('upNoHit');
+    a.label('upNext');
+    for (let i = 0; i < 16; i++) a.inx();
+    a.cpx16(0x0080); a.bne('upLoop');
+    a.rts();
+  }
+
+  function emitEnemies(c) {
+    const a = c.a, Z = c.Z;
+    // spawnAreaEnemies: scan entity list from current area descriptor (entities were copied to $0800 by loadSection)
+    a.label('spawnAreaEnemies');
+    a.rts();
+  }
+
+  function emitOamDmaAndNmi(c) {
+    const a = c.a, Z = c.Z;
+    a.label('nmi_handler');
+    a.rti();
+    a.label('irq_handler');
+    a.rti();
+  }
+
+  function buildPlayableCode(assets) {
+    const c = makeCodeContext(assets);
+    emitBoot(c);
+    emitCore(c);
+    emitHero(c);
+    emitDialogue(c);
+    emitEntities(c);
+    emitOamDmaAndNmi(c);
+    return { code: c.a.resolve(), labels: c.a.labels, size: c.a.b.length, Z: c.Z };
+  }
+
+  /* ------------------------------------------------------ scene rendering */
+  function renderAreaScene(project, sectionKey) {
+    const C = SGB.CONST || { COLS: 16, ROWS: 12, HUD_H: 32 };
+    const W = 256, PH = 192;
+    const sec = project.sections[sectionKey];
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = PH;
+    const g = cv.getContext('2d'); g.imageSmoothingEnabled = false;
+    if (sec && Array.isArray(sec.tiles)) {
       for (let r = 0; r < 12; r++) for (let c = 0; c < 16; c++) {
-        let def = null;
-        try { def = SGB.Tiles.getDef(scene.sec.tiles[r * 16 + c] || 'grass', project); } catch (err) { def = null; }
-        solid[r * 16 + c] = def && (def.solid || def.liquid) ? 1 : 0;
+        const id = sec.tiles[r * 16 + c] || 'grass';
+        const img = SGB.Tiles.getImage(id, project, 0);
+        g.drawImage(img, c * 16, r * 16);
+      }
+    } else {
+      for (let r = 0; r < 12; r++) for (let c = 0; c < 16; c++) g.drawImage(SGB.Tiles.getImage('grass', project, 0), c * 16, r * 16);
+    }
+    return g.getImageData(0, 0, W, PH);
+  }
+
+  /* ---------------------------------------------------------- ROM builder */
+  function buildRom(project) {
+    const plan = planGameAssets(project);
+    if (!plan.activeSectionKeys.length) throw new Error('Build at least one area before exporting a ROM');
+    return buildPlayableRom(project, plan);
+  }
+
+  /* Placeholders replaced by the final buildPlayableRom implementation below. */
+  function planGameAssets(project) { return null; }
+  function buildPlayableRom(project, plan) { throw new Error('not implemented'); }
+
+  function safeFilename(title) {
+    const s = String(title || 'snes-adventure').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32);
+    return s || 'snes-adventure';
+  }
+
+  let lastExportUrl = null;
+  function exportProject(project) {
+    const result = buildRom(project);
+    const blob = new Blob([result.rom], { type: 'application/octet-stream' });
+    if (lastExportUrl) { try { URL.revokeObjectURL(lastExportUrl); } catch (err) { /* ignore */ } }
+    const url = URL.createObjectURL(blob);
+    lastExportUrl = url;
+    const a = document.createElement('a');
+    a.href = url; a.download = result.info.filename; a.rel = 'noopener';
+    document.body.appendChild(a); a.click();
+    setTimeout(() => { if (a.parentNode) a.parentNode.removeChild(a); }, 1200);
+    result.info.downloadUrl = url;
+    return result.info;
+  }
+
+  SGB.ROM = { buildRom, exportProject, safeFilename };
+  }
+
+
+
+  /* ================================================ final ROM implementation */
+  function drawSlashFrame(g, dir) {
+    g.save();
+    g.translate(8, 8);
+    g.rotate([Math.PI / 2, -Math.PI / 2, Math.PI, 0][dir]);
+    g.translate(-8, -8);
+    g.fillStyle = '#9ed8ff';
+    g.fillRect(6, 5, 7, 2);
+    g.fillRect(6, 9, 7, 2);
+    g.fillStyle = '#ffffff';
+    g.fillRect(5, 7, 10, 2);
+    g.fillRect(12, 6, 2, 4);
+    g.fillStyle = '#f4c84e';
+    g.fillRect(4, 6, 2, 4);
+    g.fillStyle = '#6a4a18';
+    g.fillRect(2, 7, 2, 2);
+    g.restore();
+  }
+  function drawShotFrame(g) {
+    g.fillStyle = '#ff8a3d';
+    g.fillRect(1, 2, 6, 4); g.fillRect(2, 1, 4, 6);
+    g.fillStyle = '#ffe27a';
+    g.fillRect(2, 2, 3, 3);
+    g.fillStyle = '#ffffff';
+    g.fillRect(2, 2, 1, 1);
+  }
+  function drawHeartFrame(g, full) {
+    const rows = ['01101100', '11111110', '11111110', '01111100', '00111000', '00010000'];
+    for (let y = 0; y < rows.length; y++) {
+      for (let x = 0; x < 8; x++) {
+        if (rows[y].charAt(x) !== '1') continue;
+        g.fillStyle = full ? ((x === 1 && y === 1) ? '#ffd0d8' : '#ff4d6d') : '#43506e';
+        g.fillRect(x, y + 1, 1, 1);
       }
     }
-    let startCol = scene.start ? (scene.start.x | 0) : 8;
-    let startRow = scene.start ? (scene.start.y | 0) : 6;
-    startCol = Math.max(0, Math.min(15, startCol));
-    startRow = Math.max(0, Math.min(11, startRow));
-    if (solid[startRow * 16 + startCol]) {
-      let found = false;
-      for (let d = 1; d < 16 && !found; d++) {
-        for (let dy = -d; dy <= d && !found; dy++) for (let dx = -d; dx <= d && !found; dx++) {
-          if (Math.abs(dx) !== d && Math.abs(dy) !== d) continue;
-          const cc = startCol + dx, rr = startRow + dy;
-          if (cc < 0 || cc > 15 || rr < 0 || rr > 11) continue;
-          if (!solid[rr * 16 + cc]) { startCol = cc; startRow = rr; found = true; }
+  }
+
+  function makeAllocator(startBank) {
+    let bank = startBank, used = 0;
+    const blocks = [];
+    function alloc(len, align) {
+      len = Math.max(1, len | 0);
+      const al = align || 2;
+      let u = Math.ceil(used / al) * al;
+      if (u + len > 0x8000) { bank++; u = 0; }
+      if (len > 0x8000) throw new Error('A ROM data block is too large');
+      if (bank > 63) throw new Error('Project is too large for a LoROM cartridge');
+      const addr = 0x8000 + u;
+      used = u + len;
+      const blk = {
+        bank, addr, len,
+        place(data) {
+          if (data.length !== len) throw new Error('ROM block size mismatch');
+          blocks.push({ bank, addr, data });
+          return blk;
         }
-      }
-      if (!found) solid[startRow * 16 + startCol] = 0;
+      };
+      return blk;
     }
-    const asm = buildCode({
-      tilesBytes,
-      heroTilesBytes,
-      startX: startCol * 16,
-      startY: startRow * 16
-    });
-    if (asm.size > 0x2000) throw new Error('ROM boot code grew too large');
+    return { alloc, blocks, lastBank: () => bank };
+  }
 
-    const ROM = new Uint8Array(128 * 1024);
-    // bank 0: game code, 8 BG palettes, tilemap, collision map, OAM template, sprite palette, hero tiles
-    ROM.set(asm.code, 0x0000);
-    // 8 background palettes (256 bytes) at $00:A000
-    ROM.set(q.palettes, 0x2000);
-    // tilemap at $00:A100 (2048 bytes)
-    ROM.set(packed.tilemap, 0x2100);
-    // 12x16 collision map at $00:A900 (192 bytes)
-    ROM.set(solid, 0x2900);
-    // 544-byte OAM template at $00:AA00: all 128 sprites offscreen, high table zero
-    const oam = new Uint8Array(544);
-    for (let i = 0; i < 128; i++) { oam[i * 4] = 0; oam[i * 4 + 1] = 0xE0; oam[i * 4 + 2] = 0; oam[i * 4 + 3] = 0; }
-    ROM.set(oam, 0x2A00);
-    // hero sprite palette at $00:AC20 (32 bytes)
-    ROM.set(hero.palette, 0x2C20);
-    // hero sprite tiles at $00:B000 (file 0x3000)
-    hero.tiles.forEach((t, i) => ROM.set(t, 0x3000 + i * 32));
-    // background tiles in bank 1 at $8000
-    packed.tiles.forEach((t, i) => ROM.set(t, 0x8000 + i * 32));
-    // optional embedded project JSON in banks 2-3 ($02:8000 = file 0x10000, up to 64 KB)
-    let embedded = false;
-    try {
-      const json = new TextEncoder().encode(JSON.stringify(project));
-      const room = 0x10000 - 8; // 64 KB of banks 2-3 minus the 8-byte header
-      if (json.length <= room) {
-        const tag = [0x53, 0x47, 0x42, 0x31]; // "SGB1"
-        ROM.set(tag, 0x10000);
-        ROM[0x10004] = json.length & 255; ROM[0x10005] = (json.length >> 8) & 255;
-        ROM[0x10006] = (json.length >> 16) & 255; ROM[0x10007] = (json.length >> 24) & 255;
-        ROM.set(json, 0x10008);
-        embedded = true;
+  function cleanUpper(s, max) {
+    return cleanText(s, max || 0).replace(/\s+/g, ' ').trim();
+  }
+
+  function wrapDialoguePages(text) {
+    const raw = String(text || '').replace(/\r/g, '\n');
+    const paras = raw.split(/\n+/).map((s) => cleanUpper(s, 600)).filter(Boolean);
+    const lines = [];
+    (paras.length ? paras : ['HELLO, HERO!']).forEach((p) => {
+      const words = p.split(' ').filter(Boolean);
+      let cur = '';
+      for (let w of words) {
+        while (w.length > 30) {
+          if (cur) { lines.push(cur); cur = ''; }
+          lines.push(w.slice(0, 30));
+          w = w.slice(30);
+        }
+        if (!cur) cur = w;
+        else if ((cur + ' ' + w).length <= 30) cur += ' ' + w;
+        else { lines.push(cur); cur = w; }
       }
-    } catch (err) { embedded = false; }
+      if (cur) lines.push(cur);
+    });
+    const pages = [];
+    for (let i = 0; i < lines.length; i += 3) {
+      pages.push([lines[i] || '', lines[i + 1] || '', lines[i + 2] || '']);
+      if (pages.length >= 8) break;
+    }
+    if (!pages.length) pages.push(['...', '', '']);
+    return pages;
+  }
 
-    // Header at $00:FFC0 (file 0x7FC0)
+  function makeDialogueBlock(name, text, fontMap, uiDark, uiTop, uiBottom) {
+    const pages = wrapDialoguePages(text);
+    const bytes = new Uint8Array(4 + pages.length * 384);
+    bytes[0] = pages.length;
+    const cleanName = cleanUpper(name || 'VILLAGER', 30);
+    pages.forEach((lines, p) => {
+      const tm = new Uint16Array(192);
+      tm.fill(uiDark);
+      for (let c = 0; c < 32; c++) { tm[c] = uiTop; tm[5 * 32 + c] = uiBottom; }
+      const putRow = (row, str) => {
+        for (let i = 0; i < 30; i++) {
+          const ch = str.charAt(i) || ' ';
+          const code = ch.charCodeAt(0);
+          const w = (code >= 32 && code < 127 && fontMap[code]) ? fontMap[code] : uiDark;
+          tm[row * 32 + 1 + i] = w;
+        }
+      };
+      putRow(1, cleanName);
+      putRow(2, lines[0]);
+      putRow(3, lines[1]);
+      putRow(4, lines[2]);
+      const off = 4 + p * 384;
+      for (let i = 0; i < 192; i++) {
+        bytes[off + i * 2] = tm[i] & 255;
+        bytes[off + i * 2 + 1] = (tm[i] >> 8) & 255;
+      }
+    });
+    return bytes;
+  }
+
+  function makeAreaTilemap(project, sectionKey, world, fontMap, uiDark, uiTop, uiBottom, titleText) {
+    const sec = project.sections[sectionKey];
+    const tm = new Uint16Array(1024);
+    tm.fill(uiDark);
+    for (let c = 0; c < 32; c++) { tm[c] = uiTop; tm[3 * 32 + c] = uiBottom; }
+    const putRow = (row, col, str, max) => {
+      const s = cleanUpper(str, max);
+      for (let i = 0; i < max && i < s.length; i++) {
+        const code = s.charCodeAt(i);
+        tm[row * 32 + col + i] = (code >= 32 && code < 127 && fontMap[code]) ? fontMap[code] : uiDark;
+      }
+    };
+    putRow(1, 1, 'AREA: ' + cleanUpper(sec && sec.name ? sec.name : 'UNKNOWN', 24), 29);
+    putRow(2, 0, 'B/Y SWORD  A/X SHIELD  MOVE', 27);
+    for (let r = 0; r < 12; r++) {
+      for (let c = 0; c < 16; c++) {
+        const id = (sec && Array.isArray(sec.tiles) ? sec.tiles[r * 16 + c] : null) || 'grass';
+        const e = world.entryMap.get(id) || world.entryMap.get('grass');
+        if (!e) continue;
+        const br = 4 + r * 2, bc = c * 2;
+        tm[br * 32 + bc] = e[0];
+        tm[br * 32 + bc + 1] = e[1];
+        tm[(br + 1) * 32 + bc] = e[2];
+        tm[(br + 1) * 32 + bc + 1] = e[3];
+      }
+    }
+    // fill rows 16..27 with the area's bottom tile row so no black slab appears below the playfield
+    for (let r = 16; r < 28; r++) {
+      for (let c = 0; c < 32; c++) tm[r * 32 + c] = tm[15 * 32 + c];
+    }
+    const bytes = new Uint8Array(2048);
+    for (let i = 0; i < 1024; i++) {
+      bytes[i * 2] = tm[i] & 255;
+      bytes[i * 2 + 1] = (tm[i] >> 8) & 255;
+    }
+    return bytes;
+  }
+
+  function staticSpriteKey(e) {
+    if (!e || !e.type) return null;
+    const D = SGB.Data || {};
+    if (e.type === 'shop') return 'shop';
+    if (e.type === 'chest') return 'chest';
+    if (e.type === 'warp') return 'warp';
+    if (e.type === 'rupee') return 'rupee:' + (D.RUPEE_KINDS && D.RUPEE_KINDS[e.kind] ? e.kind : 'green');
+    if (e.type === 'key') return 'key:' + (D.KEYS && D.KEYS[e.kind] ? e.kind : 'yellow');
+    if (['heartpiece', 'fireball', 'potion', 'lantern', 'bosskey', 'wateringcan', 'bow', 'boomerang',
+      'axe', 'pickaxe', 'bomb', 'spring', 'sapling', 'stoneblock'].indexOf(e.type) >= 0) return e.type;
+    if (e.type === 'plate') return 'plate:' + (D.KEYS && D.KEYS[e.kind] ? e.kind : 'red');
+    if (e.type === 'switch') return 'switch:' + (D.KEYS && D.KEYS[e.kind] ? e.kind : 'red');
+    return null;
+  }
+  function isPickupType(t) {
+    return ['rupee', 'key', 'heartpiece', 'fireball', 'potion', 'lantern', 'bosskey', 'wateringcan',
+      'bow', 'boomerang', 'axe', 'pickaxe', 'bomb'].indexOf(t) >= 0;
+  }
+
+  function buildPlayableRomFinal(project) {
+    return buildPlayableRomFinalImpl(project);
+  }
+  function buildPlayableRomFinalImpl(project) {
+    const D = SGB.Data || {};
+    const sections = project.sections || {};
+    const keys = Object.keys(sections).filter((k) => sections[k] && Array.isArray(sections[k].tiles));
+    if (!keys.length) throw new Error('Build at least one area before exporting a ROM');
+    if (keys.length > 32) throw new Error('This export supports up to 32 built areas (the project has ' + keys.length + ')');
+    let startKey = project.start && sections[project.start.section] && Array.isArray(sections[project.start.section].tiles)
+      ? project.start.section : keys[0];
+    const ordered = [startKey].concat(keys.filter((k) => k !== startKey));
+    const areaByKey = {};
+    ordered.forEach((k, i) => { areaByKey[k] = i; });
+    const startCol = project.start && project.start.section === startKey
+      ? Math.max(0, Math.min(15, project.start.x | 0)) : 8;
+    const startRow = project.start && project.start.section === startKey
+      ? Math.max(0, Math.min(11, project.start.y | 0)) : 5;
+
+    // 1. background atlas + UI/font tiles
+    const tileIds = new Set();
+    ordered.forEach((k) => {
+      const sec = sections[k];
+      for (let i = 0; i < 192; i++) tileIds.add(sec.tiles[i] || 'grass');
+    });
+    tileIds.add('grass'); tileIds.add('tree');
+    const world = renderWorldTileMap(project, tileIds);
+    const atlas = world.atlas;
+    const ui = addUiAndFontTiles(atlas, world.backdrop);
+    if (atlas.tiles.length > 1024) throw new Error('Too many background tiles for the SNES (' + atlas.tiles.length + ')');
+    const bgPalettes = new Uint8Array(256);
+    bgPalettes.set(world.palettes.slice(0, 7 * 32), 0);
+    bgPalettes.set(ui.uiPal, 7 * 32);
+
+    // 2. collect sprite kinds
+    const kindList = [];
+    const kindMap = new Map();
+    function ensureKind(key, w, h, frameCount, getter) {
+      if (kindMap.has(key)) return kindMap.get(key);
+      const id = kindList.length;
+      const frames = [];
+      for (let f = 0; f < frameCount; f++) frames.push(getter(f));
+      kindList.push({ key, w, h, frameCount, frames, frameStart: 0 });
+      kindMap.set(key, id);
+      return id;
+    }
+    const heroKind = ensureKind('hero', 16, 16, 16, (f) => {
+      const dirs = ['down', 'up', 'left', 'right'];
+      return getFrameImageData('hero:' + dirs[f >> 2], f & 3);
+    });
+    const staticKinds = [];
+    ordered.forEach((k) => {
+      (sections[k].entities || []).forEach((e) => {
+        if (!e) return;
+        if (e.type === 'npc') {
+          const style = SGB.Sprites && SGB.Sprites.hasNpc && SGB.Sprites.hasNpc(e.kind) ? e.kind : 'elder';
+          ensureKind('npc:' + style, 16, 16, 1, () => getFrameImageData('npc:' + style, 0));
+        } else if (e.type === 'enemy' && D.ENEMIES && D.ENEMIES[e.kind]) {
+          const kind = SGB.Sprites && SGB.Sprites.hasEnemy && SGB.Sprites.hasEnemy(e.kind) ? e.kind : 'stalfos';
+          ensureKind('enemy:' + kind, 16, 16, 4, (f) => getFrameImageData(kind, f));
+        } else if (e.type === 'boss' && D.BOSSES && D.BOSSES[e.kind]) {
+          const kind = SGB.Sprites && SGB.Sprites.hasEnemy && SGB.Sprites.hasEnemy(e.kind) ? e.kind : 'stalfos';
+          ensureKind('boss:' + kind, 32, 32, 4, (f) => getFrameImageData(kind, f, { scale: 2 }));
+        } else {
+          const sk = staticSpriteKey(e);
+          if (sk && !staticKinds.some((s) => s.key === sk)) {
+            staticKinds.push({ key: sk });
+            ensureKind('static:' + sk, 16, 16, 1, () => getFrameImageData(sk, 0));
+          }
+        }
+      });
+    });
+    const shieldKind = ensureKind('shield', 16, 16, 4, (f) => customCanvasFrame(16, 16, (g) => {
+      SGB.Sprites.drawShieldRaised(g, ['down', 'up', 'left', 'right'][f]);
+    }));
+    const slashKind = ensureKind('slash', 16, 16, 4, (f) => customCanvasFrame(16, 16, (g) => drawSlashFrame(g, f)));
+    const shotKind = ensureKind('shot', 8, 8, 1, () => customCanvasFrame(8, 8, drawShotFrame));
+    const heartFullKind = ensureKind('heart_full', 8, 8, 1, () => customCanvasFrame(8, 8, (g) => drawHeartFrame(g, true)));
+    const heartEmptyKind = ensureKind('heart_empty', 8, 8, 1, () => customCanvasFrame(8, 8, (g) => drawHeartFrame(g, false)));
+
+    const allFrames = [];
+    kindList.forEach((kind) => {
+      kind.frameStart = allFrames.length;
+      kind.frames.forEach((f) => allFrames.push(f));
+    });
+    const spriteAtlas = quantizeSpriteFrames(allFrames);
+    if (spriteAtlas.tiles.length > 512) throw new Error('Too many sprite tiles for the SNES (' + spriteAtlas.tiles.length + ')');
+    const frameData = [];
+    const kindDescBytes = new Uint8Array(kindList.length * 8);
+    kindList.forEach((kind, i) => {
+      const offset = frameData.length;
+      for (let f = 0; f < kind.frameCount; f++) {
+        const entries = spriteAtlas.frameEntries[kind.frameStart + f];
+        if (!entries) throw new Error('Missing sprite frame data');
+        for (let j = 0; j < entries.length; j++) frameData.push(entries[j]);
+      }
+      const wT = kind.w / 8, hT = kind.h / 8;
+      const d = i * 8;
+      kindDescBytes[d] = wT;
+      kindDescBytes[d + 1] = hT;
+      kindDescBytes[d + 2] = kind.frameCount - 1;
+      kindDescBytes[d + 3] = 0;
+      kindDescBytes[d + 4] = offset & 255;
+      kindDescBytes[d + 5] = (offset >> 8) & 255;
+    });
+    if (frameData.length > 0x1000) throw new Error('Sprite frame table too large for the cartridge');
+    if (kindDescBytes.length > 0x1FC0) throw new Error('Too many sprite kinds for the cartridge');
+
+    // 3. allocate banks 3+ for tilemaps, dialogue pages, collision and entity lists
+    const alloc = makeAllocator(3);
+    const areaTilemapPtrs = [];
+    const areaCollisionPtrs = [];
+    const areaEntityPtrs = [];
+    const descBytes = new Uint8Array(32 * 16);
+    const secTilemaps = ordered.map((k) => makeAreaTilemap(project, k, world, ui.fontMap, ui.uiDark, ui.uiTop, ui.uiBottom, project.title));
+
+    // build and place dialogue blocks first so pointers are known
+    const dialoguePtrsByArea = ordered.map(() => []);
+    ordered.forEach((k, areaIdx) => {
+      const sec = sections[k];
+      (sec.entities || []).forEach((e, ei) => {
+        if (!e || e.type !== 'npc') return;
+        if ((sec.entities || []).length > 32 && ei >= 32) return;
+        const bytes = makeDialogueBlock(e.name, e.text, ui.fontMap, ui.uiDark, ui.uiTop, ui.uiBottom);
+        const blk = alloc.alloc(bytes.length, 4);
+        blk.place(bytes);
+        dialoguePtrsByArea[areaIdx].push({ ei, bank: blk.bank, lo: blk.addr & 255, hi: (blk.addr >> 8) & 255 });
+      });
+    });
+
+    ordered.forEach((k, areaIdx) => {
+      const sec = sections[k];
+      // tilemap
+      const tb = alloc.alloc(2048, 0x100);
+      tb.place(secTilemaps[areaIdx]);
+      areaTilemapPtrs.push(tb);
+      // collision
+      const coll = new Uint8Array(192);
+      for (let i = 0; i < 192; i++) {
+        const id = sec.tiles[i] || 'grass';
+        let def = null;
+        try { def = SGB.Tiles.getDef(id, project); } catch (err) { def = null; }
+        coll[i] = def && (def.solid || def.liquid) ? 1 : 0;
+      }
+      const cb = alloc.alloc(192, 4);
+      cb.place(coll);
+      areaCollisionPtrs.push(cb);
+      // entity records
+      const recs = [];
+      const dialogues = dialoguePtrsByArea[areaIdx];
+      (sec.entities || []).forEach((e, ei) => {
+        if (!e || recs.length >= 32) return;
+        const rec = new Uint8Array(16);
+        if (e.type === 'npc') {
+          const style = SGB.Sprites && SGB.Sprites.hasNpc && SGB.Sprites.hasNpc(e.kind) ? e.kind : 'elder';
+          const kindId = kindMap.get('npc:' + style);
+          const dp = dialogues.find((d) => d.ei === ei);
+          if (kindId === undefined || !dp) return;
+          rec[0] = 1;
+          rec[1] = kindId;
+          rec[2] = Math.max(0, Math.min(15, e.x | 0)) * 16;
+          rec[3] = Math.max(0, Math.min(11, e.y | 0)) * 16;
+          rec[4] = 0;
+          rec[5] = 0;
+          rec[6] = dp.lo; rec[7] = dp.hi; rec[8] = dp.bank;
+          recs.push(rec);
+          return;
+        }
+        if (e.type === 'enemy' && D.ENEMIES && D.ENEMIES[e.kind]) {
+          const def = D.ENEMIES[e.kind];
+          const kind = SGB.Sprites && SGB.Sprites.hasEnemy && SGB.Sprites.hasEnemy(e.kind) ? e.kind : 'stalfos';
+          const kindId = kindMap.get('enemy:' + kind);
+          if (kindId === undefined) return;
+          let hp = def.hpRange ? Math.max(def.hpRange[0], Math.min(def.hpRange[1], (e.hp | 0) || def.hp)) : (def.hp || 2);
+          hp = Math.max(1, Math.min(9, hp));
+          let flags = 0;
+          if (def.category === 'shooter') flags |= 1;
+          if (def.category === 'flyer') flags |= 2;
+          rec[0] = 2; rec[1] = kindId;
+          rec[2] = Math.max(0, Math.min(15, e.x | 0)) * 16;
+          rec[3] = Math.max(0, Math.min(11, e.y | 0)) * 16;
+          rec[4] = hp; rec[5] = flags;
+          rec[10] = 1; rec[11] = 45;
+          recs.push(rec);
+          return;
+        }
+        if (e.type === 'boss' && D.BOSSES && D.BOSSES[e.kind]) {
+          const def = D.BOSSES[e.kind];
+          const kind = SGB.Sprites && SGB.Sprites.hasEnemy && SGB.Sprites.hasEnemy(e.kind) ? e.kind : 'stalfos';
+          const kindId = kindMap.get('boss:' + kind);
+          if (kindId === undefined) return;
+          const hp = Math.max(3, Math.min(9, (e.hp | 0) || def.hp || 5));
+          let flags = 4;
+          if (def.category === 'shooter') flags |= 1;
+          rec[0] = 3; rec[1] = kindId;
+          rec[2] = Math.max(0, Math.min(224, (e.x | 0) * 16 - 8));
+          rec[3] = Math.max(0, Math.min(160, (e.y | 0) * 16 - 8));
+          rec[4] = hp; rec[5] = flags;
+          rec[10] = 1; rec[11] = 45;
+          recs.push(rec);
+          return;
+        }
+        const sk = staticSpriteKey(e);
+        if (!sk) return;
+        const kindId = kindMap.get('static:' + sk);
+        if (kindId === undefined) return;
+        rec[0] = isPickupType(e.type) ? 4 : 5;
+        rec[1] = kindId;
+        rec[2] = Math.max(0, Math.min(15, e.x | 0)) * 16;
+        rec[3] = Math.max(0, Math.min(11, e.y | 0)) * 16;
+        rec[4] = 0;
+        rec[5] = (e.type === 'heartpiece') ? 1 : 0;
+        recs.push(rec);
+      });
+      const entBytes = new Uint8Array((recs.length + 1) * 16);
+      recs.forEach((r, i) => entBytes.set(r, i * 16));
+      const eb = alloc.alloc(entBytes.length, 4);
+      eb.place(entBytes);
+      areaEntityPtrs.push(eb);
+    });
+
+    // descriptors
+    ordered.forEach((k, areaIdx) => {
+      const [cx, cy] = k.split(',').map(Number);
+      const d = areaIdx * 16;
+      const tb = areaTilemapPtrs[areaIdx], cb = areaCollisionPtrs[areaIdx], eb = areaEntityPtrs[areaIdx];
+      descBytes[d] = tb.bank; descBytes[d + 1] = tb.addr & 255; descBytes[d + 2] = (tb.addr >> 8) & 255;
+      descBytes[d + 3] = cb.bank; descBytes[d + 4] = cb.addr & 255; descBytes[d + 5] = (cb.addr >> 8) & 255;
+      descBytes[d + 6] = eb.bank; descBytes[d + 7] = eb.addr & 255; descBytes[d + 8] = (eb.addr >> 8) & 255;
+      const nb = (nx, ny) => {
+        const key = nx + ',' + ny;
+        if (areaByKey.hasOwnProperty(key) && areaByKey[key] !== areaIdx) return areaByKey[key];
+        return 0xFF;
+      };
+      descBytes[d + 9] = nb(cx - 1, cy);
+      descBytes[d + 10] = nb(cx + 1, cy);
+      descBytes[d + 11] = nb(cx, cy - 1);
+      descBytes[d + 12] = nb(cx, cy + 1);
+    });
+
+    // 4. build 65816 code
+    const assets = {
+      bgTileBank: 1, bgTileLen: atlas.tiles.length * 32,
+      spriteTileBank: 2, spriteTileLen: spriteAtlas.tiles.length * 32,
+      heroKind, shieldKind, slashKind, shotKind, heartFullKind, heartEmptyKind
+    };
+    const built = buildPlayableCodeFinal(assets);
+    if (built.size > 0x4000) throw new Error('ROM game code grew too large (' + built.size + ' bytes)');
+
+    // 5. assemble ROM image
+    const banksUsed = Math.max(4, alloc.lastBank() + 1);
+    let numBanks = 4, sizeCode = 0x07;
+    if (banksUsed <= 4) { numBanks = 4; sizeCode = 0x07; }
+    else if (banksUsed <= 8) { numBanks = 8; sizeCode = 0x08; }
+    else if (banksUsed <= 16) { numBanks = 16; sizeCode = 0x09; }
+    else if (banksUsed <= 32) { numBanks = 32; sizeCode = 0x0A; }
+    else if (banksUsed <= 64) { numBanks = 64; sizeCode = 0x0B; }
+    else throw new Error('Project is too large for a LoROM cartridge');
+    const rom = new Uint8Array(numBanks * 0x8000);
+    // bank 0 data tables
+    rom.set(bgPalettes, 0x4000);
+    rom.set(spriteAtlas.palettes, 0x4100);
+    rom.set(new Uint8Array(ui.fontMap.buffer), 0x4200);
+    rom[0x4300] = ui.uiDark & 255; rom[0x4301] = (ui.uiDark >> 8) & 255;
+    rom[0x4302] = ui.uiTop & 255; rom[0x4303] = (ui.uiTop >> 8) & 255;
+    rom[0x4304] = ui.uiBottom & 255; rom[0x4305] = (ui.uiBottom >> 8) & 255;
+    rom.set(descBytes, 0x4320);
+    rom[0x4520] = 0; // start area index (ordered starts with startKey)
+    rom[0x4521] = startCol;
+    rom[0x4522] = startRow;
+    rom.set(new Uint8Array(frameData), 0x5000);
+    rom.set(kindDescBytes, 0x6000);
+    // bank 1 BG tiles
+    atlas.tiles.forEach((t, i) => rom.set(t, 0x8000 + i * 32));
+    // bank 2 sprite tiles
+    spriteAtlas.tiles.forEach((t, i) => rom.set(t, 0x10000 + i * 32));
+    // allocated blocks
+    alloc.blocks.forEach((blk) => {
+      const file = blk.bank * 0x8000 + (blk.addr - 0x8000);
+      if (file + blk.data.length > rom.length) throw new Error('Data block outside cartridge');
+      rom.set(blk.data, file);
+    });
+    // code
+    rom.set(built.code, 0x0000);
+    // header at 0x7FC0
     const H = 0x7FC0;
     const title = cleanText(project.title || 'SNES ADVENTURE', 21);
-    for (let i = 0; i < 21; i++) ROM[H + i] = i < title.length ? title.charCodeAt(i) : 0x20;
-    ROM[H + 0x15] = 0x20; // LoROM, slow
-    ROM[H + 0x16] = 0x00; // ROM only
-    ROM[H + 0x17] = 0x07; // 128 KB
-    ROM[H + 0x18] = 0x00; // no SRAM
-    ROM[H + 0x19] = 0x01; // North America / NTSC
-    ROM[H + 0x1A] = 0x00; // developer id
-    ROM[H + 0x1B] = 0x00; // version
-    ROM[H + 0x1C] = 0xFF; ROM[H + 0x1D] = 0xFF; ROM[H + 0x1E] = 0x00; ROM[H + 0x1F] = 0x00;
-
-    // Vectors (native + emulation)
-    const putVec = (off, addr) => { ROM[off] = addr & 255; ROM[off + 1] = (addr >> 8) & 255; };
-    const handler = asm.labels.irq_handler;
-    putVec(0x7FE4, handler); putVec(0x7FE6, handler); putVec(0x7FE8, handler);
-    putVec(0x7FEA, handler); putVec(0x7FEE, handler);
-    putVec(0x7FF4, handler); putVec(0x7FF8, handler); putVec(0x7FFA, handler);
-    putVec(0x7FFC, 0x8000); putVec(0x7FFE, handler);
-
-    // checksum over the full 128 KB with complement=$FFFF, checksum=$0000
+    for (let i = 0; i < 21; i++) rom[H + i] = i < title.length ? title.charCodeAt(i) : 0x20;
+    rom[H + 0x15] = 0x20; // LoROM, slow
+    rom[H + 0x16] = 0x00; // ROM only
+    rom[H + 0x17] = sizeCode;
+    rom[H + 0x18] = 0x00; // no SRAM
+    rom[H + 0x19] = 0x01; // North America / NTSC
+    rom[H + 0x1A] = 0x00;
+    rom[H + 0x1B] = 0x00;
+    rom[H + 0x1C] = 0xFF; rom[H + 0x1D] = 0xFF; rom[H + 0x1E] = 0x00; rom[H + 0x1F] = 0x00;
+    const putVec = (off, addr) => { rom[off] = addr & 255; rom[off + 1] = (addr >> 8) & 255; };
+    const irq = built.labels.irq_handler !== undefined ? built.labels.irq_handler : 0x8000;
+    putVec(0x7FE4, irq); putVec(0x7FE6, irq); putVec(0x7FE8, irq);
+    putVec(0x7FEA, irq); putVec(0x7FEE, irq);
+    putVec(0x7FF4, irq); putVec(0x7FF8, irq); putVec(0x7FFA, irq);
+    putVec(0x7FFC, 0x8000);
+    putVec(0x7FFE, irq);
     let sum = 0;
-    for (let i = 0; i < ROM.length; i++) sum = (sum + ROM[i]) & 0xFFFF;
+    for (let i = 0; i < rom.length; i++) sum = (sum + rom[i]) & 0xFFFF;
     putVec(0x7FDC, sum ^ 0xFFFF);
     putVec(0x7FDE, sum);
-
     return {
-      rom: ROM,
+      rom,
       info: {
         title: cleanText(project.title || 'SNES Adventure', 21),
         filename: safeFilename(project.title) + '.sfc',
-        bytes: ROM.length,
-        uniqueTiles: packed.tiles.length,
-        colors: q.colorCount,
-        palettes: q.paletteCount,
-        section: scene.secName,
-        embedded,
-        codeSize: asm.size,
+        bytes: rom.length,
+        uniqueTiles: atlas.tiles.length,
+        spriteTiles: spriteAtlas.tiles.length,
+        colors: 0,
+        palettes: 8,
+        sections: ordered.length,
+        section: sections[startKey] ? sections[startKey].name : '',
+        embedded: true,
+        codeSize: built.size,
         checksum: sum,
         playable: true
       }
     };
+  }
+
+
+  function makeCodeContext(assets) {
+    const a = new Asm(0x8000);
+    const Z = {
+      heroX: 0x10, heroY: 0x11, dir: 0x12, frame: 0x13, walkTimer: 0x14,
+      pad: 0x15, padExtra: 0x16, prevSword: 0x17,
+      attackTimer: 0x18, attackCooldown: 0x19, attackDir: 0x1A, shieldFlag: 0x1B,
+      hp: 0x1C, maxHp: 0x1D, invuln: 0x1E, frameCounter: 0x1F,
+      section: 0x20, sectionHi: 0x21, dialogueActive: 0x22, dialoguePage: 0x23,
+      dialoguePages: 0x24, deathFlag: 0x25, entityCount: 0x26, dmaMode: 0x28,
+      pageLo: 0x38, pageHi: 0x39, pageBank: 0x3A,
+      dlgLo: 0x3B, dlgHi: 0x3C, dlgBank: 0x3D,
+      oamLo: 0x60, oamHi: 0x61,
+      descLo: 0x70, descHi: 0x71
+    };
+    return { a, Z, assets };
+  }
+
+  function dmaSetupFinal(a, srcBank, srcAddr, bReg, len, mode) {
+    a.lda8(mode || 0); a.sta(0x4300);
+    a.lda8(bReg); a.sta(0x4301);
+    a.lda8(srcAddr & 255); a.sta(0x4302);
+    a.lda8((srcAddr >> 8) & 255); a.sta(0x4303);
+    a.lda8(srcBank & 255); a.sta(0x4304);
+    a.lda8(len & 255); a.sta(0x4305);
+    a.lda8((len >> 8) & 255); a.sta(0x4306);
+    a.lda8(0x01); a.sta(0x420B);
+  }
+
+  function emitBootFinal(c) {
+    const a = c.a, Z = c.Z, assets = c.assets;
+    a.emit(0x78, 0x18, 0xFB, 0xD8);
+    a.rep(0x30);
+    a.lda16(0x1FFF); a.tcs();
+    a.lda16(0x0000); a.tcd();
+    a.sep(0x20);
+    a.lda8(0x00); a.pha(); a.plb();
+    a.lda8(0x00);
+    [0x4200, 0x4201, 0x420B, 0x420C, 0x420D].forEach((r) => a.sta(r));
+    a.lda8(0x80); a.sta(0x2100);
+    a.label('vb0'); a.bitAbs(0x4212); a.bpl('vb0');
+    a.label('vb0b'); a.bitAbs(0x4212); a.bpl('vb0b');
+    a.lda8(0x02); a.sta(0x2101); // OBJSEL: 8x8/16x16, name base word $4000
+    a.lda8(0x01); a.sta(0x2105); // BGMODE: mode 1
+    a.lda8(0x7C); a.sta(0x2107); // BG1SC tilemap word $7C00 (base 31 * $400 words)
+    a.lda8(0x00); a.sta(0x210B); // BG1 tiles word $0000
+    a.lda8(0x00);
+    [0x2102, 0x2103, 0x2106, 0x2108, 0x2109, 0x210A, 0x210C, 0x211A, 0x211B, 0x211C, 0x211D,
+      0x211E, 0x211F, 0x2120, 0x2123, 0x2124, 0x2125, 0x2126, 0x2127, 0x2128, 0x2129, 0x212A,
+      0x212B, 0x212C, 0x212D, 0x212E, 0x212F, 0x2130, 0x2131, 0x2132, 0x2133].forEach((r) => a.sta(r));
+    a.lda8(0x00); a.sta(0x210D); a.sta(0x210D);
+    a.lda8(0xFF); a.sta(0x210E); a.sta(0x210E);
+    a.lda8(0x80); a.sta(0x2115);
+    a.lda8(0x00); a.sta(0x2121);
+    dmaSetupFinal(a, 0x00, 0xC000, 0x22, 0x0100, 0x00);
+    a.lda8(0x80); a.sta(0x2121);
+    dmaSetupFinal(a, 0x00, 0xC100, 0x22, 0x0100, 0x00);
+    a.lda8(0x00); a.sta(0x2116); a.sta(0x2117);
+    dmaSetupFinal(a, assets.bgTileBank, 0x8000, 0x18, assets.bgTileLen, 0x01);
+    a.lda8(0x00); a.sta(0x2116); a.lda8(0x40); a.sta(0x2117);
+    dmaSetupFinal(a, assets.spriteTileBank, 0x8000, 0x18, assets.spriteTileLen, 0x01);
+    a.ldx16(0x0000);
+    a.label('bootHiClear');
+    a.lda8(0x00); a.staAbsX(0x0400); a.inx(); a.cpx16(0x0020); a.bne('bootHiClear');
+    a.lda8(0x00);
+    [Z.dir, Z.frame, Z.walkTimer, Z.pad, Z.padExtra, Z.prevSword, Z.attackTimer, Z.attackCooldown,
+      Z.attackDir, Z.shieldFlag, Z.invuln, Z.frameCounter, Z.sectionHi, Z.dialogueActive,
+      Z.dialoguePage, Z.dialoguePages, Z.deathFlag, Z.entityCount, Z.dmaMode].forEach((z) => a.sta(z));
+    a.lda8(0x03); a.sta(Z.hp); a.sta(Z.maxHp);
+    a.lda8(0x00); a.sta(Z.section);
+    a.ldaAbs(0xC520); a.sta(Z.section);
+    a.ldaAbs(0xC521); a.asl(); a.asl(); a.asl(); a.asl(); a.sta(Z.heroX);
+    a.ldaAbs(0xC522); a.asl(); a.asl(); a.asl(); a.asl(); a.sta(Z.heroY);
+    a.jsr('loadSection');
+    a.jsr('processDmaMode');
+    a.lda8(0x11); a.sta(0x212C); // enable BG1 + OBJ on main screen
+    a.jsr('buildOam');
+    a.jsr('oamDma');
+    a.jsr('waitVblank');
+    a.lda8(0x0F); a.sta(0x2100);
+    a.jmp('mainLoop');
+  }
+
+  function emitCoreFinal(c) {
+    const a = c.a, Z = c.Z, assets = c.assets;
+    const heroKind = assets.heroKind, shieldKind = assets.shieldKind, slashKind = assets.slashKind;
+    const shotKind = assets.shotKind, heartFullKind = assets.heartFullKind, heartEmptyKind = assets.heartEmptyKind;
+
+    a.label('mainLoop');
+    a.jsr('readPad');
+    a.incAbs(Z.frameCounter);
+    a.ldaAbs(Z.pad); a.and8(0xC0); a.sta(0x30);
+    a.ldaAbs(Z.prevSword); a.eor8(0xFF); a.andAbs(0x30); a.sta(0x31);
+    a.ldaAbs(0x30); a.sta(Z.prevSword);
+    a.ldaAbs(Z.padExtra); a.and8(0x0F); a.sta(0x32);
+    a.ldaAbs(Z.dialogueActive); a.bne('mainDialogue');
+    a.ldaAbs(0x31); a.beq('noAction');
+    a.jsr('tryTalkOrAttack');
+    a.ldaAbs(Z.dialogueActive); a.bne('mainOam');
+    a.label('noAction');
+    a.stz(Z.shieldFlag);
+    a.ldaAbs(0x32); a.beq('shieldDone');
+    a.ldaAbs(Z.attackTimer); a.bne('shieldDone');
+    a.lda8(0x01); a.sta(Z.shieldFlag);
+    a.label('shieldDone');
+    a.ldaAbs(Z.attackTimer); a.beq('atZero'); a.decAbs(Z.attackTimer);
+    a.label('atZero');
+    a.ldaAbs(Z.attackCooldown); a.beq('acZero'); a.decAbs(Z.attackCooldown);
+    a.label('acZero');
+    a.ldaAbs(Z.invuln); a.beq('invZero'); a.decAbs(Z.invuln);
+    a.label('invZero');
+    a.jsr('updateHero');
+    a.jsr('updateEntities');
+    a.jsr('updateProjectiles');
+    a.ldaAbs(Z.deathFlag); a.beq('mainOam');
+    a.jsr('respawnRun');
+    a.bra('mainOam');
+    a.label('mainDialogue');
+    a.stz(Z.shieldFlag);
+    a.ldaAbs(0x31); a.beq('mainOam');
+    a.jsr('advanceDialogue');
+    a.label('mainOam');
+    a.jsr('buildOam');
+    a.jsr('waitVblank');
+    a.jsr('oamDma');
+    a.jsr('processDmaMode');
+    a.jmp('mainLoop');
+
+    a.label('readPad');
+    a.lda8(0x01); a.sta(0x4016);
+    a.lda8(0x00); a.sta(0x4016);
+    a.stz(Z.pad);
+    a.ldx16(0x0008);
+    a.label('padLoop1');
+    a.ldaAbs(0x4016); a.lsr(); a.rolAbs(Z.pad); a.dex(); a.bne('padLoop1');
+    a.stz(Z.padExtra);
+    a.ldx16(0x0004);
+    a.label('padLoop2');
+    a.ldaAbs(0x4016); a.lsr(); a.rolAbs(Z.padExtra); a.dex(); a.bne('padLoop2');
+    a.rts();
+
+    a.label('waitVblank');
+    a.label('wvClear'); a.bitAbs(0x4212); a.bmi('wvClear');
+    a.label('wvSet'); a.bitAbs(0x4212); a.bpl('wvSet');
+    a.rts();
+
+    a.label('oamDma');
+    a.lda8(0x00); a.sta(0x2102); a.sta(0x2103);
+    a.lda8(0x00); a.sta(0x4300); a.lda8(0x04); a.sta(0x4301);
+    a.lda8(0x00); a.sta(0x4302); a.lda8(0x02); a.sta(0x4303); a.lda8(0x7E); a.sta(0x4304);
+    a.lda8(0x20); a.sta(0x4305); a.lda8(0x02); a.sta(0x4306);
+    a.lda8(0x01); a.sta(0x420B);
+    a.rts();
+
+    a.label('processDmaMode');
+    a.ldaAbs(Z.dmaMode); a.beq('pdDone');
+    a.cmp8(0x01); a.beq('pdFull');
+    a.cmp8(0x02); a.beq('pdPage');
+    a.cmp8(0x03); a.beq('pdRestore');
+    a.label('pdDone');
+    a.stz(Z.dmaMode); a.rts();
+    a.label('pdFull');
+    a.lda8(0x00); a.sta(0x2116); a.lda8(0x7C); a.sta(0x2117);
+    a.lda8(0x01); a.sta(0x4300); a.lda8(0x18); a.sta(0x4301);
+    a.ldy16(1); a.ldaIndY(Z.descLo); a.sta(0x4302);
+    a.ldy16(2); a.ldaIndY(Z.descLo); a.sta(0x4303);
+    a.ldy16(0); a.ldaIndY(Z.descLo); a.sta(0x4304);
+    a.lda8(0x00); a.sta(0x4305); a.lda8(0x08); a.sta(0x4306);
+    a.lda8(0x01); a.sta(0x420B);
+    a.stz(Z.dmaMode); a.rts();
+    a.label('pdPage');
+    a.lda8(0xC0); a.sta(0x2116); a.lda8(0x7E); a.sta(0x2117);
+    a.lda8(0x01); a.sta(0x4300); a.lda8(0x18); a.sta(0x4301);
+    a.ldaAbs(Z.pageLo); a.sta(0x4302); a.ldaAbs(Z.pageHi); a.sta(0x4303); a.ldaAbs(Z.pageBank); a.sta(0x4304);
+    a.lda8(0x80); a.sta(0x4305); a.lda8(0x01); a.sta(0x4306);
+    a.lda8(0x01); a.sta(0x420B);
+    a.stz(Z.dmaMode); a.rts();
+    a.label('pdRestore');
+    a.lda8(0xC0); a.sta(0x2116); a.lda8(0x7E); a.sta(0x2117);
+    a.lda8(0x01); a.sta(0x4300); a.lda8(0x18); a.sta(0x4301);
+    a.ldy16(1); a.ldaIndY(Z.descLo); a.clc(); a.adc8(0x80); a.sta(0x4302);
+    a.ldy16(2); a.ldaIndY(Z.descLo); a.adc8(0x05); a.sta(0x4303);
+    a.ldy16(0); a.ldaIndY(Z.descLo); a.sta(0x4304);
+    a.lda8(0x80); a.sta(0x4305); a.lda8(0x01); a.sta(0x4306);
+    a.lda8(0x01); a.sta(0x420B);
+    a.stz(Z.dmaMode); a.rts();
+
+    a.label('loadSection');
+    a.stz(Z.sectionHi);
+    a.rep(0x20);
+    a.ldaAbs(Z.section);
+    a.asl(); a.asl(); a.asl(); a.asl();
+    a.clc(); a.adc16(0xC320);
+    a.staAbs(Z.descLo);
+    a.sep(0x20);
+    a.ldy16(3); a.ldaIndY(Z.descLo); a.sta(0x46);
+    a.ldy16(4); a.ldaIndY(Z.descLo); a.sta(0x44);
+    a.ldy16(5); a.ldaIndY(Z.descLo); a.sta(0x45);
+    a.ldx16(0); a.ldy16(0);
+    a.label('lsCollLoop');
+    a.ldaLongIndY(0x44);
+    a.staAbsX(0x0500);
+    a.inx(); a.iny();
+    a.cpx16(0x00C0); a.bne('lsCollLoop');
+    a.ldy16(6); a.ldaIndY(Z.descLo); a.sta(0x46);
+    a.ldy16(7); a.ldaIndY(Z.descLo); a.sta(0x44);
+    a.ldy16(8); a.ldaIndY(Z.descLo); a.sta(0x45);
+    a.ldx16(0); a.ldy16(0); a.stz(Z.entityCount);
+    a.label('lsEntLoop');
+    a.ldaLongIndY(0x44);
+    a.beq('lsEntDone');
+    a.lda8(16); a.sta(0x30);
+    a.label('lsEntCopy');
+    a.ldaLongIndY(0x44);
+    a.staAbsX(0x0800);
+    a.iny(); a.inx();
+    a.decAbs(0x30); a.bne('lsEntCopy');
+    a.incAbs(Z.entityCount);
+    a.ldaAbs(Z.entityCount); a.cmp8(32); a.bcc('lsEntLoop');
+    a.label('lsEntDone');
+    a.ldx16(0);
+    a.label('lsProjLoop');
+    a.lda8(0x00); a.staAbsX(0x0A00);
+    for (let i = 0; i < 16; i++) a.inx();
+    a.cpx16(0x0080); a.bne('lsProjLoop');
+    a.stz(Z.dialogueActive);
+    a.lda8(0x01); a.sta(Z.dmaMode);
+    a.rts();
+
+    a.label('buildOam');
+    a.ldx16(0);
+    a.lda8(0xF0);
+    a.label('boHide');
+    a.staAbsX(0x0201);
+    for (let i = 0; i < 4; i++) a.inx();
+    a.cpx16(0x0200); a.bne('boHide');
+    a.lda8(0x00); a.sta(Z.oamLo); a.lda8(0x02); a.sta(Z.oamHi);
+    // shield overlay (drawn first so it appears on top of the hero sprite)
+    a.ldaAbs(Z.shieldFlag); a.beq('boNoShield');
+    a.ldaAbs(Z.heroX); a.sta(0x40);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(0x1F); a.sta(0x41);
+    a.lda8(shieldKind); a.sta(0x42);
+    a.ldaAbs(Z.dir); a.sta(0x43);
+    a.stz(0x44);
+    a.jsr('drawSprite');
+    a.label('boNoShield');
+    // sword slash (also in front of the hero)
+    a.ldaAbs(Z.attackTimer); a.beq('boNoSlash');
+    a.ldaAbs(Z.heroX); a.sta(0x40);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(0x1F); a.sta(0x41);
+    a.ldaAbs(Z.attackDir); a.beq('slashDown');
+    a.cmp8(0x01); a.beq('slashUp');
+    a.cmp8(0x02); a.beq('slashLeft');
+    a.ldaAbs(Z.heroX); a.clc(); a.adc8(0x0A); a.sta(0x40); a.bra('slashDraw');
+    a.label('slashDown'); a.ldaAbs(0x41); a.clc(); a.adc8(0x0A); a.sta(0x41); a.bra('slashDraw');
+    a.label('slashUp'); a.ldaAbs(0x41); a.sec(); a.sbc8(0x0A); a.sta(0x41); a.bra('slashDraw');
+    a.label('slashLeft');
+    a.ldaAbs(Z.heroX); a.cmp8(0x0A); a.bcc('slashLeftZero');
+    a.sec(); a.sbc8(0x0A); a.sta(0x40); a.bra('slashDraw');
+    a.label('slashLeftZero'); a.lda8(0x00); a.sta(0x40);
+    a.label('slashDraw');
+    a.lda8(slashKind); a.sta(0x42);
+    a.ldaAbs(Z.attackDir); a.sta(0x43);
+    a.stz(0x44);
+    a.jsr('drawSprite');
+    a.label('boNoSlash');
+    // hero
+    a.ldaAbs(Z.heroX); a.sta(0x40);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(0x1F); a.sta(0x41);
+    a.lda8(heroKind); a.sta(0x42);
+    a.ldaAbs(Z.dir); a.asl(); a.asl(); a.oraAbs(Z.frame); a.sta(0x43);
+    a.stz(0x44);
+    a.jsr('drawSprite');
+    // entities
+    a.ldaAbs(Z.entityCount); a.beq('boNoEnt');
+    a.sta(0x30);
+    a.ldx16(0);
+    a.label('boEntLoop');
+    a.ldaAbsX(0x0800); a.beq('boEntNext');
+    a.sta(0x45);
+    a.ldaAbsX(0x0802); a.sta(0x40);
+    a.ldaAbsX(0x0803); a.clc(); a.adc8(0x1F); a.sta(0x41);
+    a.ldaAbsX(0x0801); a.sta(0x42);
+    a.ldaAbs(0x45); a.cmp8(0x01); a.beq('boNpcFrame');
+    a.ldaAbs(Z.frameCounter); a.lsr(); a.lsr(); a.and8(0x03); a.sta(0x43);
+    a.ldaAbsX(0x0808); a.and8(0x01); a.sta(0x44);
+    a.bra('boEntDraw');
+    a.label('boNpcFrame');
+    a.stz(0x43); a.stz(0x44);
+    a.label('boEntDraw');
+    a.phx(); a.jsr('drawSprite'); a.plx();
+    a.label('boEntNext');
+    for (let i = 0; i < 16; i++) a.inx();
+    a.decAbs(0x30); a.bne('boEntLoop');
+    a.label('boNoEnt');
+    // projectiles
+    a.ldx16(0);
+    a.label('boProjLoop');
+    a.ldaAbsX(0x0A00); a.beq('boProjNext');
+    a.ldaAbsX(0x0A01); a.sta(0x40);
+    a.ldaAbsX(0x0A02); a.clc(); a.adc8(0x1F); a.sta(0x41);
+    a.lda8(shotKind); a.sta(0x42);
+    a.stz(0x43); a.stz(0x44);
+    a.phx(); a.jsr('drawSprite'); a.plx();
+    a.label('boProjNext');
+    for (let i = 0; i < 16; i++) a.inx();
+    a.cpx16(0x0080); a.bne('boProjLoop');
+    // HUD hearts
+    a.stz(0x30);
+    a.label('boHeartLoop');
+    a.ldaAbs(0x30); a.cmp8(0x03); a.bcs('boDone');
+    a.ldaAbs(Z.hp); a.beq('boHeartEmpty');
+    a.cmpAbs(0x30); a.beq('boHeartEmpty'); a.bcc('boHeartEmpty');
+    a.lda8(heartFullKind); a.bra('boHeartKind');
+    a.label('boHeartEmpty');
+    a.lda8(heartEmptyKind);
+    a.label('boHeartKind');
+    a.sta(0x42);
+    a.ldaAbs(0x30); a.asl(); a.sta(0x31); a.asl(); a.asl(); a.clc(); a.adcAbs(0x31);
+    a.clc(); a.adc8(220); a.sta(0x40);
+    a.lda8(0x10); a.sta(0x41);
+    a.stz(0x43); a.stz(0x44);
+    a.jsr('drawSprite');
+    a.incAbs(0x30);
+    a.bra('boHeartLoop');
+    a.label('boDone');
+    a.rts();
+
+    a.label('drawSprite');
+    a.ldaAbs(Z.oamHi); a.cmp8(0x04); a.bcc('dsStart');
+    a.jmp('dsDone');
+    a.label('dsStart');
+    a.ldaAbs(0x42); a.sta(0x52); a.stz(0x53);
+    a.aslAbs(0x52); a.rolAbs(0x53);
+    a.aslAbs(0x52); a.rolAbs(0x53);
+    a.aslAbs(0x52); a.rolAbs(0x53);
+    a.ldxAbs(0x52);
+    a.ldaAbsX(0xE000); a.sta(0x45);
+    a.ldaAbsX(0xE001); a.sta(0x46);
+    a.ldaAbsX(0xE002); a.sta(0x48);
+    a.ldaAbsX(0xE004); a.sta(0x4A);
+    a.ldaAbsX(0xE005); a.sta(0x4B);
+    a.ldaAbs(0x43); a.andAbs(0x48); a.sta(0x49);
+    a.stz(0x50); a.stz(0x51);
+    a.ldaAbs(0x46); a.sta(0x54);
+    a.label('dsStride');
+    a.ldaAbs(0x54); a.beq('dsStrideDone');
+    a.clc(); a.ldaAbs(0x50); a.adcAbs(0x45); a.sta(0x50);
+    a.ldaAbs(0x51); a.adc8(0x00); a.sta(0x51);
+    a.decAbs(0x54); a.bra('dsStride');
+    a.label('dsStrideDone');
+    a.aslAbs(0x50); a.rolAbs(0x51);
+    a.ldaAbs(0x49); a.beq('dsMulDone');
+    a.label('dsMul');
+    a.clc(); a.ldaAbs(0x4A); a.adcAbs(0x50); a.sta(0x4A);
+    a.ldaAbs(0x4B); a.adcAbs(0x51); a.sta(0x4B);
+    a.decAbs(0x49); a.bne('dsMul');
+    a.label('dsMulDone');
+    a.ldxAbs(0x4A);
+    a.ldaAbs(0x41); a.sta(0x4D);
+    a.stz(0x47);
+    a.label('dsRowLoop');
+    a.ldaAbs(0x47); a.cmpAbs(0x46); a.bcs('dsDone');
+    a.ldaAbs(0x40); a.sta(0x4C);
+    a.stz(0x48);
+    a.label('dsColLoop');
+    a.ldaAbs(0x48); a.cmpAbs(0x45); a.bcs('dsRowNext');
+    a.ldy16(0); a.ldaAbs(0x4C); a.staIndY(0x60);
+    a.ldy16(1); a.ldaAbs(0x4D); a.staIndY(0x60);
+    a.ldy16(2); a.ldaAbsX(0xD000); a.staIndY(0x60);
+    a.ldaAbsX(0xD001); a.ora8(0x30); a.sta(0x4F);
+    a.ldaAbs(0x44); a.and8(0x01); a.beq('dsNoFlip');
+    a.ldaAbs(0x4F); a.ora8(0x40); a.sta(0x4F);
+    a.label('dsNoFlip');
+    a.ldy16(3); a.ldaAbs(0x4F); a.staIndY(0x60);
+    a.inx(); a.inx();
+    a.clc(); a.ldaAbs(0x60); a.adc8(0x04); a.sta(0x60);
+    a.ldaAbs(0x61); a.adc8(0x00); a.sta(0x61);
+    a.ldaAbs(0x61); a.cmp8(0x04); a.bcs('dsDone');
+    a.ldaAbs(0x4C); a.clc(); a.adc8(0x08); a.sta(0x4C);
+    a.incAbs(0x48); a.bra('dsColLoop');
+    a.label('dsRowNext');
+    a.ldaAbs(0x4D); a.clc(); a.adc8(0x08); a.sta(0x4D);
+    a.incAbs(0x47); a.jmp('dsRowLoop');
+    a.label('dsDone');
+    a.rts();
+  }
+
+
+  function emitHeroFinal(c) {
+    const a = c.a, Z = c.Z;
+    a.label('updateHero');
+    a.ldaAbs(Z.pad); a.and8(0x08); a.bne('goUp');
+    a.ldaAbs(Z.pad); a.and8(0x04); a.bne('goDown');
+    a.ldaAbs(Z.pad); a.and8(0x02); a.bne('goLeft');
+    a.ldaAbs(Z.pad); a.and8(0x01); a.bne('goRight');
+    a.stz(Z.frame); a.stz(Z.walkTimer);
+    a.rts();
+    a.label('goUp');
+    a.ldaAbs(Z.heroY); a.bne('upMove');
+    a.jsr('tryTransUp'); a.rts();
+    a.label('upMove');
+    a.lda8(0x01); a.sta(Z.dir);
+    a.ldaAbs(Z.heroX); a.sta(0x58);
+    a.ldaAbs(Z.heroY); a.cmp8(0x02); a.bcc('upClamp');
+    a.sec(); a.sbc8(0x02); a.bra('upSetY');
+    a.label('upClamp'); a.lda8(0x00);
+    a.label('upSetY'); a.sta(0x59); a.jmp('tryMove');
+    a.label('goDown');
+    a.ldaAbs(Z.heroY); a.cmp8(0xB0); a.bcs('goDownTrans');
+    a.lda8(0x00); a.sta(Z.dir);
+    a.ldaAbs(Z.heroX); a.sta(0x58);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(0x02); a.sta(0x59); a.jmp('tryMove');
+    a.label('goDownTrans'); a.jsr('tryTransDown'); a.rts();
+    a.label('goLeft');
+    a.ldaAbs(Z.heroX); a.bne('leftMove');
+    a.jsr('tryTransLeft'); a.rts();
+    a.label('leftMove');
+    a.lda8(0x02); a.sta(Z.dir);
+    a.ldaAbs(Z.heroY); a.sta(0x59);
+    a.ldaAbs(Z.heroX); a.cmp8(0x02); a.bcc('leftClamp');
+    a.sec(); a.sbc8(0x02); a.bra('leftSetX');
+    a.label('leftClamp'); a.lda8(0x00);
+    a.label('leftSetX'); a.sta(0x58); a.jmp('tryMove');
+    a.label('goRight');
+    a.ldaAbs(Z.heroX); a.cmp8(0xF0); a.bcs('goRightTrans');
+    a.lda8(0x03); a.sta(Z.dir);
+    a.ldaAbs(Z.heroY); a.sta(0x59);
+    a.ldaAbs(Z.heroX); a.clc(); a.adc8(0x02); a.sta(0x58); a.jmp('tryMove');
+    a.label('goRightTrans'); a.jsr('tryTransRight'); a.rts();
+
+    a.label('tryMove');
+    a.ldaAbs(0x58); a.cmp8(0xF1); a.bcs('moveBlocked');
+    a.ldaAbs(0x59); a.cmp8(0xB1); a.bcs('moveBlocked');
+    a.jsr('checkPos');
+    a.bne('moveBlocked');
+    a.ldaAbs(0x58); a.sta(Z.heroX);
+    a.ldaAbs(0x59); a.sta(Z.heroY);
+    a.incAbs(Z.walkTimer);
+    a.ldaAbs(Z.walkTimer); a.cmp8(8); a.bcc('moveDone');
+    a.stz(Z.walkTimer);
+    a.ldaAbs(Z.frame); a.incA(); a.and8(3); a.sta(Z.frame);
+    a.label('moveDone'); a.rts();
+    a.label('moveBlocked');
+    a.stz(Z.frame); a.stz(Z.walkTimer);
+    a.rts();
+
+    a.label('checkPos');
+    a.ldaAbs(0x59); a.clc(); a.adc8(0x02); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x50);
+    a.ldaAbs(0x59); a.clc(); a.adc8(0x0D); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x51);
+    a.ldaAbs(0x58); a.clc(); a.adc8(0x02); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x52);
+    a.ldaAbs(0x58); a.clc(); a.adc8(0x0D); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x53);
+    a.jsr('checkCorners');
+    a.rts();
+    a.label('checkCorners');
+    a.ldaAbs(0x50); a.sta(0x54); a.ldaAbs(0x52); a.sta(0x55); a.jsr('cellSolid'); a.bne('ccBlocked');
+    a.ldaAbs(0x50); a.sta(0x54); a.ldaAbs(0x53); a.sta(0x55); a.jsr('cellSolid'); a.bne('ccBlocked');
+    a.ldaAbs(0x51); a.sta(0x54); a.ldaAbs(0x52); a.sta(0x55); a.jsr('cellSolid'); a.bne('ccBlocked');
+    a.ldaAbs(0x51); a.sta(0x54); a.ldaAbs(0x53); a.sta(0x55); a.jsr('cellSolid'); a.bne('ccBlocked');
+    a.lda8(0x00); a.rts();
+    a.label('ccBlocked'); a.lda8(0x01); a.rts();
+    a.label('cellSolid');
+    a.ldaAbs(0x54); a.asl(); a.asl(); a.asl(); a.asl(); a.oraAbs(0x55); a.sta(0x56);
+    a.stz(0x57);
+    a.ldyAbs(0x56);
+    a.ldaAbsY(0x0500);
+    a.rts();
+
+    a.label('tryTransLeft'); a.lda8(0x00); a.sta(0x5E); a.ldy16(9); a.bra('transCommon');
+    a.label('tryTransRight'); a.lda8(0x01); a.sta(0x5E); a.ldy16(10); a.bra('transCommon');
+    a.label('tryTransUp'); a.lda8(0x02); a.sta(0x5E); a.ldy16(11); a.bra('transCommon');
+    a.label('tryTransDown'); a.lda8(0x03); a.sta(0x5E); a.ldy16(12); a.bra('transCommon');
+    a.label('transCommon');
+    a.ldaIndY(Z.descLo);
+    a.cmp8(0xFF); a.bne('transGo'); a.jmp('transNone');
+    a.label('transGo');
+    a.sta(Z.section); a.stz(Z.sectionHi);
+    a.jsr('loadSection');
+    a.ldaAbs(0x5E); a.beq('transDoLeft');
+    a.cmp8(0x01); a.beq('transDoRight');
+    a.cmp8(0x02); a.beq('transDoUp');
+    a.lda8(0x00); a.sta(Z.heroY); a.bra('adjX');
+    a.label('transDoLeft'); a.lda8(0xF0); a.sta(Z.heroX); a.bra('adjY');
+    a.label('transDoRight'); a.lda8(0x00); a.sta(Z.heroX); a.bra('adjY');
+    a.label('transDoUp'); a.lda8(0xB0); a.sta(Z.heroY); a.bra('adjX');
+    a.label('adjY');
+    a.lda8(12); a.sta(0x5F);
+    a.label('adjYLoop');
+    a.ldaAbs(Z.heroX); a.sta(0x58);
+    a.ldaAbs(Z.heroY); a.sta(0x59);
+    a.jsr('checkPos'); a.beq('transDone');
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(0x10); a.sta(Z.heroY);
+    a.cmp8(0xC0); a.bcc('adjYNext');
+    a.lda8(0x00); a.sta(Z.heroY);
+    a.label('adjYNext');
+    a.decAbs(0x5F); a.bne('adjYLoop');
+    a.bra('transDone');
+    a.label('adjX');
+    a.lda8(16); a.sta(0x5F);
+    a.label('adjXLoop');
+    a.ldaAbs(Z.heroX); a.sta(0x58);
+    a.ldaAbs(Z.heroY); a.sta(0x59);
+    a.jsr('checkPos'); a.beq('transDone');
+    a.ldaAbs(Z.heroX); a.clc(); a.adc8(0x10); a.sta(Z.heroX);
+    a.decAbs(0x5F); a.bne('adjXLoop');
+    a.label('transDone');
+    a.stz(Z.attackTimer); a.stz(Z.attackCooldown);
+    a.rts();
+    a.label('transNone');
+    a.rts();
+
+    a.label('tryTalkOrAttack');
+    a.ldaAbs(Z.entityCount); a.beq('ttaAttack');
+    a.sta(0x30);
+    a.ldx16(0);
+    a.label('ttaLoop');
+    a.ldaAbsX(0x0800); a.cmp8(0x01); a.bne('ttaNext');
+    a.ldaAbsX(0x0802); a.cmpAbs(Z.heroX); a.bcc('ttaDxNeg');
+    a.sec(); a.sbcAbs(Z.heroX); a.bra('ttaDxSet');
+    a.label('ttaDxNeg'); a.ldaAbs(Z.heroX); a.sec(); a.sbcAbsX(0x0802);
+    a.label('ttaDxSet'); a.cmp8(23); a.bcs('ttaNext');
+    a.ldaAbsX(0x0803); a.cmpAbs(Z.heroY); a.bcc('ttaDyNeg');
+    a.sec(); a.sbcAbs(Z.heroY); a.bra('ttaDySet');
+    a.label('ttaDyNeg'); a.ldaAbs(Z.heroY); a.sec(); a.sbcAbsX(0x0803);
+    a.label('ttaDySet'); a.cmp8(23); a.bcs('ttaNext');
+    a.jsr('openDialogueX');
+    a.rts();
+    a.label('ttaNext');
+    for (let i = 0; i < 16; i++) a.inx();
+    a.decAbs(0x30); a.bne('ttaLoop');
+    a.label('ttaAttack');
+    a.ldaAbs(Z.attackCooldown); a.bne('ttaDone');
+    a.lda8(12); a.sta(Z.attackTimer);
+    a.lda8(22); a.sta(Z.attackCooldown);
+    a.ldaAbs(Z.dir); a.sta(Z.attackDir);
+    a.jsr('doSwordHit');
+    a.label('ttaDone'); a.rts();
+
+    a.label('doSwordHit');
+    a.ldaAbs(Z.entityCount); a.beq('dshDone');
+    a.sta(0x30);
+    a.ldx16(0);
+    a.label('dshLoop');
+    a.ldaAbsX(0x0800); a.cmp8(0x02); a.beq('dshCheck');
+    a.cmp8(0x03); a.bne('dshNext');
+    a.label('dshCheck');
+    a.ldaAbsX(0x0804); a.beq('dshNext');
+    a.ldaAbsX(0x0800); a.cmp8(0x03); a.beq('dshBossOff');
+    a.lda8(8); a.bra('dshOffSet');
+    a.label('dshBossOff'); a.lda8(16);
+    a.label('dshOffSet'); a.sta(0x5D);
+    a.ldaAbsX(0x0802); a.clc(); a.adcAbs(0x5D); a.sta(0x5B);
+    a.ldaAbsX(0x0803); a.clc(); a.adcAbs(0x5D); a.sta(0x5C);
+    a.ldaAbs(Z.heroX); a.clc(); a.adc8(8); a.sta(0x50);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(8); a.sta(0x51);
+    a.ldaAbs(0x5B); a.cmpAbs(0x50); a.bcc('dshDxNeg');
+    a.sec(); a.sbcAbs(0x50); a.sta(0x52); a.lda8(1); a.sta(0x53); a.bra('dshDxOk');
+    a.label('dshDxNeg');
+    a.ldaAbs(0x50); a.sec(); a.sbcAbs(0x5B); a.sta(0x52); a.stz(0x53);
+    a.label('dshDxOk');
+    a.ldaAbs(0x5C); a.cmpAbs(0x51); a.bcc('dshDyNeg');
+    a.sec(); a.sbcAbs(0x51); a.sta(0x54); a.lda8(1); a.sta(0x55); a.bra('dshDyOk');
+    a.label('dshDyNeg');
+    a.ldaAbs(0x51); a.sec(); a.sbcAbs(0x5C); a.sta(0x54); a.stz(0x55);
+    a.label('dshDyOk');
+    a.ldaAbs(Z.attackDir); a.beq('dshDown'); a.cmp8(1); a.beq('dshUp'); a.cmp8(2); a.beq('dshLeft');
+    a.ldaAbs(0x52); a.beq('dshNext'); a.cmp8(25); a.bcs('dshNext');
+    a.ldaAbs(0x53); a.beq('dshNext');
+    a.ldaAbs(0x54); a.cmp8(17); a.bcs('dshNext'); a.bra('dshHit');
+    a.label('dshLeft');
+    a.ldaAbs(0x52); a.beq('dshNext'); a.cmp8(25); a.bcs('dshNext');
+    a.ldaAbs(0x53); a.bne('dshNext');
+    a.ldaAbs(0x54); a.cmp8(17); a.bcs('dshNext'); a.bra('dshHit');
+    a.label('dshDown');
+    a.ldaAbs(0x54); a.beq('dshNext'); a.cmp8(25); a.bcs('dshNext');
+    a.ldaAbs(0x55); a.beq('dshNext');
+    a.ldaAbs(0x52); a.cmp8(17); a.bcs('dshNext'); a.bra('dshHit');
+    a.label('dshUp');
+    a.ldaAbs(0x54); a.beq('dshNext'); a.cmp8(25); a.bcs('dshNext');
+    a.ldaAbs(0x55); a.bne('dshNext');
+    a.ldaAbs(0x52); a.cmp8(17); a.bcs('dshNext');
+    a.label('dshHit');
+    a.decAbsX(0x0804);
+    a.bne('dshNext');
+    a.lda8(0x00); a.staAbsX(0x0800);
+    a.label('dshNext');
+    for (let i = 0; i < 16; i++) a.inx();
+    a.decAbs(0x30); a.bne('dshLoop');
+    a.label('dshDone'); a.rts();
+
+    a.label('checkShieldBlock');
+    a.ldaAbs(Z.shieldFlag); a.beq('csbNo');
+    a.ldaAbs(Z.heroX); a.clc(); a.adc8(8); a.sta(0x50);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(8); a.sta(0x51);
+    a.ldaAbs(0x5B); a.sec(); a.sbcAbs(0x50); a.sta(0x52);
+    a.ldaAbs(0x5C); a.sec(); a.sbcAbs(0x51); a.sta(0x53);
+    a.ldaAbs(Z.dir); a.beq('csbDown'); a.cmp8(1); a.beq('csbUp'); a.cmp8(2); a.beq('csbLeft');
+    a.ldaAbs(0x52); a.beq('csbNo'); a.cmp8(41); a.bcs('csbNo'); a.bra('csbYes');
+    a.label('csbDown');
+    a.ldaAbs(0x53); a.beq('csbNo'); a.cmp8(41); a.bcs('csbNo'); a.bra('csbYes');
+    a.label('csbUp');
+    a.ldaAbs(0x53); a.cmp8(0xD8); a.bcc('csbNo'); a.bra('csbYes');
+    a.label('csbLeft');
+    a.ldaAbs(0x52); a.cmp8(0xD8); a.bcc('csbNo');
+    a.label('csbYes'); a.lda8(0x01); a.rts();
+    a.label('csbNo'); a.lda8(0x00); a.rts();
+
+    a.label('hurtHero');
+    a.ldaAbs(Z.invuln); a.bne('hurtDone');
+    a.decAbs(Z.hp);
+    a.ldaAbs(Z.hp); a.beq('hurtDeath');
+    a.bra('hurtSetInv');
+    a.label('hurtDeath');
+    a.lda8(0x01); a.sta(Z.deathFlag);
+    a.label('hurtSetInv');
+    a.lda8(75); a.sta(Z.invuln);
+    a.label('hurtDone'); a.rts();
+
+    a.label('respawnRun');
+    a.lda8(0x00); a.sta(Z.section); a.stz(Z.sectionHi);
+    a.ldaAbs(0xC521); a.asl(); a.asl(); a.asl(); a.asl(); a.sta(Z.heroX);
+    a.ldaAbs(0xC522); a.asl(); a.asl(); a.asl(); a.asl(); a.sta(Z.heroY);
+    a.lda8(3); a.sta(Z.hp);
+    a.lda8(0x3C); a.sta(Z.invuln);
+    a.stz(Z.attackTimer); a.stz(Z.attackCooldown); a.stz(Z.shieldFlag);
+    a.stz(Z.dialogueActive); a.stz(Z.deathFlag); a.stz(Z.frame); a.stz(Z.walkTimer);
+    a.jsr('loadSection');
+    a.rts();
+  }
+
+  function emitDialogueFinal(c) {
+    const a = c.a, Z = c.Z;
+    a.label('openDialogueX');
+    a.ldaAbsX(0x0806); a.sta(Z.dlgLo);
+    a.ldaAbsX(0x0807); a.sta(Z.dlgHi);
+    a.ldaAbsX(0x0808); a.sta(Z.dlgBank);
+    a.ldy16(0); a.ldaLongIndY(Z.dlgLo); a.sta(Z.dialoguePages);
+    a.stz(Z.dialoguePage);
+    a.ldaAbs(Z.dlgLo); a.clc(); a.adc8(4); a.sta(Z.pageLo);
+    a.ldaAbs(Z.dlgHi); a.adc8(0); a.sta(Z.pageHi);
+    a.ldaAbs(Z.dlgBank); a.sta(Z.pageBank);
+    a.lda8(1); a.sta(Z.dialogueActive);
+    a.stz(Z.attackTimer); a.stz(Z.shieldFlag);
+    a.lda8(2); a.sta(Z.dmaMode);
+    a.rts();
+
+    a.label('advanceDialogue');
+    a.ldaAbs(Z.dialoguePage); a.incA(); a.sta(0x50);
+    a.cmpAbs(Z.dialoguePages); a.bcs('dlgClose');
+    a.ldaAbs(0x50); a.sta(Z.dialoguePage);
+    a.clc();
+    a.ldaAbs(Z.pageLo); a.adc8(0x80); a.sta(Z.pageLo);
+    a.ldaAbs(Z.pageHi); a.adc8(0x01); a.sta(Z.pageHi);
+    a.lda8(2); a.sta(Z.dmaMode);
+    a.rts();
+    a.label('dlgClose');
+    a.stz(Z.dialogueActive);
+    a.lda8(3); a.sta(Z.dmaMode);
+    a.rts();
+  }
+
+
+  function emitEntitiesFinal(c) {
+    const a = c.a, Z = c.Z;
+    a.label('updateEntities');
+    a.ldaAbs(Z.entityCount); a.beq('ueDone');
+    a.sta(0x30);
+    a.ldx16(0);
+    a.label('ueLoop');
+    a.ldaAbsX(0x0800); a.cmp8(0x02); a.beq('ueEnemy');
+    a.cmp8(0x03); a.beq('ueBoss');
+    a.bra('ueNext');
+    a.label('ueEnemy');
+    a.ldaAbsX(0x0804); a.beq('ueNext');
+    a.ldaAbs(Z.heroX); a.cmpAbsX(0x0802); a.bcc('ueDxNeg');
+    a.sec(); a.sbcAbsX(0x0802); a.sta(0x52); a.lda8(1); a.sta(0x53); a.bra('ueDxZero');
+    a.label('ueDxNeg');
+    a.ldaAbsX(0x0802); a.sec(); a.sbcAbs(Z.heroX); a.sta(0x52); a.lda8(0xFF); a.sta(0x53);
+    a.label('ueDxZero');
+    a.ldaAbs(0x52); a.bne('ueDyStart'); a.stz(0x53);
+    a.label('ueDyStart');
+    a.ldaAbs(Z.heroY); a.cmpAbsX(0x0803); a.bcc('ueDyNeg');
+    a.sec(); a.sbcAbsX(0x0803); a.sta(0x54); a.lda8(1); a.sta(0x55); a.bra('ueDyZero');
+    a.label('ueDyNeg');
+    a.ldaAbsX(0x0803); a.sec(); a.sbcAbs(Z.heroY); a.sta(0x54); a.lda8(0xFF); a.sta(0x55);
+    a.label('ueDyZero');
+    a.ldaAbs(0x54); a.bne('ueDeltaDone'); a.stz(0x55);
+    a.label('ueDeltaDone');
+    a.ldaAbs(0x52); a.cmp8(140); a.bcs('ueNext');
+    a.ldaAbs(0x54); a.cmp8(120); a.bcs('ueNext');
+    a.ldaAbs(0x52); a.cmp8(17); a.bcs('ueNoTouch');
+    a.ldaAbs(0x54); a.cmp8(17); a.bcs('ueNoTouch');
+    a.ldaAbsX(0x0802); a.clc(); a.adc8(8); a.sta(0x5B);
+    a.ldaAbsX(0x0803); a.clc(); a.adc8(8); a.sta(0x5C);
+    a.jsr('checkShieldBlock');
+    a.bne('ueNext');
+    a.phx(); a.jsr('hurtHero'); a.plx();
+    a.label('ueNoTouch');
+    a.ldaAbsX(0x0805); a.and8(0x01); a.bne('ueShooter');
+    a.ldaAbs(0x52); a.cmpAbs(0x54); a.bcs('ueMoveX');
+    a.ldaAbs(0x55); a.bmi('ueMoveUp');
+    a.ldaAbsX(0x0803); a.clc(); a.adcAbsX(0x080A); a.staAbsX(0x0803); a.bra('ueNext');
+    a.label('ueMoveUp');
+    a.ldaAbsX(0x0803); a.sec(); a.sbcAbsX(0x080A); a.staAbsX(0x0803); a.bra('ueNext');
+    a.label('ueMoveX');
+    a.ldaAbs(0x53); a.bmi('ueMoveLeft');
+    a.ldaAbsX(0x0802); a.clc(); a.adcAbsX(0x080A); a.staAbsX(0x0802); a.bra('ueNext');
+    a.label('ueMoveLeft');
+    a.ldaAbsX(0x0802); a.sec(); a.sbcAbsX(0x080A); a.staAbsX(0x0802);
+    a.bra('ueNext');
+    a.label('ueBoss');
+    a.ldaAbsX(0x0804); a.beq('ueNext');
+    a.ldaAbs(Z.heroX); a.cmpAbsX(0x0802); a.bcc('ubDxNeg');
+    a.sec(); a.sbcAbsX(0x0802); a.sta(0x52); a.lda8(1); a.sta(0x53); a.bra('ubDxZero');
+    a.label('ubDxNeg');
+    a.ldaAbsX(0x0802); a.sec(); a.sbcAbs(Z.heroX); a.sta(0x52); a.lda8(0xFF); a.sta(0x53);
+    a.label('ubDxZero');
+    a.ldaAbs(0x52); a.bne('ubDyStart'); a.stz(0x53);
+    a.label('ubDyStart');
+    a.ldaAbs(Z.heroY); a.cmpAbsX(0x0803); a.bcc('ubDyNeg');
+    a.sec(); a.sbcAbsX(0x0803); a.sta(0x54); a.lda8(1); a.sta(0x55); a.bra('ubDyZero');
+    a.label('ubDyNeg');
+    a.ldaAbsX(0x0803); a.sec(); a.sbcAbs(Z.heroY); a.sta(0x54); a.lda8(0xFF); a.sta(0x55);
+    a.label('ubDyZero');
+    a.ldaAbs(0x54); a.bne('ubDeltaDone'); a.stz(0x55);
+    a.label('ubDeltaDone');
+    a.ldaAbs(0x52); a.cmp8(27); a.bcs('ueNoTouchB');
+    a.ldaAbs(0x54); a.cmp8(27); a.bcs('ueNoTouchB');
+    a.ldaAbsX(0x0802); a.clc(); a.adc8(16); a.sta(0x5B);
+    a.ldaAbsX(0x0803); a.clc(); a.adc8(16); a.sta(0x5C);
+    a.jsr('checkShieldBlock');
+    a.bne('ueNext');
+    a.phx(); a.jsr('hurtHero'); a.plx();
+    a.label('ueNoTouchB');
+    a.ldaAbsX(0x0805); a.and8(0x01); a.bne('ueShooter');
+    a.ldaAbs(0x52); a.cmpAbs(0x54); a.bcs('ubMoveX');
+    a.ldaAbs(0x55); a.bmi('ubMoveUp');
+    a.ldaAbsX(0x0803); a.clc(); a.adcAbsX(0x080A); a.staAbsX(0x0803); a.bra('ueNext');
+    a.label('ubMoveUp');
+    a.ldaAbsX(0x0803); a.sec(); a.sbcAbsX(0x080A); a.staAbsX(0x0803); a.bra('ueNext');
+    a.label('ubMoveX');
+    a.ldaAbs(0x53); a.bmi('ubMoveLeft');
+    a.ldaAbsX(0x0802); a.clc(); a.adcAbsX(0x080A); a.staAbsX(0x0802); a.bra('ueNext');
+    a.label('ubMoveLeft');
+    a.ldaAbsX(0x0802); a.sec(); a.sbcAbsX(0x080A); a.staAbsX(0x0802);
+    a.bra('ueNext');
+    a.label('ueShooter');
+    a.ldaAbsX(0x080B); a.bne('ueShooterTick');
+    a.lda8(75); a.staAbsX(0x080B);
+    a.ldaAbs(0x52); a.cmpAbs(0x54); a.bcc('ueShootVert');
+    a.ldaAbs(0x53); a.bne('ueShootHx'); a.lda8(1); a.sta(0x53);
+    a.label('ueShootHx');
+    a.ldaAbs(0x53); a.asl(); a.sta(0x5D); a.stz(0x5E); a.bra('ueShootPos');
+    a.label('ueShootVert');
+    a.ldaAbs(0x55); a.bne('ueShootVy'); a.lda8(1); a.sta(0x55);
+    a.label('ueShootVy');
+    a.ldaAbs(0x55); a.asl(); a.sta(0x5E); a.stz(0x5D);
+    a.label('ueShootPos');
+    a.ldaAbsX(0x0805); a.and8(0x04); a.bne('ueShootBoss');
+    a.ldaAbsX(0x0802); a.clc(); a.adc8(8); a.sta(0x5B);
+    a.ldaAbsX(0x0803); a.clc(); a.adc8(8); a.sta(0x5C); a.bra('ueShootGo');
+    a.label('ueShootBoss');
+    a.ldaAbsX(0x0802); a.clc(); a.adc8(16); a.sta(0x5B);
+    a.ldaAbsX(0x0803); a.clc(); a.adc8(16); a.sta(0x5C);
+    a.label('ueShootGo');
+    a.phx(); a.jsr('spawnShot'); a.plx();
+    a.bra('ueNext');
+    a.label('ueShooterTick');
+    a.decA(); a.staAbsX(0x080B); a.bra('ueNext');
+    a.label('ueNext');
+    for (let i = 0; i < 16; i++) a.inx();
+    a.decAbs(0x30); a.bne('ueLoop');
+    a.label('ueDone'); a.rts();
+    a.label('spawnShot');
+    a.phx();
+    a.ldx16(0);
+    a.label('spawnFind');
+    a.ldaAbsX(0x0A00); a.beq('spawnFound');
+    for (let i = 0; i < 16; i++) a.inx();
+    a.cpx16(0x0080); a.bne('spawnFind');
+    a.plx(); a.rts();
+    a.label('spawnFound');
+    a.lda8(1); a.staAbsX(0x0A00);
+    a.ldaAbs(0x5B); a.sec(); a.sbc8(4); a.staAbsX(0x0A01);
+    a.ldaAbs(0x5C); a.sec(); a.sbc8(4); a.staAbsX(0x0A02);
+    a.ldaAbs(0x5D); a.staAbsX(0x0A03);
+    a.ldaAbs(0x5E); a.staAbsX(0x0A04);
+    a.plx(); a.rts();
+
+    a.label('updateProjectiles');
+    a.ldx16(0);
+    a.label('upLoop');
+    a.ldaAbsX(0x0A00); a.beq('upNext');
+    a.ldaAbsX(0x0A01); a.sta(0x40);
+    a.ldaAbsX(0x0A02); a.sta(0x41);
+    a.ldaAbs(0x40); a.clc(); a.adcAbsX(0x0A03); a.sta(0x40);
+    a.ldaAbs(0x41); a.clc(); a.adcAbsX(0x0A04); a.sta(0x41);
+    a.ldaAbs(0x40); a.staAbsX(0x0A01);
+    a.ldaAbs(0x41); a.staAbsX(0x0A02);
+    a.ldaAbs(0x40); a.cmp8(4); a.bcc('upKill');
+    a.cmp8(0xFC); a.bcs('upKill');
+    a.ldaAbs(0x41); a.cmp8(4); a.bcc('upKill');
+    a.cmp8(0xEC); a.bcs('upKill');
+    a.ldaAbs(0x40); a.clc(); a.adc8(4); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x56);
+    a.ldaAbs(0x41); a.clc(); a.adc8(4); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x57);
+    a.ldaAbs(0x57); a.asl(); a.asl(); a.asl(); a.asl(); a.oraAbs(0x56); a.sta(0x58);
+    a.stz(0x59);
+    a.ldyAbs(0x58);
+    a.ldaAbsY(0x0500);
+    a.bne('upKill');
+    a.ldaAbs(0x40); a.clc(); a.adc8(4); a.sta(0x5B);
+    a.ldaAbs(0x41); a.clc(); a.adc8(4); a.sta(0x5C);
+    a.ldaAbs(Z.heroX); a.clc(); a.adc8(8); a.sta(0x50);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(8); a.sta(0x51);
+    a.ldaAbs(0x5B); a.cmpAbs(0x50); a.bcc('upDxNeg');
+    a.sec(); a.sbcAbs(0x50); a.sta(0x52); a.bra('upDxDone');
+    a.label('upDxNeg');
+    a.ldaAbs(0x50); a.sec(); a.sbcAbs(0x5B); a.sta(0x52);
+    a.label('upDxDone');
+    a.ldaAbs(0x52); a.cmp8(12); a.bcs('upNoHit');
+    a.ldaAbs(0x5C); a.cmpAbs(0x51); a.bcc('upDyNeg');
+    a.sec(); a.sbcAbs(0x51); a.sta(0x54); a.bra('upDyDone');
+    a.label('upDyNeg');
+    a.ldaAbs(0x51); a.sec(); a.sbcAbs(0x5C); a.sta(0x54);
+    a.label('upDyDone');
+    a.ldaAbs(0x54); a.cmp8(12); a.bcs('upNoHit');
+    a.jsr('checkShieldBlock');
+    a.bne('upKill');
+    a.phx(); a.jsr('hurtHero'); a.plx();
+    a.label('upKill');
+    a.lda8(0x00); a.staAbsX(0x0A00);
+    a.bra('upNext');
+    a.label('upNoHit');
+    a.label('upNext');
+    for (let i = 0; i < 16; i++) a.inx();
+    a.cpx16(0x0080); a.bne('upLoop');
+    a.rts();
+  }
+
+  function buildPlayableCodeFinal(assets) {
+    const c = makeCodeContext(assets);
+    emitBootFinal(c);
+    emitCoreFinal(c);
+    emitHeroFinal(c);
+    emitDialogueFinal(c);
+    emitEntitiesFinal(c);
+    const a = c.a;
+    a.label('irq_handler'); a.rti();
+    return { code: a.resolve(), labels: a.labels, size: a.b.length };
+  }
+
+  function buildFinalRom(project) {
+    return buildPlayableRomFinal(project);
+  }
+
+  function buildRom(project) {
+    return buildFinalRom(project);
   }
 
   function safeFilename(title) {
@@ -958,5 +3509,5 @@
     return result.info;
   }
 
-  SGB.ROM = { buildRom, exportProject, renderScene, safeFilename };
+  SGB.ROM = { buildRom, exportProject, safeFilename };
 })();

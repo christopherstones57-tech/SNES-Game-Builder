@@ -1209,13 +1209,13 @@
           html: `<p class="modal-text"><strong>${esc(info.filename)}</strong> has been created and downloaded (${Math.round(info.bytes / 1024)} KB).</p>
             <div class="rom-facts">
               <div><span>Format</span><b>LoROM .sfc cartridge</b></div>
-              <div><span>Scene</span><b>${esc(info.section || 'No area')}</b></div>
-              <div><span>Graphics</span><b>${info.uniqueTiles} 8×8 tiles · ${info.palettes || 1} palettes</b></div>
+              <div><span>Start area</span><b>${esc(info.section || 'No area')}</b></div>
+              <div><span>Compiled areas</span><b>${info.sections || 1} playable area${(info.sections || 1) === 1 ? '' : 's'}</b></div>
+              <div><span>Graphics</span><b>${info.uniqueTiles} background + ${info.spriteTiles || 0} sprite tiles · 8 palettes</b></div>
               <div><span>Checksum</span><b>$${info.checksum.toString(16).toUpperCase().padStart(4, '0')}</b></div>
-              <div><span>Project data</span><b>${info.embedded ? 'Embedded in cartridge' : 'Too large to embed'}</b></div>
             </div>
             <p class="modal-text"><a class="btn btn-save rom-download-link" href="${esc(info.downloadUrl || '#')}" download="${esc(info.filename)}">Download ${esc(info.filename)} again</a></p>
-            <p class="modal-text muted">This is a real SNES ROM with a valid header, checksum and 65816 game code. It boots to your starting area, where you can walk the hero around with the <strong>D-pad or arrow keys</strong> — solid blocks from your project stop you, and <strong>Start</strong> returns to the starting point. Import the newly exported file (a fresh library entry, not the old copy) into your emulator to play it. Use <strong>Play Test</strong> in the builder for the full interactive sword, shield, NPC, enemy, boss and map gameplay.</p>`,
+            <p class="modal-text muted">This is a real SNES ROM with a valid header, checksum and 65816 game code. It boots to your starting area: <strong>D-pad / arrow keys</strong> move the hero, <strong>B / Y</strong> swings the sword and talks to NPCs, and <strong>A / X</strong> holds the shield. Step off an open edge to enter the connected area; NPCs open multi-page dialogue, enemies chase and shoot, and the sword and shield work against them. Import the newly exported file (a fresh library entry, not the old copy) into your emulator to play it.</p>`,
           buttons: [{ label: 'Great!', cls: 'btn-play' }]
         });
       } catch (err) {
