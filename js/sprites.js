@@ -832,6 +832,40 @@
     if ((frame | 0) % 2 === 0) { R(ctx, p.light, 13, 2, 1, 1); R(ctx, p.light, 2, 11, 1, 1); }
     else { R(ctx, '#ffffff', 14, 1, 1, 1); R(ctx, p.light, 12, 9, 1, 1); }
   }
+  function drawBossKeyItem(ctx, frame) {
+    const f = ((frame | 0) % 2 + 2) % 2;
+    const ink = '#1a1220', gold = '#ffcf4a', goldL = '#fff3a8', goldD = '#a06a14', gem = '#ff4d6d', gemL = '#ffd0d8';
+    // ornate bow ring
+    R(ctx, ink, 5, 1, 6, 1); R(ctx, ink, 3, 2, 2, 2); R(ctx, ink, 11, 2, 2, 2);
+    R(ctx, ink, 2, 4, 2, 4); R(ctx, ink, 12, 4, 2, 4); R(ctx, ink, 3, 8, 2, 1); R(ctx, ink, 11, 8, 2, 1);
+    R(ctx, gold, 5, 2, 6, 1); R(ctx, gold, 4, 3, 2, 2); R(ctx, gold, 10, 3, 2, 2);
+    R(ctx, gold, 3, 5, 2, 3); R(ctx, gold, 11, 5, 2, 3);
+    R(ctx, goldL, 5, 2, 3, 1); R(ctx, goldL, 4, 3, 1, 2); R(ctx, goldD, 11, 5, 1, 3);
+    // crimson gem in the bow
+    R(ctx, ink, 6, 4, 4, 3); R(ctx, gem, 7, 5, 2, 1); R(ctx, gemL, 7, 4, 1, 1); R(ctx, gold, 8, 5, 2, 1);
+    // shaft and ornate teeth
+    R(ctx, ink, 7, 9, 2, 6); R(ctx, gold, 7, 9, 1, 5); R(ctx, goldD, 8, 10, 1, 4);
+    R(ctx, ink, 9, 9, 5, 1); R(ctx, ink, 9, 12, 5, 1); R(ctx, ink, 13, 10, 1, 3);
+    R(ctx, gold, 9, 10, 3, 1); R(ctx, goldL, 9, 10, 2, 1); R(ctx, gold, 10, 13, 3, 1);
+    if (f) { R(ctx, '#ffffff', 12, 2, 1, 1); R(ctx, goldL, 2, 10, 1, 1); }
+    else { R(ctx, '#ffffff', 3, 2, 1, 1); R(ctx, goldL, 13, 9, 1, 1); }
+  }
+  let miniBossKeyCv = null;
+  function getMiniBossKey() {
+    if (miniBossKeyCv) return miniBossKeyCv;
+    const c = document.createElement('canvas'); c.width = 12; c.height = 12;
+    const g = c.getContext('2d'); g.imageSmoothingEnabled = false;
+    const ink = '#171326', gold = '#ffcf4a', goldL = '#fff3a8', goldD = '#a06a14', gem = '#ff4d6d', gemL = '#ffd0d8';
+    const F = (col, x, y, w, h) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+    F(ink, 2, 1, 5, 1); F(ink, 1, 2, 1, 5); F(ink, 2, 7, 1, 2); F(ink, 6, 2, 1, 2); F(ink, 6, 5, 1, 3);
+    F(gold, 3, 2, 3, 1); F(gold, 2, 3, 1, 4); F(gold, 3, 6, 2, 1); F(goldL, 3, 2, 2, 1); F(gold, 5, 3, 1, 3);
+    F(ink, 3, 3, 2, 2); F(gem, 4, 3, 1, 1); F(gemL, 3, 4, 1, 1);
+    F(ink, 7, 4, 4, 1); F(ink, 7, 7, 4, 1); F(ink, 10, 4, 1, 4);
+    F(gold, 7, 5, 3, 2); F(goldL, 7, 5, 2, 1); F(goldD, 9, 6, 1, 1);
+    F(goldL, 10, 2, 1, 1);
+    miniBossKeyCv = c;
+    return c;
+  }
   const miniKeyCache = new Map();
   function getMiniKey(color) {
     let c = miniKeyCache.get(color);
@@ -1036,6 +1070,29 @@
     if (b) { R(ctx, '#ffffff', 13, 5, 1, 1); R(ctx, '#9ae8ff', 2, 7, 1, 1); }
     else { R(ctx, '#9ae8ff', 13, 6, 1, 1); R(ctx, '#ffffff', 2, 6, 1, 1); }
   }
+  function drawLanternItem(ctx, frame) {
+    const f = ((frame | 0) % 2 + 2) % 2;
+    const ink = '#1b1428', metal = '#7d6a4e', metalL = '#c7b38a', metalD = '#44382a', glass = '#ffcf5a', glassL = '#fff3a8', glassD = '#e38a2a';
+    // handle ring and cap
+    R(ctx, ink, 6, 1, 4, 1); R(ctx, ink, 5, 2, 1, 2); R(ctx, ink, 10, 2, 1, 2);
+    R(ctx, metalL, 7, 1, 2, 1);
+    R(ctx, ink, 4, 3, 8, 2);
+    R(ctx, metal, 5, 3, 6, 1); R(ctx, metalD, 4, 4, 8, 1);
+    // glass body
+    R(ctx, ink, 4, 5, 8, 8); R(ctx, ink, 3, 6, 1, 6); R(ctx, ink, 12, 6, 1, 6);
+    R(ctx, glass, 5, 5, 6, 8);
+    R(ctx, glassL, 6, 6, 2, 4);
+    R(ctx, glassD, 5, 11, 6, 2);
+    R(ctx, glass, 11, 6, 1, 5);
+    // flame flicker
+    R(ctx, '#ffffff', 7, 7 + (f ? 1 : 0), 2, 3 - (f ? 1 : 0));
+    R(ctx, '#ffe680', 8, 8, 1, 3);
+    // base and sparks
+    R(ctx, ink, 4, 13, 8, 2);
+    R(ctx, metal, 5, 13, 6, 1); R(ctx, metalD, 4, 14, 8, 1);
+    if (f) { R(ctx, glassL, 2, 8, 1, 1); R(ctx, glassL, 13, 7, 1, 1); }
+    else { R(ctx, glassL, 2, 7, 1, 1); R(ctx, glassL, 13, 9, 1, 1); }
+  }
 
   /* ------------------------------------------- inventory & puzzle objects */
   function drawWateringCan(ctx, full) {
@@ -1191,6 +1248,122 @@
     }
   }
 
+  /* --------------------------------------- pushable blocks & plates */
+  function drawStoneBlock(ctx) {
+    const ink = '#121019';
+    R(ctx, ink, 4, 1, 8, 1); R(ctx, ink, 2, 2, 12, 1); R(ctx, ink, 1, 3, 14, 10);
+    R(ctx, ink, 2, 13, 12, 1); R(ctx, ink, 4, 14, 8, 1);
+    R(ctx, '#565d72', 4, 2, 8, 1); R(ctx, '#565d72', 2, 3, 12, 1); R(ctx, '#3e4458', 1, 4, 14, 8);
+    R(ctx, '#3e4458', 2, 12, 12, 1); R(ctx, '#565d72', 4, 13, 8, 1);
+    R(ctx, '#7b8398', 3, 3, 10, 9);
+    R(ctx, '#9aa3b8', 3, 3, 10, 2);
+    R(ctx, '#b7c0d4', 4, 3, 5, 1);
+    R(ctx, '#666e83', 3, 11, 10, 1);
+    R(ctx, '#4c5368', 11, 5, 2, 6);
+    R(ctx, '#555c72', 5, 6, 6, 1); R(ctx, '#555c72', 5, 9, 6, 1);
+    R(ctx, '#3f4559', 7, 6, 2, 1); R(ctx, '#3f4559', 7, 9, 2, 1);
+    R(ctx, '#adb6ca', 4, 4, 1, 1); R(ctx, '#adb6ca', 11, 4, 1, 1);
+    R(ctx, '#444b5f', 4, 10, 2, 1);
+  }
+  function drawPressurePlate(ctx, color, pressed) {
+    const p = KEY_PALETTES[color] || KEY_PALETTES.yellow;
+    const ink = '#14111f';
+    R(ctx, ink, 4, 0, 8, 1); R(ctx, ink, 2, 1, 12, 1); R(ctx, ink, 1, 2, 14, 1);
+    R(ctx, ink, 0, 3, 16, 10);
+    R(ctx, ink, 1, 13, 14, 1); R(ctx, ink, 2, 14, 12, 1); R(ctx, ink, 4, 15, 8, 1);
+    R(ctx, '#3a4052', 3, 1, 10, 1); R(ctx, '#3a4052', 2, 2, 12, 1); R(ctx, '#4a5166', 1, 3, 14, 10);
+    R(ctx, '#4a5166', 2, 13, 12, 1); R(ctx, '#3a4052', 3, 14, 10, 1);
+    R(ctx, '#7d8599', 2, 3, 12, 2); R(ctx, '#9aa2b6', 3, 3, 6, 1);
+    R(ctx, '#2c3142', 2, 11, 12, 2);
+    R(ctx, p.dark, 4, 4, 8, 8);
+    R(ctx, p.base, 4, 4, 8, 1); R(ctx, p.base, 4, 11, 8, 1); R(ctx, p.base, 4, 4, 1, 8); R(ctx, p.base, 11, 4, 1, 8);
+    if (!pressed) {
+      R(ctx, '#6b7286', 5, 5, 6, 6);
+      R(ctx, '#8f97ab', 5, 5, 6, 2);
+      R(ctx, '#565d72', 5, 10, 6, 1);
+      R(ctx, p.base, 6, 6, 4, 4);
+      R(ctx, p.light, 6, 6, 4, 1); R(ctx, p.light, 6, 6, 1, 2);
+      R(ctx, p.dark, 7, 9, 2, 1); R(ctx, '#ffffff', 6, 6, 1, 1);
+    } else {
+      R(ctx, '#30364a', 5, 5, 6, 6);
+      R(ctx, p.dark, 5, 5, 6, 6);
+      R(ctx, p.base, 6, 6, 4, 4);
+      R(ctx, p.light, 6, 6, 4, 1); R(ctx, p.light, 6, 6, 1, 4);
+      R(ctx, '#ffffff', 7, 7, 2, 2);
+      R(ctx, p.light, 3, 2, 1, 1); R(ctx, p.light, 12, 2, 1, 1); R(ctx, p.light, 3, 13, 1, 1); R(ctx, p.light, 12, 13, 1, 1);
+    }
+  }
+
+  /* ------------------------------------------------ treasure chests (3 states) */
+  function drawChest(ctx, state, frame) {
+    const ink = '#2a1810', wood = '#b56a30', woodL = '#d98d4a', woodD = '#7a4420';
+    const gold = '#f0c24f', goldL = '#ffe9a0', goldD = '#8a5c14', dark = '#1a0f12';
+    if (state === 0) {
+      R(ctx, ink, 3, 3, 10, 2); R(ctx, ink, 2, 4, 12, 3); R(ctx, ink, 1, 6, 14, 8); R(ctx, ink, 2, 14, 12, 1);
+      R(ctx, woodD, 3, 4, 10, 1); R(ctx, wood, 3, 5, 10, 2); R(ctx, woodL, 4, 4, 8, 1);
+      R(ctx, woodD, 2, 7, 12, 7); R(ctx, wood, 3, 7, 10, 7);
+      R(ctx, woodL, 3, 7, 10, 1); R(ctx, woodL, 4, 8, 2, 4); R(ctx, woodD, 10, 8, 2, 4);
+      R(ctx, gold, 2, 6, 12, 1); R(ctx, gold, 3, 13, 10, 1);
+      R(ctx, gold, 4, 5, 1, 9); R(ctx, gold, 11, 5, 1, 9); R(ctx, goldD, 3, 8, 1, 5); R(ctx, goldD, 12, 8, 1, 5);
+      R(ctx, goldL, 4, 5, 1, 2);
+      R(ctx, ink, 7, 8, 2, 3); R(ctx, gold, 7, 9, 2, 2); R(ctx, goldD, 8, 10, 1, 1); R(ctx, goldL, 7, 9, 1, 1);
+      if ((frame | 0) % 2 === 0) R(ctx, '#fff7c2', 4, 4, 1, 1);
+      else { R(ctx, '#fff7c2', 11, 6, 1, 1); R(ctx, goldL, 10, 3, 1, 1); }
+    } else if (state === 1) {
+      R(ctx, ink, 3, 2, 10, 2); R(ctx, ink, 2, 3, 12, 2);
+      R(ctx, woodD, 4, 2, 8, 2); R(ctx, wood, 5, 2, 6, 1); R(ctx, gold, 4, 4, 8, 1);
+      R(ctx, ink, 1, 6, 14, 8); R(ctx, ink, 2, 5, 12, 1);
+      R(ctx, woodD, 2, 6, 12, 8); R(ctx, wood, 3, 7, 10, 7);
+      R(ctx, dark, 4, 5, 8, 3); R(ctx, '#3a1d14', 4, 7, 8, 1);
+      R(ctx, gold, 3, 7, 1, 7); R(ctx, gold, 12, 7, 1, 7); R(ctx, gold, 3, 13, 10, 1);
+      R(ctx, gold, 5, 8, 2, 2); R(ctx, goldL, 5, 8, 1, 1);
+      R(ctx, '#fff7c2', 8, 8, 1, 1); R(ctx, '#ff4d6d', 10, 8, 1, 1);
+      R(ctx, goldD, 7, 11, 2, 2);
+      if ((frame | 0) % 2 === 0) R(ctx, goldL, 3, 1, 1, 1);
+    } else {
+      R(ctx, ink, 3, 0, 10, 2); R(ctx, ink, 2, 1, 12, 3);
+      R(ctx, woodD, 4, 1, 8, 2); R(ctx, wood, 5, 1, 6, 1); R(ctx, woodL, 5, 1, 3, 1);
+      R(ctx, gold, 3, 4, 10, 1); R(ctx, goldD, 4, 3, 8, 1);
+      R(ctx, ink, 1, 6, 14, 8); R(ctx, ink, 2, 5, 12, 1);
+      R(ctx, woodD, 2, 6, 12, 8); R(ctx, wood, 3, 6, 10, 8);
+      R(ctx, dark, 4, 6, 8, 4); R(ctx, '#3a1d14', 4, 9, 8, 1);
+      R(ctx, gold, 5, 7, 2, 2); R(ctx, goldL, 5, 7, 1, 1);
+      R(ctx, gold, 8, 7, 2, 2); R(ctx, goldL, 9, 7, 1, 1);
+      R(ctx, '#ff4d6d', 7, 8, 1, 1); R(ctx, '#8fe0ff', 10, 8, 1, 1); R(ctx, '#fff7c2', 6, 8, 1, 1);
+      R(ctx, gold, 3, 10, 1, 4); R(ctx, gold, 12, 10, 1, 4); R(ctx, gold, 3, 13, 10, 1);
+      R(ctx, goldD, 7, 11, 2, 2); R(ctx, goldL, 7, 11, 1, 1);
+      R(ctx, ink, 4, 14, 8, 1);
+    }
+  }
+
+  /* -------------------------------------------------- warp stairways */
+  function drawWarpStairs(ctx, frame) {
+    const f = ((frame | 0) % 2 + 2) % 2;
+    const ink = '#12111f', dark = '#2a3147', base = '#4c5874', baseL = '#8d9ab7';
+    const glow = f ? '#a8f1ff' : '#68d4ff', glowD = f ? '#4fbce8' : '#328ec4';
+    R(ctx, ink, 2, 1, 12, 14); R(ctx, ink, 1, 2, 14, 12);
+    R(ctx, dark, 2, 2, 12, 12);
+    for (let i = 0; i < 6; i++) {
+      const y = 2 + i * 2;
+      R(ctx, base, 2, y, 12, 2);
+      R(ctx, baseL, 3, y, 10, 1);
+      R(ctx, '#343c54', 3, y + 1, 10, 1);
+      R(ctx, dark, 2, y, 1, 2); R(ctx, dark, 13, y, 1, 2);
+    }
+    R(ctx, glowD, 7, 3, 2, 3);
+    R(ctx, glow, 6, 6, 4, 2);
+    R(ctx, glow, 5, 8, 6, 2);
+    R(ctx, glowD, 6, 11, 4, 1);
+    R(ctx, '#ffffff', 7, 4, 2, 2);
+    if (f) {
+      R(ctx, glow, 3, 2, 1, 1); R(ctx, glow, 12, 2, 1, 1);
+      R(ctx, glow, 3, 13, 1, 1); R(ctx, glow, 12, 13, 1, 1);
+    } else {
+      R(ctx, glowD, 4, 1, 1, 1); R(ctx, glowD, 11, 1, 1, 1);
+      R(ctx, glow, 7, 9, 2, 1);
+    }
+  }
+
   /* -------------------------------------------------------- heart pieces */
   function drawHeartPiece(ctx, frame) {
     const ink = '#341026', red = '#ff4d6d', redL = '#ffd0d8', redD = '#c92a4d', gold = '#ffcf4a', goldL = '#fff3a8';
@@ -1223,6 +1396,8 @@
       drawNpc(ctx, kind.slice(4), frame);
     } else if (kind.indexOf('key:') === 0) {
       drawKeyIcon(ctx, kind.slice(4), frame);
+    } else if (kind === 'bosskey') {
+      drawBossKeyItem(ctx, frame);
     } else if (kind.indexOf('rupee:') === 0) {
       drawRupeeIcon(ctx, kind.slice(6), frame);
     } else if (kind === 'heart') {
@@ -1237,6 +1412,8 @@
       drawFireballItem(ctx, frame);
     } else if (kind === 'potion') {
       drawPotionItem(ctx, frame);
+    } else if (kind === 'lantern') {
+      drawLanternItem(ctx, frame);
     } else if (kind === 'wateringcan') {
       drawWateringCan(ctx, false);
     } else if (kind === 'wateringcan_full') {
@@ -1263,6 +1440,20 @@
       drawBombItem(ctx, frame);
     } else if (kind === 'heartpiece') {
       drawHeartPiece(ctx, frame);
+    } else if (kind === 'stoneblock') {
+      drawStoneBlock(ctx, frame);
+    } else if (kind === 'chest') {
+      drawChest(ctx, 0, frame);
+    } else if (kind === 'chest_opening') {
+      drawChest(ctx, 1, frame);
+    } else if (kind === 'chest_open') {
+      drawChest(ctx, 2, frame);
+    } else if (kind === 'warp') {
+      drawWarpStairs(ctx, frame);
+    } else if (kind.indexOf('plate_on:') === 0) {
+      drawPressurePlate(ctx, kind.slice(9), true);
+    } else if (kind.indexOf('plate:') === 0) {
+      drawPressurePlate(ctx, kind.slice(6), false);
     } else if (kind.indexOf('switch_on:') === 0) {
       drawSwitch(ctx, kind.slice(10), true);
     } else if (kind.indexOf('switch:') === 0) {
@@ -1326,6 +1517,7 @@
     drawToCanvas: drawToCanvas,
     drawShieldRaised: drawShieldRaised,
     getMiniKey: getMiniKey,
+    getMiniBossKey: getMiniBossKey,
     getMiniRupee: getMiniRupee,
     hasEnemy: (kind) => !!enemyDrawers[kind],
     hasNpc: (kind) => !!npcDrawers[kind],

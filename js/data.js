@@ -89,6 +89,7 @@
   const MANA_MAX = 6;
   const FIREBALL_CHARGES = 3;
   const INV_SLOTS = 4;
+  const CHEST_REWARDS = ['rupees', 'heart', 'mana', 'wateringcan', 'bow', 'boomerang', 'axe', 'pickaxe', 'bomb'];
 
   /* --------------------------------------------------------------- sound */
   const SFX_DEFAULTS = [
@@ -123,7 +124,13 @@
     { id: 'armor_block', name: 'Armor Shield Clang', wave: 'triangle', f1: 1180, f2: 420, dur: 110, vol: 0.36 },
     { id: 'bat_die', name: 'Bat Screech', wave: 'sawtooth', f1: 1300, f2: 380, dur: 230, vol: 0.32 },
     { id: 'knight_die', name: 'Knight Armor Break', wave: 'noise', f1: 760, f2: 140, dur: 360, vol: 0.45 },
-    { id: 'bomb_boom', name: 'Bomb Blast', wave: 'noise', f1: 260, f2: 42, dur: 470, vol: 0.52 }
+    { id: 'bomb_boom', name: 'Bomb Blast', wave: 'noise', f1: 260, f2: 42, dur: 470, vol: 0.52 },
+    { id: 'sword_beam', name: 'Sword Beam', wave: 'triangle', f1: 1280, f2: 2080, dur: 190, vol: 0.3 },
+    { id: 'arena_lock', name: 'Arena Gate Lock', wave: 'square', f1: 240, f2: 64, dur: 340, vol: 0.46 },
+    { id: 'arena_unlock', name: 'Arena Gate Unlock', wave: 'triangle', f1: 220, f2: 880, dur: 360, vol: 0.4 },
+    { id: 'boss_unlock', name: 'Boss Door Unlock', wave: 'triangle', f1: 180, f2: 640, dur: 430, vol: 0.44 },
+    { id: 'chest_open', name: 'Chest Open', wave: 'triangle', f1: 220, f2: 860, dur: 380, vol: 0.42 },
+    { id: 'warp', name: 'Warp Stairs', wave: 'triangle', f1: 260, f2: 1320, dur: 480, vol: 0.42 }
   ];
 
   /* ---------------------------------------------------------------- music */
@@ -199,7 +206,7 @@
     eidCounter = 1;
     const sections = {};
     const S = (cx, cy, name, music, tiles, entities) => {
-      sections[secKey(cx, cy)] = { name, music, tiles, entities: entities || [] };
+      sections[secKey(cx, cy)] = { name, music, tiles, entities: entities || [], sealArena: true, dark: false, weather: 'none' };
     };
 
     /* ---- A2: Hollow Village ---- */
@@ -387,7 +394,7 @@
     cells(t, 'tree', [[1, 1], [2, 1], [13, 1], [14, 1], [1, 10], [14, 10]]);
     rect(t, 0, 6, 15, 7, 'path');
     rect(t, 7, 0, 8, 5, 'path'); rect(t, 7, 8, 8, 11, 'path');
-    return { name: 'New Area', music: 'overworld', tiles: t, entities: [] };
+    return { name: 'New Area', music: 'overworld', tiles: t, entities: [], sealArena: true, dark: false, weather: 'none' };
   }
 
   function makeStarterProject(title) {
@@ -552,13 +559,22 @@
           } else if (re.type === 'key') {
             if (!KEYS[re.kind]) return;
             ents.push({ id, type: 'key', x, y, kind: re.kind });
-          } else if (re.type === 'fireball' || re.type === 'potion') {
+          } else if (re.type === 'fireball' || re.type === 'potion' || re.type === 'lantern' || re.type === 'bosskey') {
             ents.push({ id, type: re.type, x, y });
           } else if (re.type === 'wateringcan' || re.type === 'spring' || re.type === 'sapling' || re.type === 'bow' || re.type === 'boomerang' || re.type === 'axe' || re.type === 'pickaxe' || re.type === 'bomb') {
             ents.push({ id, type: re.type, x, y });
           } else if (re.type === 'switch') {
             if (!KEYS[re.kind]) return;
             ents.push({ id, type: 'switch', x, y, kind: re.kind });
+          } else if (re.type === 'stoneblock') {
+            ents.push({ id, type: 'stoneblock', x, y });
+          } else if (re.type === 'plate') {
+            if (!KEYS[re.kind]) return;
+            ents.push({ id, type: 'plate', x, y, kind: re.kind });
+          } else if (re.type === 'chest') {
+            ents.push({ id, type: 'chest', x, y, reward: CHEST_REWARDS.indexOf(re.reward) >= 0 ? re.reward : 'rupees' });
+          } else if (re.type === 'warp') {
+            ents.push({ id, type: 'warp', x, y, dest: typeof re.dest === 'string' && /^\d+,\d+$/.test(re.dest) ? re.dest : '' });
           } else if (re.type === 'heartpiece') {
             ents.push({ id, type: 'heartpiece', x, y });
           } else if (re.type === 'rupee') {
@@ -568,7 +584,12 @@
           }
         });
       }
-      out.sections[key] = { name: String(rs.name || ('Area ' + coordLabel(+m[1], +m[2]))).slice(0, 32), music, tiles, entities: ents };
+      out.sections[key] = { name: String(rs.name || ('Area ' + coordLabel(+m[1], +m[2]))).slice(0, 32), music, tiles, entities: ents, sealArena: rs.sealArena !== false, dark: !!rs.dark, weather: (rs.weather === 'rain' || rs.weather === 'snow') ? rs.weather : 'none' };
+    });
+    Object.keys(out.sections).forEach((sk) => {
+      out.sections[sk].entities.forEach((e) => {
+        if (e.type === 'warp' && e.dest && !out.sections[e.dest]) e.dest = '';
+      });
     });
     if (start && out.sections[start.section]) out.start = start;
     else out.start = null;
@@ -576,7 +597,7 @@
   }
 
   SGB.Data = {
-    ENEMIES, BOSSES, NPC_STYLES, KEYS, KEY_ORDER, RUPEE_KINDS, RUPEE_ORDER, MANA_MAX, FIREBALL_CHARGES, INV_SLOTS, SFX_DEFAULTS, SFX_WAVES, TUNE_WAVES,
+    ENEMIES, BOSSES, NPC_STYLES, KEYS, KEY_ORDER, RUPEE_KINDS, RUPEE_ORDER, MANA_MAX, FIREBALL_CHARGES, INV_SLOTS, CHEST_REWARDS, SFX_DEFAULTS, SFX_WAVES, TUNE_WAVES,
     secKey, coordLabel, clamp, defaultSfx, defaultTunes,
     defaultDemoProject, makeStarterProject, starterSection, normalizeProject,
     blankTiles, tileCount: TILE_COUNT

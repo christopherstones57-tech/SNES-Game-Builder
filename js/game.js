@@ -17,13 +17,16 @@
     running: false, project: null, opts: null, ctx: null, canvas: null, raf: 0, lastTs: 0, time: 0,
     sectionKey: null, section: null, transition: 0, testSectionKey: null,
     player: null, npcs: [], shops: [], enemies: [], projectiles: [], particles: [], pickups: [], defeatFx: [],
-    activeBoss: null, dialogue: null, mapOpen: false, dead: false, msgOpen: false,
+    activeBoss: null, arenaSealed: false, dialogue: null, mapOpen: false, dead: false, msgOpen: false,
     visited: new Set(), defeatedBosses: new Set(), pendingMusicResume: false, thumbCache: new Map(),
-    keys: {}, openDoors: new Set(), takenKeys: new Set(), keyPickups: [], doorBumpAt: -10,
+    keys: {}, openDoors: new Set(), takenKeys: new Set(), keyPickups: [], doorBumpAt: -10, hasBossKey: false, bossDoorHint: null, bossDoorHintAt: -10,
     rupees: 0, hasMapCharm: false, rupeePickups: [], rupeeDrops: [], takenRupees: new Set(),
     shopOpen: false, shopSel: 0, shopPadPrev: { up: false, down: false },
-    hasFireball: false, mana: 0, spellPickups: [], takenPickups: new Set(), fireballs: [], fireballCooldown: 0, castDeniedAt: -10, _fireBtnCan: null, bowCooldown: 0, arrows: [], boomerangActive: null, bombs: [], blasts: [], bombCooldown: 0,
+    hasFireball: false, hasLantern: false, mana: 0, spellPickups: [], takenPickups: new Set(), fireballs: [], fireballCooldown: 0, castDeniedAt: -10, _fireBtnCan: null, bowCooldown: 0, arrows: [], boomerangActive: null, bombs: [], blasts: [], bombCooldown: 0, swordBeams: [],
     inventory: [], invSlot: 0, itemPickups: [], springs: [], saplings: [], takenItems: new Set(), grownTrees: new Set(), harvestedApples: new Set(), invFullMsgAt: -10, itemDeniedAt: -10, _invEls: null, _itemBtnCan: null, clearedTiles: new Map(), switches: [], switchState: { red: false, blue: false, green: false, yellow: false },
+    blocks: [], plates: [], blockPositions: new Map(), plateState: { red: false, blue: false, green: false, yellow: false },
+    chests: [], openedChests: new Set(),
+    warps: [], warpCooldown: 0, warpFade: null, warpOnUid: null,
     journal: { clues: [], keysFound: {}, doorsOpened: [] }, journalOpen: false, journalTab: 'quests', journalSel: 0,
     heartPieces: 0, heartPickups: [], takenHeartPieces: new Set(),
     runStats: { heartPieces: 0 }, foundItems: new Set(),
@@ -86,11 +89,92 @@
   function doorKeyAt(c, r) { return G.sectionKey + '|' + c + ',' + r; }
   function doorIsOpen(c, r) { return G.openDoors.has(doorKeyAt(c, r)); }
   function tileSolidAt(c, r) {
+    if (stoneBlockAt(c, r)) return true;
+    if (chestAt(c, r)) return true;
     const def = T.getDef(tileAt(c, r), G.project);
     if (!def.solid) return false;
     if (def.keyColor && doorIsOpen(c, r)) return false;
-    if (def.bridgeColor && G.switchState && G.switchState[def.bridgeColor]) return false;
+    if (def.bridgeColor && channelOpen(def.bridgeColor)) return false;
     return true;
+  }
+  function stoneBlockAt(c, r) {
+    if (!G.blocks || !G.blocks.length) return null;
+    for (const b of G.blocks) if (b.c === c && b.r === r) return b;
+    return null;
+  }
+  function chestAt(c, r) {
+    if (!G.chests || !G.chests.length) return null;
+    for (const ch of G.chests) if (ch.c === c && ch.r === r) return ch;
+    return null;
+  }
+  function channelOpen(color) {
+    return !!((G.switchState && G.switchState[color]) || (G.plateState && G.plateState[color]));
+  }
+  function blockDrawPos(b) {
+    const t = clamp((G.time - (b.slideAt == null ? -10 : b.slideAt)) / 0.14, 0, 1);
+    if (t >= 1) return { x: b.x, y: b.y };
+    const e = 1 - Math.pow(1 - t, 2);
+    return { x: b.fromX + (b.x - b.fromX) * e, y: b.fromY + (b.y - b.fromY) * e };
+  }
+  function refreshPlateState(playFx) {
+    const prev = G.plateState || { red: false, blue: false, green: false, yellow: false };
+    const next = { red: false, blue: false, green: false, yellow: false };
+    for (const pl of (G.plates || [])) {
+      const pressed = !!(G.blocks && G.blocks.some((b) => b.c === pl.c && b.r === pl.r));
+      pl.pressed = pressed;
+      if (pressed && D.KEYS[pl.kind]) next[pl.kind] = true;
+    }
+    G.plateState = next;
+    if (!playFx) return;
+    for (const color of D.KEY_ORDER) {
+      if (!!prev[color] === !!next[color]) continue;
+      const spec = D.KEYS[color] || {};
+      for (const pl of (G.plates || [])) {
+        if (pl.kind === color) spark(pl.x + 8, pl.y + 8, [spec.light || '#ffe27a', spec.color || '#ffcf4a', '#ffffff'], 8);
+      }
+      sfx('switch_click');
+    }
+  }
+  function pushDestinationFree(c, r) {
+    if (c < 0 || c >= C.COLS || r < 0 || r >= C.ROWS) return false;
+    if (tileSolidAt(c, r)) return false;
+    const def = T.getDef(tileAt(c, r), G.project);
+    if (def.liquid || def.hazard) return false;
+    for (const npc of (G.npcs || [])) if (Math.floor(npc.x / 16) === c && Math.floor(npc.y / 16) === r) return false;
+    for (const sh of (G.shops || [])) if (Math.floor(sh.x / 16) === c && Math.floor(sh.y / 16) === r) return false;
+    for (const sp of (G.springs || [])) if (Math.floor(sp.x / 16) === c && Math.floor(sp.y / 16) === r) return false;
+    for (const sap of (G.saplings || [])) if (Math.floor(sap.x / 16) === c && Math.floor(sap.y / 16) === r) return false;
+    for (const sw of (G.switches || [])) if (Math.floor(sw.x / 16) === c && Math.floor(sw.y / 16) === r) return false;
+    const cellBox = { x: c * 16, y: r * 16, w: 16, h: 16 };
+    for (const en of (G.enemies || [])) {
+      if (en.alive && boxOverlap(cellBox, enemyBox(en))) return false;
+    }
+    return true;
+  }
+  function tryPushStoneBlock(nextBox, dx, dy) {
+    if (!G.blocks || !G.blocks.length) return false;
+    if ((dx === 0) === (dy === 0)) return false;
+    const p = G.player;
+    if (!p) return false;
+    const curBox = playerBox(p.x, p.y);
+    let moved = false;
+    for (const b of G.blocks) {
+      const bBox = { x: b.x, y: b.y, w: 16, h: 16 };
+      if (!boxOverlap(nextBox, bBox) || boxOverlap(curBox, bBox)) continue;
+      const nc = b.c + dx, nr = b.r + dy;
+      if (!pushDestinationFree(nc, nr)) continue;
+      const cur = blockDrawPos(b);
+      const oldC = b.c, oldR = b.r;
+      b.fromX = cur.x; b.fromY = cur.y;
+      b.c = nc; b.r = nr; b.x = nc * 16; b.y = nr * 16; b.slideAt = G.time;
+      if (!G.blockPositions) G.blockPositions = new Map();
+      G.blockPositions.set(G.sectionKey + '|' + b.id, nc + ',' + nr);
+      spawnParticles(oldC * 16 + 8, oldR * 16 + 14, 5, ['#b6bccd', '#8b91a3', '#ffffff'], { life: 0.28, speed: 1.2, gravity: 0.02 });
+      refreshPlateState(true);
+      saveRunProgress(true);
+      moved = true;
+    }
+    return moved;
   }
   function switchBox(sw) { return { x: sw.x + 2, y: sw.y + 2, w: 12, h: 12 }; }
   function toggleSwitch(sw) {
@@ -108,10 +192,10 @@
       for (let c = c0; c <= c1; c++) {
         if (c < 0 || c >= C.COLS || r < 0 || r >= C.ROWS) {
           if (!allowEdges) return true;
-          if (c < 0 && !neighborExists('left')) return true;
-          if (c >= C.COLS && !neighborExists('right')) return true;
-          if (r < 0 && !neighborExists('up')) return true;
-          if (r >= C.ROWS && !neighborExists('down')) return true;
+          if (c < 0 && (G.arenaSealed || !neighborExists('left'))) return true;
+          if (c >= C.COLS && (G.arenaSealed || !neighborExists('right'))) return true;
+          if (r < 0 && (G.arenaSealed || !neighborExists('up'))) return true;
+          if (r >= C.ROWS && (G.arenaSealed || !neighborExists('down'))) return true;
           continue;
         }
         if (tileSolidAt(c, r)) return true;
@@ -125,11 +209,19 @@
     return {
       x: 0, y: 0, dir: 'down', hp: 4, maxHp: 4, invuln: 0,
       attackCooldown: 0, attackTimer: 0, attackDir: 'down', hitIds: new Set(),
-      shield: false, animTime: 0, moving: false, knockX: 0, knockY: 0
+      shield: false, animTime: 0, moving: false, knockX: 0, knockY: 0, iceVx: 0, iceVy: 0
     };
   }
   function playerBox(x, y) { return { x: x + 3, y: y + 7, w: 10, h: 8 }; }
   function playerCollides(x, y) { return boxHitsSolid(playerBox(x, y), true); }
+  function playerOnSlickIce() {
+    const p = G.player;
+    if (!p) return false;
+    const bx = playerBox(p.x, p.y);
+    const c = Math.floor((bx.x + bx.w / 2) / 16), r = Math.floor((bx.y + bx.h - 2) / 16);
+    if (c < 0 || c >= C.COLS || r < 0 || r >= C.ROWS) return false;
+    return tileAt(c, r) === 'slick_ice';
+  }
   function lockedDoorsInBox(box) {
     const out = [];
     const c0 = Math.floor(box.x / 16), c1 = Math.floor((box.x + box.w - 0.01) / 16);
@@ -146,7 +238,7 @@
   function tryUnlockDoors(box) {
     const doors = lockedDoorsInBox(box);
     if (!doors.length) return false;
-    const match = doors.find((d) => (G.keys[d.color] || 0) > 0);
+    const match = doors.find((d) => d.color !== 'boss' && (G.keys[d.color] || 0) > 0);
     if (match) {
       G.keys[match.color] = Math.max(0, (G.keys[match.color] || 0) - 1);
       G.openDoors.add(doorKeyAt(match.c, match.r));
@@ -162,9 +254,28 @@
       saveRunProgress(true);
       return true;
     }
+    const bossDoor = doors.find((d) => d.color === 'boss');
+    if (bossDoor && G.hasBossKey) {
+      G.openDoors.add(doorKeyAt(bossDoor.c, bossDoor.r));
+      if (G.journal) {
+        const dk = doorKeyAt(bossDoor.c, bossDoor.r);
+        if (!G.journal.doorsOpened.some((d) => d.id === dk)) {
+          G.journal.doorsOpened.push({ id: dk, color: 'boss', area: D.coordLabel(bossDoor.c, bossDoor.r), section: G.sectionKey, areaName: G.section ? G.section.name : '' });
+        }
+      }
+      sfx('boss_unlock');
+      spark(bossDoor.c * 16 + 8, bossDoor.r * 16 + 8, ['#fff3a8', '#ffcf4a', '#ff8a9a', '#ffffff'], 12);
+      saveRunProgress(true);
+      return true;
+    }
     if (G.time - G.doorBumpAt > 0.45) {
       G.doorBumpAt = G.time;
       sfx('locked');
+    }
+    if (bossDoor && G.time - (G.bossDoorHintAt || -10) > 1.4) {
+      G.bossDoorHintAt = G.time;
+      G.bossDoorHint = { x: clamp(bossDoor.c * 16 + 8, 48, W - 48), y: clamp(bossDoor.r * 16 - 6, 8, PH - 12), text: 'BOSS KEY NEEDED', t: 1.3 };
+      if (SGB.App && SGB.App.toast) SGB.App.toast('The Boss Door is sealed — find the Boss Key', 1600);
     }
     return false;
   }
@@ -184,7 +295,10 @@
         const c = cx + dx, r = cy + dy;
         if (c < 0 || c >= C.COLS || r < 0 || r >= C.ROWS) continue;
         const def = T.getDef(sec.tiles[r * C.COLS + c] || 'grass', G.project);
-        if (!def.solid && !def.hazard) return { c, r };
+        if (!def.solid && !def.hazard) {
+          const blockedByEnt = (sec.entities || []).some((e) => (e.type === 'stoneblock' || e.type === 'chest') && e.x === c && e.y === r);
+          if (!blockedByEnt) return { c, r };
+        }
       }
     }
     return { c: clamp(cx, 0, C.COLS - 1), r: clamp(cy, 0, C.ROWS - 1) };
@@ -210,6 +324,11 @@
     G.springs = [];
     G.saplings = [];
     G.switches = [];
+    G.blocks = [];
+    G.plates = [];
+    G.chests = [];
+    G.warps = [];
+    G.warpOnUid = null;
     G.heartPickups = [];
     G.rupeePickups = [];
     G.rupeeDrops = [];
@@ -218,8 +337,12 @@
     G.boomerangActive = null;
     G.bombs = [];
     G.blasts = [];
+    G.swordBeams = [];
     G.activeBoss = null;
+    G.arenaSealed = false;
     G.dialogue = null;
+    G.bossDoorHint = null;
+    G.bossDoorHintAt = -10;
     G.uidCounter++;
     (sec.entities || []).forEach((e) => {
       if (e.type === 'npc') {
@@ -234,7 +357,7 @@
         }
       } else if (e.type === 'shop') {
         G.shops.push({ id: e.id, x: e.x * 16, y: e.y * 16 });
-      } else if (e.type === 'fireball' || e.type === 'potion') {
+      } else if (e.type === 'fireball' || e.type === 'potion' || e.type === 'lantern' || e.type === 'bosskey') {
         if (!G.takenPickups.has(key + '|' + e.id)) {
           G.spellPickups.push({ id: e.id, type: e.type, x: e.x * 16, y: e.y * 16, phase: (e.x * 5 + e.y * 11) % 6 });
         }
@@ -251,6 +374,24 @@
         if (D.KEYS[e.kind]) {
           G.switches.push({ id: e.id, kind: e.kind, x: e.x * 16, y: e.y * 16, uid: 'sw:' + key + '|' + e.id });
         }
+      } else if (e.type === 'stoneblock') {
+        let bc = e.x, br = e.y;
+        const saved = G.blockPositions && G.blockPositions.get(key + '|' + e.id);
+        if (typeof saved === 'string' && /^\d+,\d+$/.test(saved)) {
+          const parts = saved.split(',');
+          const sc = parseInt(parts[0], 10), sr = parseInt(parts[1], 10);
+          if (sc >= 0 && sc < C.COLS && sr >= 0 && sr < C.ROWS) { bc = sc; br = sr; }
+        }
+        G.blocks.push({ id: e.id, x: bc * 16, y: br * 16, c: bc, r: br, fromX: bc * 16, fromY: br * 16, slideAt: -10, uid: 'blk:' + key + '|' + e.id });
+      } else if (e.type === 'plate') {
+        if (D.KEYS[e.kind]) {
+          G.plates.push({ id: e.id, kind: e.kind, x: e.x * 16, y: e.y * 16, c: e.x, r: e.y, pressed: false, uid: 'pl:' + key + '|' + e.id });
+        }
+      } else if (e.type === 'chest') {
+        const rw = D.CHEST_REWARDS.indexOf(e.reward) >= 0 ? e.reward : 'rupees';
+        G.chests.push({ id: e.id, x: e.x * 16, y: e.y * 16, c: e.x, r: e.y, reward: rw, opened: G.openedChests.has(key + '|' + e.id), openAt: -10, uid: 'ch:' + key + '|' + e.id });
+      } else if (e.type === 'warp') {
+        G.warps.push({ id: e.id, x: e.x * 16, y: e.y * 16, c: e.x, r: e.y, dest: (typeof e.dest === 'string' && G.project.sections[e.dest]) ? e.dest : '', uid: 'wp:' + key + '|' + e.id });
       } else if (e.type === 'heartpiece') {
         if (!G.takenHeartPieces.has(key + '|' + e.id)) {
           G.heartPickups.push({ id: e.id, x: e.x * 16, y: e.y * 16, phase: (e.x * 5 + e.y * 3) % 6 });
@@ -264,9 +405,12 @@
         }
       }
     });
+    refreshPlateState(false);
+    G.arenaSealed = !!(sec.sealArena !== false && G.enemies.some((e) => e.boss && e.alive));
     G.transition = opts.fade === false ? 0 : 0.22;
     if (!opts.silent) {
       if (G.activeBoss) { sfx('boss_roar'); }
+      if (G.arenaSealed) { sfx('arena_lock'); }
       playSectionTune();
       saveRunProgress(true);
     }
@@ -320,6 +464,8 @@
     for (let r = r0; r <= r1; r++) {
       for (let c = c0; c <= c1; c++) {
         if (c < 0 || c >= C.COLS || r < 0 || r >= C.ROWS) return true;
+        if (stoneBlockAt(c, r)) return true;
+        if (chestAt(c, r)) return true;
         const def = T.getDef(tileAt(c, r), G.project);
         if (!def.solid) continue;
         if (def.hazard) continue;
@@ -413,17 +559,23 @@
   function updateTalkPromptDom() {
     const el = $('gameTalkPrompt'); if (!el) return;
     const target = (G.running && !G.titleOpen && !G.shopOpen && !G.endingOpen && !G.endingCelebrating && !G.dialogue && !G.mapOpen && !G.dead && !G.msgOpen) ? nearestInteractable() : null;
-    const key = target ? (target.type === 'shop' ? 'shop|' + target.shop.id : 'npc|' + target.npc.id + '|' + target.npc.name) : '';
+    const key = target ? (target.type === 'shop' ? 'shop|' + target.shop.id : target.type === 'chest' ? 'chest|' + target.chest.id : 'npc|' + target.npc.id + '|' + target.npc.name) : '';
     if (el.dataset.key === key) return;
     el.dataset.key = key;
     el.textContent = '';
     if (!target) { el.classList.add('hidden'); return; }
-    const isShop = target.type === 'shop' || target.npc.kind === 'shopkeeper';
-    const label = target.type === 'shop' ? '🛒 Visit Shop' : (isShop ? '🛒 Shop — ' + target.npc.name : '💬 Talk to ' + target.npc.name);
+    let label, aria;
+    if (target.type === 'shop') { label = '🛒 Visit Shop'; aria = 'Open the shop'; }
+    else if (target.type === 'chest') { label = '🎁 Open Chest'; aria = 'Open the treasure chest'; }
+    else {
+      const isShop = target.npc.kind === 'shopkeeper';
+      label = isShop ? '🛒 Shop — ' + target.npc.name : '💬 Talk to ' + target.npc.name;
+      aria = isShop ? 'Open the shop' : 'Talk to ' + target.npc.name;
+    }
     const txt = document.createElement('span'); txt.textContent = label;
     const keys = document.createElement('span'); keys.className = 'talk-keys'; keys.textContent = 'Z / A';
     el.appendChild(txt); el.appendChild(keys);
-    el.setAttribute('aria-label', isShop ? 'Open the shop' : 'Talk to ' + target.npc.name);
+    el.setAttribute('aria-label', aria);
     el.classList.remove('hidden');
   }
   function openDialogue(name, text, onClose) {
@@ -453,6 +605,22 @@
     }
     return best;
   }
+  function facingClosedChest() {
+    if (!G.player) return null;
+    const p = G.player; const [fx, fy] = faceVec(p.dir);
+    const pcx = p.x + 8, pcy = p.y + 9;
+    let best = null, bd = 1e9;
+    for (const ch of (G.chests || [])) {
+      if (ch.opened) continue;
+      const dx = (ch.x + 8) - pcx, dy = (ch.y + 8) - pcy;
+      const fwd = dx * fx + dy * fy;
+      const side = Math.abs(dx * fy - dy * fx);
+      if (fwd <= 1 || fwd > 28 || side > 15) continue;
+      const d = fwd + side * 0.5;
+      if (d < bd) { bd = d; best = ch; }
+    }
+    return best ? { chest: best, dist: bd } : null;
+  }
   function nearestInteractable() {
     if (!G.player) return null;
     const p = G.player; const pcx = p.x + 8, pcy = p.y + 8;
@@ -465,6 +633,8 @@
       const dx = Math.abs(pcx - (sh.x + 8)), dy = Math.abs(pcy - (sh.y + 8));
       if (dx < 24 && dy < 24) { const d = dx + dy - 4; if (d < bd) { bd = d; best = { type: 'shop', shop: sh }; } }
     }
+    const chestTarget = facingClosedChest();
+    if (chestTarget && chestTarget.dist < bd) { bd = chestTarget.dist; best = { type: 'chest', chest: chestTarget.chest }; }
     return best;
   }
 
@@ -498,6 +668,7 @@
     if (p.invuln > 0) return 'none';
     p.hp -= dmg;
     p.invuln = 0.95;
+    p.iceVx = 0; p.iceVy = 0;
     sfx('hurt');
     spark(p.x + 8, p.y + 8, ['#ff8a9a', '#ffd0d8', '#ffffff'], 9);
     const dx = (p.x + 8) - srcX, dy = (p.y + 9) - srcY, len = Math.hypot(dx, dy) || 1;
@@ -625,6 +796,10 @@
     G.defeatedBosses.add(G.sectionKey + '|' + en.entityId);
     if (G.activeBoss === en) G.activeBoss = null;
     G.projectiles = G.projectiles.filter((p) => !p.fromBoss);
+    if (G.arenaSealed && !G.enemies.some((e) => e.boss && e.alive)) {
+      G.arenaSealed = false;
+      sfx('arena_unlock');
+    }
     G.player.maxHp = Math.min(8, G.player.maxHp + 1);
     G.player.hp = G.player.maxHp;
     sfx('pickup');
@@ -656,6 +831,7 @@
     if (target) {
       p.shield = false;
       if (target.type === 'shop') { openShop(); return; }
+      if (target.type === 'chest') { openChest(target.chest); return; }
       const npc = target.npc;
       if (npc.kind === 'shopkeeper') { openShop(); return; }
       recordClue(npc);
@@ -667,6 +843,72 @@
     p.attackDir = p.dir;
     p.hitIds.clear();
     sfx('sword_swing');
+    if (p.hp >= p.maxHp) {
+      const [beamX, beamY] = faceVec(p.attackDir);
+      G.swordBeams.push({
+        x: p.x + 8 + beamX * 10, y: p.y + 8 + beamY * 10,
+        vx: beamX * 3.6, vy: beamY * 3.6,
+        dist: 0, maxDist: 64, seed: Math.random() * 6, dead: false
+      });
+      sfx('sword_beam');
+    }
+  }
+
+  function chestItemName(reward) {
+    if (reward === 'wateringcan') return 'the Watering Can';
+    if (reward === 'bow') return 'the Bow & Arrow';
+    if (reward === 'boomerang') return 'the Boomerang';
+    if (reward === 'axe') return 'the Axe';
+    if (reward === 'pickaxe') return 'the Pickaxe';
+    if (reward === 'bomb') return 'the Bomb';
+    return 'the item';
+  }
+  function openChest(ch) {
+    if (!ch || ch.opened) return false;
+    const p = G.player;
+    const rw = D.CHEST_REWARDS.indexOf(ch.reward) >= 0 ? ch.reward : 'rupees';
+    const itemRewards = ['wateringcan', 'bow', 'boomerang', 'axe', 'pickaxe', 'bomb'];
+    if (itemRewards.indexOf(rw) >= 0 && !G.inventory.some((v) => !v)) {
+      inventoryFullNotice(chestItemName(rw));
+      return false;
+    }
+    const cx = ch.x + 8, cy = ch.y + 8;
+    ch.opened = true;
+    ch.openAt = G.time;
+    G.openedChests.add(G.sectionKey + '|' + ch.id);
+    sfx('chest_open');
+    spawnParticles(cx, cy - 2, 16, ['#fff3a8', '#ffcf4a', '#ff8a9e', '#ffffff'], { life: 0.6, speed: 2.2, gravity: 0.01, up: 0.9 });
+    if (rw === 'rupees') {
+      collectRupee('red', cx, cy);
+      if (SGB.App && SGB.App.toast) SGB.App.toast('Treasure chest — found 20 rupees!', 1700);
+    } else if (rw === 'heart') {
+      const healed = p.hp < p.maxHp;
+      p.hp = Math.min(p.maxHp, p.hp + 1);
+      sfx('pickup');
+      spark(cx, cy, ['#ff8fa5', '#ffd0d8', '#ffffff'], 10);
+      if (SGB.App && SGB.App.toast) SGB.App.toast(healed ? 'Treasure chest — heart restored!' : 'Treasure chest — hearts are already full', 1600);
+    } else if (rw === 'mana') {
+      G.mana = D.MANA_MAX;
+      syncFireButton();
+      sfx('mana_refill');
+      spark(cx, cy, ['#9ae8ff', '#3f8cff', '#ffffff', '#d8f6ff'], 10);
+      if (SGB.App && SGB.App.toast) SGB.App.toast('Treasure chest — mana refilled!', 1600);
+    } else {
+      const item = rw === 'wateringcan' ? { kind: 'wateringcan', full: false } : { kind: rw };
+      const slot = addInventoryItem(item, chestItemName(rw));
+      if (slot < 0) {
+        ch.opened = false;
+        G.openedChests.delete(G.sectionKey + '|' + ch.id);
+        return false;
+      }
+      if (G.foundItems) G.foundItems.add(rw);
+      sfx('pickup');
+      spark(cx, cy, ['#9ae8ff', '#cfe4f7', '#ffffff'], 10);
+      if (SGB.App && SGB.App.toast) SGB.App.toast('Treasure chest — found ' + chestItemName(rw) + '!', 1700);
+    }
+    saveRunProgress(true);
+    updateTalkPromptDom();
+    return true;
   }
 
   function updatePlayerAttack(dt) {
@@ -1128,6 +1370,16 @@
           G.mana = Math.min(D.MANA_MAX, G.mana + D.FIREBALL_CHARGES);
           sfx('mana_refill');
           spark(cx, cy, ['#fff3a8', '#ffb43a', '#ff6d1e', '#ffffff'], 12);
+        } else if (sp.type === 'lantern') {
+          G.hasLantern = true;
+          if (G.foundItems) G.foundItems.add('lantern');
+          sfx('pickup');
+          spark(cx, cy, ['#fff3a8', '#ffd35c', '#ffffff', '#ffb43a'], 12);
+        } else if (sp.type === 'bosskey') {
+          G.hasBossKey = true;
+          if (G.foundItems) G.foundItems.add('bosskey');
+          sfx('pickup');
+          spark(cx, cy, ['#fff3a8', '#ffcf4a', '#ff8a9a', '#ffffff'], 12);
         } else {
           G.mana = D.MANA_MAX;
           sfx('mana_refill');
@@ -1449,6 +1701,32 @@
     }
     G.arrows = G.arrows.filter((ar) => !ar.dead);
   }
+  function updateSwordBeams(dt, k) {
+    if (!G.swordBeams.length) return;
+    for (const b of G.swordBeams) {
+      if (b.dead) continue;
+      const step = Math.hypot(b.vx, b.vy) * k;
+      b.x += b.vx * k; b.y += b.vy * k;
+      b.dist += step;
+      if (b.dist >= b.maxDist) { b.dead = true; continue; }
+      const c = Math.floor(b.x / 16), r = Math.floor(b.y / 16);
+      if (c < 0 || c >= C.COLS || r < 0 || r >= C.ROWS || tileSolidAt(c, r)) {
+        b.dead = true;
+        spark(b.x - b.vx * 1.5, b.y - b.vy * 1.5, ['#bfefff', '#ffffff', '#ffe680'], 4);
+        continue;
+      }
+      for (const en of G.enemies) {
+        if (!en.alive) continue;
+        const eb = enemyBox(en);
+        if (b.x + 4 > eb.x && b.x - 4 < eb.x + eb.w && b.y + 4 > eb.y && b.y - 4 < eb.y + eb.h) {
+          b.dead = true;
+          damageEnemy(en, 1, b.x - b.vx * 2, b.y - b.vy * 2, 'sword');
+          break;
+        }
+      }
+    }
+    G.swordBeams = G.swordBeams.filter((b) => !b.dead);
+  }
   function updateBoomerang(dt, k) {
     const bm = G.boomerangActive;
     if (!bm) return;
@@ -1647,13 +1925,15 @@
         if (item) out.push({ badge: 'Held', title: itemDisplayName(item), sub: `Inventory slot ${i + 1}`, body: itemJournalBody(item), meta: 'Use the selected item with C / ITEM / gamepad X.' });
       });
       if (G.hasFireball) out.push({ badge: 'Spell', title: 'Magic Fireball', sub: `Mana ${G.mana} / ${D.MANA_MAX}`, body: 'Fires a damaging fireball in the facing direction. Each shot uses one mana charge; potions and fireball pickups refill the bar.', meta: 'Cast with F / gamepad Y / FIRE button.' });
+      if (G.hasLantern) out.push({ badge: 'Item', title: 'Lantern', sub: 'Widened light radius', body: 'A lantern found in the dark. It widens the soft pool of light around the hero in dark rooms for the rest of the run.', meta: 'Collected for this adventure.' });
+      if (G.hasBossKey) out.push({ badge: 'Key', title: 'Boss Key', sub: 'Opens Boss Doors', body: 'An ornate Boss Key. Carrying it opens matching Boss Door blocks for the rest of the run.', meta: 'Kept on the HUD keyring.' });
       if (G.hasMapCharm) out.push({ badge: 'Charm', title: 'Map Charm', sub: 'All areas revealed', body: 'A charm bought from a village shop. Every built area is marked on the world map for the rest of the run.', meta: 'Open the world map with M / TAB / gamepad START.' });
       D.KEY_ORDER.forEach((c) => {
         if (!kf[c]) return;
         const info = kf[c];
         out.push({ badge: 'Key found', title: D.KEYS[c].name, sub: `Found in ${info.area}${info.areaName ? ' · ' + info.areaName : ''}`, body: 'A coloured key. Walk into the matching coloured locked door while carrying it to unlock the door for the rest of the run.', meta: `Currently on keyring: ${G.keys[c] || 0}.` });
       });
-      doors.forEach((d) => out.push({ badge: 'Door opened', title: `${D.KEYS[d.color] ? D.KEYS[d.color].name.replace(/ Key$/, '') : d.color} Locked Door`, sub: `${d.area}${d.areaName ? ' · ' + d.areaName : ''}`, body: 'Unlocked during this run with its matching key. It stays open across rooms until a new Play Test begins.', meta: 'Recorded as opened in this run.' }));
+      doors.forEach((d) => out.push({ badge: 'Door opened', title: d.color === 'boss' ? 'Boss Door' : `${D.KEYS[d.color] ? D.KEYS[d.color].name.replace(/ Key$/, '') : d.color} Locked Door`, sub: `${d.area}${d.areaName ? ' · ' + d.areaName : ''}`, body: 'Unlocked during this run with its matching key. It stays open across rooms until a new Play Test begins.', meta: 'Recorded as opened in this run.' }));
     }
     return out;
   }
@@ -1951,6 +2231,34 @@
     const k = dt * 60;
     G.transition = Math.max(0, G.transition - dt);
     const p = G.player;
+    G.warpCooldown = Math.max(0, G.warpCooldown - dt);
+    if (G.warpFade) {
+      const wf = G.warpFade;
+      wf.t += dt;
+      if (wf.phase === 'out' && wf.t >= wf.dur) {
+        const destKey = wf.dest;
+        const destSec = G.project.sections[destKey];
+        if (destSec) {
+          loadSection(destKey, { fade: false, silent: true });
+          const cell = findWarpArrivalCell(destSec);
+          p.x = cell.c * 16; p.y = cell.r * 16;
+          p.knockX = p.knockY = 0; p.iceVx = p.iceVy = 0;
+          p.moving = false; p.attackTimer = 0; p.attackCooldown = 0;
+          p.invuln = Math.max(p.invuln, 0.8);
+          G.warpOnUid = null;
+          if (G.activeBoss) sfx('boss_roar');
+          if (G.arenaSealed) sfx('arena_lock');
+          playSectionTune();
+          saveRunProgress(true);
+          spark(p.x + 8, p.y + 8, ['#8fe0ff', '#bfe8ff', '#ffffff', '#ffe9a8'], 10);
+        }
+        wf.phase = 'in'; wf.t = 0; wf.dur = 0.24;
+      } else if (wf.phase === 'in' && wf.t >= wf.dur) {
+        G.warpFade = null;
+      }
+      updateParticles(dt, k);
+      return;
+    }
     syncFireButton();
     syncItemButton();
 
@@ -2019,6 +2327,7 @@
     // timers
     p.invuln = Math.max(0, p.invuln - dt);
     p.attackCooldown = Math.max(0, p.attackCooldown - dt);
+    if (G.bossDoorHint) { G.bossDoorHint.t -= dt; if (G.bossDoorHint.t <= 0) G.bossDoorHint = null; }
     G.fireballCooldown = Math.max(0, G.fireballCooldown - dt);
     G.bowCooldown = Math.max(0, G.bowCooldown - dt);
     G.bombCooldown = Math.max(0, G.bombCooldown - dt);
@@ -2067,15 +2376,55 @@
 
     const baseSpeed = p.shield ? 0.82 : (p.attackTimer > 0 ? 0.95 : 1.45);
     const speed = baseSpeed * k;
-    if (moveX !== 0) {
-      const nx = p.x + moveX * speed;
-      if (playerCollides(nx, p.y)) tryUnlockDoors(playerBox(nx, p.y));
-      if (!playerCollides(nx, p.y)) p.x = nx;
-    }
-    if (moveY !== 0) {
-      const ny = p.y + moveY * speed;
-      if (playerCollides(p.x, ny)) tryUnlockDoors(playerBox(p.x, ny));
-      if (!playerCollides(p.x, ny)) p.y = ny;
+    if (playerOnSlickIce()) {
+      const hasInput = moveX !== 0 || moveY !== 0;
+      if (hasInput) {
+        const desiredX = moveX * baseSpeed, desiredY = moveY * baseSpeed;
+        if (Math.hypot(p.iceVx, p.iceVy) < 0.05) {
+          p.iceVx = desiredX; p.iceVy = desiredY;
+        } else {
+          const steer = 1 - Math.exp(-6 * dt);
+          p.iceVx += (desiredX - p.iceVx) * steer;
+          p.iceVy += (desiredY - p.iceVy) * steer;
+        }
+      } else {
+        const slideFriction = Math.pow(0.96, k);
+        p.iceVx *= slideFriction; p.iceVy *= slideFriction;
+        if (Math.hypot(p.iceVx, p.iceVy) < 0.06) { p.iceVx = 0; p.iceVy = 0; }
+      }
+      const cur = Math.hypot(p.iceVx, p.iceVy);
+      if (cur > 1.45) { p.iceVx = p.iceVx / cur * 1.45; p.iceVy = p.iceVy / cur * 1.45; }
+      if (p.iceVx !== 0) {
+        const nx = p.x + p.iceVx * k;
+        if (playerCollides(nx, p.y)) { tryUnlockDoors(playerBox(nx, p.y)); p.iceVx = 0; }
+        else p.x = nx;
+      }
+      if (p.iceVy !== 0) {
+        const ny = p.y + p.iceVy * k;
+        if (playerCollides(p.x, ny)) { tryUnlockDoors(playerBox(p.x, ny)); p.iceVy = 0; }
+        else p.y = ny;
+      }
+      if (!playerOnSlickIce()) { p.iceVx = 0; p.iceVy = 0; }
+      if (Math.abs(p.iceVx) > 0.05 || Math.abs(p.iceVy) > 0.05) {
+        p.moving = true;
+        if (!hasInput) p.animTime += dt * 10;
+      }
+    } else {
+      p.iceVx = 0; p.iceVy = 0;
+      if (moveX !== 0) {
+        const nx = p.x + moveX * speed;
+        if (playerCollides(nx, p.y)) {
+          if (!tryPushStoneBlock(playerBox(nx, p.y), Math.sign(moveX), 0)) tryUnlockDoors(playerBox(nx, p.y));
+        }
+        if (!playerCollides(nx, p.y)) p.x = nx;
+      }
+      if (moveY !== 0) {
+        const ny = p.y + moveY * speed;
+        if (playerCollides(p.x, ny)) {
+          if (!tryPushStoneBlock(playerBox(p.x, ny), 0, Math.sign(moveY))) tryUnlockDoors(playerBox(p.x, ny));
+        }
+        if (!playerCollides(p.x, ny)) p.y = ny;
+      }
     }
 
     // section transitions when the hero's centre crosses a playfield edge
@@ -2091,7 +2440,7 @@
         else if (side === 'right') { nx = 2; ny = findFreeY(nx, ny); }
         else if (side === 'up') { ny = PH - 18; nx = findFreeX(nx, ny); }
         else { ny = 2; nx = findFreeX(nx, ny); }
-        p.x = nx; p.y = ny; p.knockX = p.knockY = 0; p.attackTimer = 0; p.attackCooldown = 0;
+        p.x = nx; p.y = ny; p.knockX = p.knockY = 0; p.attackTimer = 0; p.attackCooldown = 0; p.iceVx = p.iceVy = 0;
         loadSection(nk, { fade: true });
         return;
       }
@@ -2109,9 +2458,15 @@
       }
     }
 
+    if (updateWarpStairs()) {
+      updateParticles(dt, k);
+      return;
+    }
+
     updatePlayerAttack(dt);
     updateFireballs(dt, k);
     updateArrows(dt, k);
+    updateSwordBeams(dt, k);
     updateBoomerang(dt, k);
     updateBombs(dt, k);
     updateKeyPickups(dt, k);
@@ -2145,6 +2500,52 @@
       }
     }
     return clamp(x, 0, W - 16);
+  }
+  function findWarpArrivalCell(sec) {
+    const cx = Math.floor(C.COLS / 2), cy = Math.floor(C.ROWS / 2);
+    let fallback = null;
+    const solidEnts = { stoneblock: 1, chest: 1, npc: 1, shop: 1, spring: 1, sapling: 1, enemy: 1, boss: 1 };
+    for (let rad = 0; rad <= 12; rad++) {
+      for (let dy = -rad; dy <= rad; dy++) for (let dx = -rad; dx <= rad; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== rad) continue;
+        const c = cx + dx, r = cy + dy;
+        if (c < 0 || c >= C.COLS || r < 0 || r >= C.ROWS) continue;
+        const def = T.getDef(sec.tiles[r * C.COLS + c] || 'grass', G.project);
+        if (def.solid || def.hazard || def.liquid) continue;
+        const ents = sec.entities || [];
+        if (ents.some((e) => solidEnts[e.type] && e.x === c && e.y === r)) continue;
+        if (!fallback) fallback = { c, r };
+        if (!ents.some((e) => e.type === 'warp' && e.x === c && e.y === r)) return { c, r };
+      }
+    }
+    return fallback || findFreeSpawnCell(sec, cx, cy);
+  }
+  function startWarp(st) {
+    if (!st || !st.dest || !G.project.sections[st.dest]) return false;
+    G.warpFade = { phase: 'out', t: 0, dur: 0.28, dest: st.dest };
+    G.warpCooldown = 1.25;
+    G.warpOnUid = st.uid;
+    sfx('warp');
+    spark(st.x + 8, st.y + 8, ['#8fe0ff', '#bfe8ff', '#ffffff', '#ffe9a8'], 10);
+    if (G.player) {
+      G.player.moving = false; G.player.attackTimer = 0; G.player.attackCooldown = 0;
+      G.player.iceVx = 0; G.player.iceVy = 0; G.player.knockX = 0; G.player.knockY = 0;
+    }
+    updateTalkPromptDom();
+    return true;
+  }
+  function updateWarpStairs() {
+    if (!G.player) return false;
+    const p = G.player;
+    const c = Math.floor((p.x + 8) / 16), r = Math.floor((p.y + 10) / 16);
+    let st = null;
+    for (const w of (G.warps || [])) if (w.c === c && w.r === r) { st = w; break; }
+    if (!st) { G.warpOnUid = null; return false; }
+    if (G.warpCooldown > 0) { G.warpOnUid = st.uid; return false; }
+    if (G.warpOnUid === st.uid) return false;
+    G.warpOnUid = st.uid;
+    if (!st.dest || !G.project.sections[st.dest]) return false;
+    return startWarp(st);
   }
 
   /* ================================================================ RENDER */
@@ -2270,6 +2671,133 @@
     g.globalAlpha = 1;
   }
 
+  /* Darkness overlay for dark sections: dims the playfield and cuts soft pools
+     of light around the hero, torches, campfires and crystals. */
+  let darkCv = null, darkCtx = null;
+  function drawDarknessOverlay(g) {
+    if (!darkCv) {
+      darkCv = document.createElement('canvas'); darkCv.width = W; darkCv.height = PH;
+      darkCtx = darkCv.getContext('2d');
+    }
+    const dg = darkCtx;
+    dg.globalCompositeOperation = 'source-over';
+    dg.clearRect(0, 0, W, PH);
+    dg.fillStyle = 'rgba(4,4,15,0.84)';
+    dg.fillRect(0, 0, W, PH);
+    dg.globalCompositeOperation = 'destination-out';
+    const punch = (x, y, r, strength) => {
+      const gr = dg.createRadialGradient(x, y, 0, x, y, r);
+      gr.addColorStop(0, `rgba(0,0,0,${strength})`);
+      gr.addColorStop(0.55, `rgba(0,0,0,${(strength * 0.72).toFixed(3)})`);
+      gr.addColorStop(1, 'rgba(0,0,0,0)');
+      dg.fillStyle = gr;
+      dg.beginPath(); dg.arc(x, y, r, 0, Math.PI * 2); dg.fill();
+    };
+    const p = G.player;
+    if (p) punch(p.x + 8, p.y + 9, G.hasLantern ? 92 : 54, 0.97);
+    const lights = [];
+    for (let r = 0; r < C.ROWS; r++) {
+      for (let c = 0; c < C.COLS; c++) {
+        const id = tileAt(c, r);
+        if (id !== 'torch' && id !== 'campfire' && id !== 'crystal') continue;
+        const flicker = 1 + Math.sin(G.time * 7 + c * 1.7 + r * 2.3) * 0.06;
+        const baseR = id === 'campfire' ? 42 : id === 'torch' ? 34 : 36;
+        const rad = baseR * flicker;
+        const lx = c * 16 + 8, ly = r * 16 + 8;
+        punch(lx, ly, rad, 0.93);
+        lights.push({ x: lx, y: ly, rad: rad * 1.08, color: id === 'crystal' ? '140,225,255' : '255,190,95' });
+      }
+    }
+    dg.globalCompositeOperation = 'source-over';
+    g.drawImage(darkCv, 0, 0);
+    if (lights.length) {
+      g.save();
+      g.globalCompositeOperation = 'lighter';
+      for (const l of lights) {
+        const gr = g.createRadialGradient(l.x, l.y, 0, l.x, l.y, l.rad);
+        gr.addColorStop(0, `rgba(${l.color},0.20)`);
+        gr.addColorStop(0.5, `rgba(${l.color},0.09)`);
+        gr.addColorStop(1, `rgba(${l.color},0)`);
+        g.fillStyle = gr;
+        g.beginPath(); g.arc(l.x, l.y, l.rad, 0, Math.PI * 2); g.fill();
+      }
+      g.restore();
+    }
+  }
+
+  /* Weather overlay for sections with Rain or Snow: purely visual particles
+     that never touch movement, combat or projectiles. */
+  const RAIN_DROPS = [];
+  const RAIN_SPLASHES = [];
+  const SNOW_FLAKES = [];
+  (function initWeatherParticles() {
+    let seed = 1337;
+    const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+    for (let i = 0; i < 72; i++) {
+      RAIN_DROPS.push({ x: rnd() * W, phase: rnd(), speed: 1.35 + rnd() * 0.7, len: 5 + Math.floor(rnd() * 4), slant: -0.28 - rnd() * 0.16 });
+    }
+    for (let i = 0; i < 26; i++) {
+      RAIN_SPLASHES.push({ x: 6 + rnd() * (W - 12), y: 10 + rnd() * (PH - 16), phase: rnd(), period: 0.85 + rnd() * 0.9 });
+    }
+    for (let i = 0; i < 64; i++) {
+      SNOW_FLAKES.push({ x: rnd() * W, y: rnd() * (PH + 8), speed: 10 + rnd() * 18, amp: 3 + rnd() * 10, freq: 0.6 + rnd() * 1.4, wind: -5 + rnd() * 10, phase: rnd() * Math.PI * 2, size: rnd() < 0.22 ? 2 : 1 });
+    }
+  })();
+  function modW(v) { return ((v % W) + W) % W; }
+  function drawWeather(g) {
+    const kind = G.section && G.section.weather;
+    if (kind === 'rain') {
+      const t = G.time;
+      g.fillStyle = 'rgba(36,58,104,0.10)';
+      g.fillRect(0, 0, W, PH);
+      for (const d of RAIN_DROPS) {
+        const p = ((t * d.speed + d.phase) % 1 + 1) % 1;
+        const y = p * (PH + 20) - 10;
+        const x = modW(d.x + p * d.slant * 26);
+        for (let i = 0; i < d.len; i++) {
+          const sx = Math.round(x + i * d.slant);
+          const sy = Math.round(y - i);
+          if (sx < 0 || sx >= W || sy < 0 || sy >= PH) continue;
+          g.fillStyle = i === 0 ? 'rgba(214,238,255,0.78)' : 'rgba(148,198,255,0.48)';
+          g.fillRect(sx, sy, 1, 1);
+        }
+      }
+      for (const sp of RAIN_SPLASHES) {
+        const p = ((t + sp.phase) % sp.period) / sp.period;
+        if (p > 0.3) continue;
+        const a = 1 - p / 0.3;
+        const x = Math.round(sp.x), y = Math.round(sp.y);
+        g.fillStyle = `rgba(190,226,255,${(0.58 * a).toFixed(2)})`;
+        g.fillRect(x - 1, y, 3, 1);
+        if (a > 0.35) {
+          g.fillStyle = `rgba(210,238,255,${(0.5 * a).toFixed(2)})`;
+          g.fillRect(x - 2, y - 1, 1, 1);
+          g.fillRect(x + 2, y - 1, 1, 1);
+        }
+        if (a > 0.65) {
+          g.fillStyle = `rgba(230,246,255,${(0.45 * a).toFixed(2)})`;
+          g.fillRect(x, y - 2, 1, 1);
+        }
+      }
+    } else if (kind === 'snow') {
+      const t = G.time;
+      for (const f of SNOW_FLAKES) {
+        const y = ((f.y + t * f.speed) % (PH + 8) + (PH + 8)) % (PH + 8) - 4;
+        const x = modW(f.x + t * f.wind + Math.sin(t * f.freq + f.phase) * f.amp);
+        if (y < 0 || y >= PH) continue;
+        const tw = 0.55 + 0.35 * Math.sin(t * 2.1 + f.phase);
+        const px = Math.min(Math.round(x), W - (f.size === 2 ? 2 : 1));
+        const py = Math.round(y);
+        g.fillStyle = `rgba(226,240,255,${tw.toFixed(2)})`;
+        g.fillRect(px, py, f.size, f.size);
+        if (f.size === 2) {
+          g.fillStyle = `rgba(255,255,255,${Math.min(1, tw + 0.2).toFixed(2)})`;
+          g.fillRect(px, py, 1, 1);
+        }
+      }
+    }
+  }
+
   let hudBgCv = null;
   function getHudBg() {
     if (hudBgCv) return hudBgCv;
@@ -2292,10 +2820,12 @@
 
   function keyringBox() {
     const owned = D.KEY_ORDER.filter((c) => (G.keys[c] || 0) > 0);
-    if (!owned.length) return null;
+    const hasBoss = !!G.hasBossKey;
+    if (!owned.length && !hasBoss) return null;
     let width = 2;
+    if (hasBoss) width += 15;
     for (const c of owned) width += 13 + ((G.keys[c] || 0) > 1 ? 12 : 0);
-    return { x: 4, y: 17, w: width + 2, h: 12, owned };
+    return { x: 4, y: 17, w: width + 2, h: 12, owned, hasBoss };
   }
   function drawKeyring(g) {
     const box = keyringBox();
@@ -2303,6 +2833,10 @@
     g.fillStyle = 'rgba(8,6,20,0.68)'; g.fillRect(box.x, box.y, box.w, box.h);
     g.strokeStyle = 'rgba(255,207,74,0.45)'; g.lineWidth = 1; g.strokeRect(box.x + 0.5, box.y + 0.5, box.w - 1, box.h - 1);
     let x = box.x + 2;
+    if (box.hasBoss) {
+      g.drawImage(Sp.getMiniBossKey(), x, box.y);
+      x += 15;
+    }
     for (const c of box.owned) {
       g.drawImage(Sp.getMiniKey(c), x, box.y);
       x += 13;
@@ -2523,7 +3057,7 @@
             g.fillRect(cellX + 1 + i * 3, pipY, 2, pipH);
           }
         }
-        if (info.bridgeColors.some((c) => G.switchState && G.switchState[c])) {
+        if (info.bridgeColors.some((c) => channelOpen(c))) {
           g.fillStyle = '#8fe0ff';
           g.fillRect(cellX + 1, cellY + 1, cs - 2, 1);
         }
@@ -2720,6 +3254,52 @@
     PF.draw(g, 'EXPLORE EDGES TO TRAVEL · M CLOSES MAP', 8, 215, { color: '#a79cdc', shadow: '#0d0a20' });
   }
 
+  function drawGateCell(g, c, r, verticalEdge) {
+    if (tileSolidAt(c, r)) return;
+    const x = c * 16, y = r * 16;
+    const pulse = 0.55 + 0.45 * Math.sin(G.time * 5 + c + r);
+    g.save();
+    g.fillStyle = 'rgba(10,8,22,0.58)';
+    g.fillRect(x, y, 16, 16);
+    if (!verticalEdge) {
+      // gate across a top/bottom edge opening: vertical iron bars
+      g.fillStyle = '#2a2740'; g.fillRect(x, y + 1, 16, 2); g.fillRect(x, y + 13, 16, 2);
+      g.fillStyle = '#77809a'; g.fillRect(x, y + 1, 16, 1); g.fillRect(x, y + 13, 16, 1);
+      g.fillStyle = '#19162a';
+      for (let bx = 2; bx < 16; bx += 4) g.fillRect(x + bx, y, 2, 16);
+      g.fillStyle = '#aeb8cf';
+      for (let bx = 2; bx < 16; bx += 4) g.fillRect(x + bx, y, 1, 16);
+      g.fillStyle = '#3a3556'; g.fillRect(x, y + 6, 16, 4);
+      g.fillStyle = '#8d97ad'; g.fillRect(x, y + 6, 16, 1);
+    } else {
+      // gate across a left/right edge opening: horizontal iron bars
+      g.fillStyle = '#2a2740'; g.fillRect(x + 1, y, 2, 16); g.fillRect(x + 13, y, 2, 16);
+      g.fillStyle = '#77809a'; g.fillRect(x + 1, y, 1, 16); g.fillRect(x + 13, y, 1, 16);
+      g.fillStyle = '#19162a';
+      for (let by = 2; by < 16; by += 4) g.fillRect(x, y + by, 16, 2);
+      g.fillStyle = '#aeb8cf';
+      for (let by = 2; by < 16; by += 4) g.fillRect(x, y + by, 16, 1);
+      g.fillStyle = '#3a3556'; g.fillRect(x + 6, y, 4, 16);
+      g.fillStyle = '#8d97ad'; g.fillRect(x + 6, y, 1, 16);
+    }
+    g.fillStyle = '#3a2a0a'; g.fillRect(x + 6, y + 6, 4, 4);
+    g.fillStyle = '#ffcf4a'; g.fillRect(x + 7, y + 7, 2, 2);
+    g.fillStyle = `rgba(255,243,168,${(0.45 + 0.45 * pulse).toFixed(2)})`;
+    g.fillRect(x + 7, y + 7, 1, 1);
+    g.restore();
+  }
+  function drawArenaGates(g) {
+    if (!G.arenaSealed || !G.section) return;
+    for (let r = 0; r < C.ROWS; r++) {
+      drawGateCell(g, 0, r, true);
+      drawGateCell(g, C.COLS - 1, r, true);
+    }
+    for (let c = 1; c < C.COLS - 1; c++) {
+      drawGateCell(g, c, 0, false);
+      drawGateCell(g, c, C.ROWS - 1, false);
+    }
+  }
+
   function drawEntitySprites(g) {
     const p = G.player;
     const time = G.time;
@@ -2731,6 +3311,27 @@
         g.fillStyle = 'rgba(255,246,200,0.12)';
         g.fillRect(Math.round(sw.x) + 2, Math.round(sw.y) + 8, 12, 6);
       }
+    }
+    // coloured pressure plates (floor level, under blocks and the hero)
+    for (const pl of G.plates) {
+      g.drawImage(Sp.getFrame(pl.pressed ? 'plate_on:' + pl.kind : 'plate:' + pl.kind, 0), Math.round(pl.x), Math.round(pl.y));
+      if (pl.pressed) {
+        const spec = D.KEYS[pl.kind] || {};
+        g.fillStyle = 'rgba(255,246,200,0.10)';
+        g.fillRect(Math.round(pl.x) + 2, Math.round(pl.y) + 2, 12, 12);
+        g.fillStyle = spec.light || '#ffe27a';
+        g.fillRect(Math.round(pl.x) + 2, Math.round(pl.y) + 2, 1, 1);
+        g.fillRect(Math.round(pl.x) + 13, Math.round(pl.y) + 2, 1, 1);
+        g.fillRect(Math.round(pl.x) + 2, Math.round(pl.y) + 13, 1, 1);
+        g.fillRect(Math.round(pl.x) + 13, Math.round(pl.y) + 13, 1, 1);
+      }
+    }
+    // glowing warp stairways (floor level)
+    for (const w of (G.warps || [])) {
+      const pulse = 0.10 + 0.07 * Math.sin(time * 4 + w.x * 0.07);
+      g.fillStyle = `rgba(110,210,255,${pulse.toFixed(2)})`;
+      g.beginPath(); g.arc(Math.round(w.x) + 8, Math.round(w.y) + 8, 11, 0, Math.PI * 2); g.fill();
+      g.drawImage(Sp.getFrame('warp', Math.floor(time * 3 + w.x * 0.05) % 2), Math.round(w.x), Math.round(w.y));
     }
     // collectible keys
     for (const kp of G.keyPickups) {
@@ -2763,8 +3364,8 @@
     for (const sp of G.spellPickups) {
       const bob = Math.sin(time * 3.6 + sp.phase) * 1.5;
       const glow = 0.14 + 0.08 * Math.sin(time * 5 + sp.phase);
-      const isFire = sp.type === 'fireball';
-      g.fillStyle = isFire ? `rgba(255,150,60,${glow.toFixed(2)})` : `rgba(120,210,255,${glow.toFixed(2)})`;
+      const glowCol = sp.type === 'fireball' ? '255,150,60' : sp.type === 'lantern' ? '255,205,100' : sp.type === 'bosskey' ? '255,190,90' : '120,210,255';
+      g.fillStyle = `rgba(${glowCol},${glow.toFixed(2)})`;
       g.beginPath(); g.arc(Math.round(sp.x + 8), Math.round(sp.y + 8 + bob), 9, 0, Math.PI * 2); g.fill();
       drawSoftShadow(g, sp.x + 8, sp.y + 14, 11, 3);
       g.drawImage(Sp.getFrame(sp.type, Math.floor(time * 4 + sp.phase) % 2), Math.round(sp.x), Math.round(sp.y + bob));
@@ -2844,10 +3445,45 @@
         g.drawImage(Sp.getFrame('shop', Math.floor(time * 2 + sh.x) % 2), Math.round(sh.x), Math.round(sh.y));
       } });
     }
+    for (const ch of (G.chests || [])) {
+      drawables.push({ y: ch.y + 16, draw: () => {
+        drawSoftShadow(g, ch.x + 8, ch.y + 15, 14, 4);
+        if (!ch.opened) {
+          g.drawImage(Sp.getFrame('chest', Math.floor(time * 2 + ch.x * 0.05) % 2), Math.round(ch.x), Math.round(ch.y));
+        } else {
+          const age = time - ch.openAt;
+          let kind = 'chest_open';
+          let lift = 0;
+          if (age >= 0 && age < 0.28) {
+            if (age < 0.08) { kind = 'chest'; lift = Math.round((age / 0.08) * 2); }
+            else if (age < 0.18) { kind = 'chest_opening'; lift = 2; }
+            else { kind = 'chest_open'; lift = Math.max(0, Math.round(((0.28 - age) / 0.1) * 1)); }
+          }
+          if (age >= 0 && age < 0.45) {
+            const ga = 1 - age / 0.45;
+            g.fillStyle = `rgba(255,240,160,${(0.32 * ga).toFixed(2)})`;
+            g.beginPath(); g.arc(ch.x + 8, ch.y + 6, 6 + age * 22, 0, Math.PI * 2); g.fill();
+            if (age < 0.28) {
+              g.fillStyle = `rgba(255,255,255,${(0.55 * (1 - age / 0.28)).toFixed(2)})`;
+              g.fillRect(Math.round(ch.x) + 5, Math.round(ch.y) + 2, 1, 1);
+              g.fillRect(Math.round(ch.x) + 10, Math.round(ch.y) + 4, 1, 1);
+            }
+          }
+          g.drawImage(Sp.getFrame(kind, 0), Math.round(ch.x), Math.round(ch.y - lift));
+        }
+      } });
+    }
     for (const npc of G.npcs) {
       drawables.push({ y: npc.y + 16, draw: () => {
         drawSoftShadow(g, npc.x + 8, npc.y + 14, 13, 4);
         g.drawImage(Sp.getFrame('npc:' + npc.kind, Math.floor(time * 2.5 + npc.x) % 2), npc.x, npc.y);
+      } });
+    }
+    for (const b of G.blocks) {
+      drawables.push({ y: b.y + 16, draw: () => {
+        const pos = blockDrawPos(b);
+        drawSoftShadow(g, pos.x + 8, pos.y + 14, 13, 4);
+        g.drawImage(Sp.getFrame('stoneblock', 0), Math.round(pos.x), Math.round(pos.y));
       } });
     }
     for (const en of G.enemies) {
@@ -2927,6 +3563,36 @@
       g.beginPath(); g.arc(x, y, 7 + Math.sin(G.time * 12) * 1.2, 0, Math.PI * 2); g.fill();
       g.drawImage(Sp.getFrame('boomerang', Math.floor(bm.spin) % 4), x - 8, y - 8);
     }
+    // full-health sword beams
+    for (const b of G.swordBeams) {
+      const x = Math.round(b.x), y = Math.round(b.y);
+      const ang = Math.atan2(b.vy, b.vx);
+      const pulse = 0.75 + 0.25 * Math.sin(G.time * 26 + b.seed);
+      g.save();
+      g.translate(x, y);
+      g.rotate(ang);
+      g.globalAlpha = 0.26 * pulse;
+      g.fillStyle = '#8fe8ff';
+      g.beginPath(); g.arc(0, 0, 9, 0, Math.PI * 2); g.fill();
+      g.globalAlpha = 1;
+      g.fillStyle = 'rgba(191,239,255,0.8)';
+      g.fillRect(-10, -1 + Math.round(Math.sin(G.time * 30 + b.seed) * 2), 2, 1);
+      g.fillStyle = 'rgba(255,230,128,0.85)';
+      g.fillRect(-8, 1 - Math.round(Math.cos(G.time * 24 + b.seed) * 2), 1, 1);
+      g.fillStyle = '#4bb8ff';
+      g.fillRect(-7, -2, 4, 4); g.fillRect(-4, -3, 7, 6); g.fillRect(3, -2, 4, 4); g.fillRect(7, -1, 2, 2);
+      g.fillStyle = '#a8ecff';
+      g.fillRect(-5, -2, 7, 4); g.fillRect(2, -1, 4, 2);
+      g.fillStyle = '#ffffff';
+      g.fillRect(-3, -1, 7, 2); g.fillRect(1, -2, 2, 4);
+      g.fillStyle = '#ffe680';
+      g.fillRect(-6, 0, 2, 1); g.fillRect(4, 0, 1, 1);
+      g.fillStyle = '#ffffff';
+      g.fillRect(Math.round(Math.sin(G.time * 30 + b.seed) * 4), -5, 1, 1);
+      g.fillStyle = '#a8ecff';
+      g.fillRect(-Math.round(Math.sin(G.time * 30 + b.seed) * 3), 5, 1, 1);
+      g.restore();
+    }
     // expanding bomb blast rings
     for (const bl of G.blasts) {
       const p = clamp(bl.t / bl.dur, 0, 1);
@@ -2954,6 +3620,9 @@
     }
     g.globalAlpha = 1;
     drawDefeatFx(g);
+    if (G.bossDoorHint && G.bossDoorHint.t > 0) {
+      PF.draw(g, G.bossDoorHint.text, G.bossDoorHint.x, G.bossDoorHint.y, { color: '#ffe9a8', shadow: '#1a0e00', align: 'center' });
+    }
   }
 
   function drawDefeatFx(g) {
@@ -3129,7 +3798,7 @@
           g.drawImage(T.getOpenDoorImage(def.keyColor), c * 16, r * 16);
           if (!openDoorIdx) openDoorIdx = [];
           openDoorIdx.push(r * C.COLS + c);
-        } else if (def.bridgeColor && G.switchState && G.switchState[def.bridgeColor]) {
+        } else if (def.bridgeColor && channelOpen(def.bridgeColor)) {
           g.drawImage(T.getDrawbridgeOpenImage(def.bridgeColor), c * 16, r * 16);
           if (!openDoorIdx) openDoorIdx = [];
           openDoorIdx.push(r * C.COLS + c);
@@ -3156,7 +3825,10 @@
       T.drawTileShadows(g, G.project, shadowTiles, C.COLS, C.ROWS, frame);
       drawAmbient(g);
       drawEntitySprites(g);
+      if (G.arenaSealed) drawArenaGates(g);
       g.drawImage(getLightOverlay(), 0, 0);
+      if (G.section && G.section.dark) drawDarknessOverlay(g);
+      drawWeather(g);
     }
     if (G.transition > 0) {
       g.fillStyle = `rgba(6,4,16,${clamp(G.transition / 0.22, 0, 1).toFixed(2)})`;
@@ -3165,6 +3837,12 @@
     g.restore();
     drawHud(g);
     drawMiniMap(g);
+    if (G.warpFade) {
+      const wf = G.warpFade;
+      const a = wf.phase === 'out' ? Math.min(1, wf.t / wf.dur) : 1 - Math.min(1, wf.t / wf.dur);
+      g.fillStyle = `rgba(8,6,22,${clamp(a, 0, 1).toFixed(2)})`;
+      g.fillRect(0, 0, W, H);
+    }
   }
 
   // pre-rendered 8x8 pickup heart
@@ -3187,6 +3865,7 @@
   /* ----------------------------------------------------------- run control */
   function placePlayerAtStart(fullReset) {
     const p = G.player;
+    G.warpFade = null; G.warpCooldown = 0; G.warpOnUid = null;
     let start = null;
     if (G.testSectionKey && G.project.sections[G.testSectionKey]) {
       const key = G.testSectionKey;
@@ -3204,7 +3883,7 @@
     const sec = G.project.sections[start.section];
     const spawn = findFreeSpawnCell(sec, start.x, start.y);
     p.x = spawn.c * 16; p.y = spawn.r * 16; p.dir = 'down'; p.moving = false; p.animTime = 0;
-    p.knockX = p.knockY = 0; p.shield = false; p.attackTimer = 0; p.attackCooldown = 0;
+    p.knockX = p.knockY = 0; p.iceVx = p.iceVy = 0; p.shield = false; p.attackTimer = 0; p.attackCooldown = 0;
     p.invuln = 1.0;
     loadSection(start.section, { fade: true });
     return true;
@@ -3226,13 +3905,18 @@
     G.mapOpen = false; G.dead = false; G.msgOpen = false; G.dialogue = null;
     G.projectiles = []; G.pickups = []; G.particles = [];
     G.visited = new Set(); G.defeatedBosses = new Set();
+    G.arenaSealed = false;
     G.keys = newKeyring(); G.openDoors = new Set(); G.takenKeys = new Set(); G.keyPickups = []; G.doorBumpAt = -10;
-    G.hasFireball = false; G.mana = 0; G.spellPickups = []; G.takenPickups = new Set(); G.fireballs = []; G.fireballCooldown = 0; G.castDeniedAt = -10;
+    G.hasBossKey = false; G.bossDoorHint = null; G.bossDoorHintAt = -10;
+    G.hasFireball = false; G.hasLantern = false; G.mana = 0; G.spellPickups = []; G.takenPickups = new Set(); G.fireballs = []; G.fireballCooldown = 0; G.castDeniedAt = -10;
     G.bowCooldown = 0; G.arrows = []; G.boomerangActive = null;
-    G.bombs = []; G.blasts = []; G.bombCooldown = 0;
+    G.bombs = []; G.blasts = []; G.bombCooldown = 0; G.swordBeams = [];
     G.inventory = new Array(D.INV_SLOTS).fill(null); G.invSlot = 0;
     G.itemPickups = []; G.springs = []; G.saplings = []; G.clearedTiles = new Map();
     G.switches = []; G.switchState = { red: false, blue: false, green: false, yellow: false };
+    G.blocks = []; G.plates = []; G.blockPositions = new Map(); G.plateState = { red: false, blue: false, green: false, yellow: false };
+    G.chests = []; G.openedChests = new Set();
+    G.warps = []; G.warpCooldown = 0; G.warpFade = null; G.warpOnUid = null;
     G.journal = { clues: [], keysFound: {}, doorsOpened: [] }; G.journalOpen = false; G.journalTab = 'quests'; G.journalSel = 0;
     G.heartPieces = 0; G.takenHeartPieces = new Set(); G.heartPickups = [];
     G.rupees = 0; G.hasMapCharm = false; G.takenRupees = new Set(); G.rupeePickups = []; G.rupeeDrops = [];
@@ -4314,6 +4998,8 @@
       openDoors: Array.from(G.openDoors || []),
       takenKeys: Array.from(G.takenKeys || []),
       hasFireball: !!G.hasFireball,
+      hasLantern: !!G.hasLantern,
+      hasBossKey: !!G.hasBossKey,
       mana: G.mana || 0,
       takenPickups: Array.from(G.takenPickups || []),
       inventory: (G.inventory || []).map((it) => {
@@ -4323,9 +5009,11 @@
       }),
       invSlot: G.invSlot || 0,
       takenItems: Array.from(G.takenItems || []),
+      openedChests: Array.from(G.openedChests || []),
       grownTrees: Array.from(G.grownTrees || []),
       harvestedApples: Array.from(G.harvestedApples || []),
       clearedTiles: Array.from((G.clearedTiles || new Map()).entries()),
+      blockPositions: Array.from((G.blockPositions || new Map()).entries()),
       switchState: {
         red: !!(G.switchState && G.switchState.red), blue: !!(G.switchState && G.switchState.blue),
         green: !!(G.switchState && G.switchState.green), yellow: !!(G.switchState && G.switchState.yellow)
@@ -4389,6 +5077,8 @@
       G.openDoors = safeStringSet(raw.openDoors);
       G.takenKeys = safeStringSet(raw.takenKeys);
       G.hasFireball = !!raw.hasFireball;
+      G.hasLantern = !!raw.hasLantern;
+      G.hasBossKey = !!raw.hasBossKey;
       G.mana = clamp(Math.round(Number(raw.mana) || 0), 0, D.MANA_MAX);
       G.takenPickups = safeStringSet(raw.takenPickups);
       G.inventory = new Array(D.INV_SLOTS).fill(null);
@@ -4403,6 +5093,9 @@
       }
       G.invSlot = clamp(Math.round(Number(raw.invSlot) || 0), 0, D.INV_SLOTS - 1);
       G.takenItems = safeStringSet(raw.takenItems);
+      G.openedChests = safeStringSet(raw.openedChests);
+      G.chests = [];
+      G.warps = []; G.warpCooldown = 0; G.warpFade = null; G.warpOnUid = null;
       G.grownTrees = safeStringSet(raw.grownTrees);
       G.harvestedApples = safeStringSet(raw.harvestedApples);
       G.clearedTiles = new Map();
@@ -4415,6 +5108,19 @@
           }
         }
       }
+      G.blockPositions = new Map();
+      if (Array.isArray(raw.blockPositions)) {
+        for (const entry of raw.blockPositions) {
+          if (!Array.isArray(entry) || entry.length < 2) continue;
+          const k = entry[0], v = entry[1];
+          if (typeof k !== 'string' || typeof v !== 'string' || k.length > 160) continue;
+          if (!/^\d+,\d+\|.+$/.test(k) || !/^\d+,\d+$/.test(v)) continue;
+          const [bc, br] = v.split(',').map(Number);
+          if (bc >= 0 && bc < C.COLS && br >= 0 && br < C.ROWS) G.blockPositions.set(k, bc + ',' + br);
+        }
+      }
+      G.blocks = []; G.plates = [];
+      G.plateState = { red: false, blue: false, green: false, yellow: false };
       G.switchState = {
         red: !!(raw.switchState && raw.switchState.red), blue: !!(raw.switchState && raw.switchState.blue),
         green: !!(raw.switchState && raw.switchState.green), yellow: !!(raw.switchState && raw.switchState.yellow)
@@ -4521,8 +5227,14 @@
       G.section = null; G.sectionKey = null;
       G.dead = false; G.msgOpen = false; G.mapOpen = false; G.dialogue = null;
       G.visited = new Set(); G.defeatedBosses = new Set();
+      G.arenaSealed = false;
       G.testSectionKey = null;
       G.rupees = 0; G.hasMapCharm = false; G.takenRupees = new Set();
+      G.hasLantern = false;
+      G.hasBossKey = false;
+      G.blocks = []; G.plates = []; G.blockPositions = new Map(); G.plateState = { red: false, blue: false, green: false, yellow: false };
+    G.chests = []; G.openedChests = new Set();
+    G.warps = []; G.warpCooldown = 0; G.warpFade = null; G.warpOnUid = null;
       G.rupeePickups = []; G.rupeeDrops = []; G.shops = [];
       G.shopOpen = false; G.shopSel = 0;
       G.runStats = { heartPieces: 0 }; G.foundItems = new Set();

@@ -132,10 +132,12 @@
     if (e.type === 'npc') return e.kind === 'shopkeeper' ? 'shop' : 'npc';
     if (e.type === 'boss') return 'boss';
     if (e.type === 'key') return 'key';
+    if (e.type === 'bosskey') return 'bosskey';
     if (e.type === 'rupee') return 'rupee';
     if (e.type === 'shop') return 'shop';
     if (e.type === 'fireball') return 'fireball';
     if (e.type === 'potion') return 'potion';
+    if (e.type === 'lantern') return 'lantern';
     if (e.type === 'wateringcan') return 'wateringcan';
     if (e.type === 'spring') return 'spring';
     if (e.type === 'sapling') return 'sapling';
@@ -145,6 +147,10 @@
     if (e.type === 'pickaxe') return 'pickaxe';
     if (e.type === 'bomb') return 'bomb';
     if (e.type === 'switch') return 'switch';
+    if (e.type === 'stoneblock') return 'stoneblock';
+    if (e.type === 'plate') return 'plate';
+    if (e.type === 'chest') return 'chest';
+    if (e.type === 'warp') return 'warp';
     if (e.type === 'heartpiece') return 'heartpiece';
     const d = enemyOf(e);
     if (!d) return 'sword';
@@ -157,10 +163,12 @@
     if (e.type === 'npc') return e.kind === 'shopkeeper' ? 'Shop' : 'NPC';
     if (e.type === 'boss') return 'Boss';
     if (e.type === 'key') return 'Key';
+    if (e.type === 'bosskey') return 'Boss Key';
     if (e.type === 'rupee') return 'Rupee';
     if (e.type === 'shop') return 'Shop';
     if (e.type === 'fireball') return 'Fireball';
     if (e.type === 'potion') return 'Potion';
+    if (e.type === 'lantern') return 'Lantern';
     if (e.type === 'wateringcan') return 'Item';
     if (e.type === 'spring') return 'Spring';
     if (e.type === 'sapling') return 'Sapling';
@@ -170,6 +178,10 @@
     if (e.type === 'pickaxe') return 'Pickaxe';
     if (e.type === 'bomb') return 'Bomb';
     if (e.type === 'switch') return 'Switch';
+    if (e.type === 'stoneblock') return 'Block';
+    if (e.type === 'plate') return 'Plate';
+    if (e.type === 'chest') return 'Chest';
+    if (e.type === 'warp') return 'Warp';
     if (e.type === 'heartpiece') return 'Heart';
     const d = enemyOf(e);
     if (!d) return 'Sword';
@@ -182,10 +194,12 @@
     if (e.type === 'npc') return e.name || 'Villager';
     if (e.type === 'boss') { const d = bossOf(e); return e.name || (d ? d.name : 'Boss'); }
     if (e.type === 'key') { const k = D.KEYS[e.kind]; return k ? k.name : 'Key'; }
+    if (e.type === 'bosskey') return 'Boss Key';
     if (e.type === 'rupee') { const r = D.RUPEE_KINDS[e.kind] || D.RUPEE_KINDS.green; return r.name; }
     if (e.type === 'shop') return 'Village Shop';
     if (e.type === 'fireball') return 'Magic Fireball';
     if (e.type === 'potion') return 'Mana Potion';
+    if (e.type === 'lantern') return 'Lantern';
     if (e.type === 'wateringcan') return 'Watering Can';
     if (e.type === 'spring') return 'Water Spring';
     if (e.type === 'sapling') return 'Apple Sapling';
@@ -195,15 +209,36 @@
     if (e.type === 'pickaxe') return 'Pickaxe';
     if (e.type === 'bomb') return 'Bomb';
     if (e.type === 'switch') { const k = D.KEYS[e.kind]; return (k ? k.name.replace(/ Key$/, '') : 'Red') + ' Switch'; }
+    if (e.type === 'stoneblock') return 'Stone Block';
+    if (e.type === 'plate') { const k = D.KEYS[e.kind]; return (k ? k.name.replace(/ Key$/, '') : 'Red') + ' Pressure Plate'; }
+    if (e.type === 'chest') return 'Treasure Chest';
+    if (e.type === 'warp') {
+      const d = e.dest && App.project.sections[e.dest];
+      if (d) { const [dx, dy] = coordsOfKey(e.dest); return `Warp Stairs → ${D.coordLabel(dx, dy)} ${d.name || 'Area'}`; }
+      return 'Warp Stairs';
+    }
     if (e.type === 'heartpiece') return 'Heart Piece';
     const d = enemyOf(e); return d ? d.name : 'Enemy';
   }
   function tileDef(id) { return T.getDef(id, App.project); }
   function blockName(id) { return T.getDef(id, App.project).name; }
   function tuneName(id) { const t = App.project.tunes.find((x) => x.id === id); return t ? t.name : 'No music'; }
+  const CHEST_REWARD_LABELS = { rupees: 'Rupees (20)', heart: 'Heart (restore 1)', mana: 'Mana refill', wateringcan: 'Watering Can', bow: 'Bow & Arrow', boomerang: 'Boomerang', axe: 'Axe', pickaxe: 'Pickaxe', bomb: 'Bomb' };
+  function chestRewardLabel(v) { return CHEST_REWARD_LABELS[v] || CHEST_REWARD_LABELS.rupees; }
 
   function tuneOptions(selected) {
     return App.project.tunes.map((t) => `<option value="${esc(t.id)}" ${t.id === selected ? 'selected' : ''}>${esc(t.name)}</option>`).join('');
+  }
+  function sectionOptions(selected) {
+    const keys = Object.keys(App.project.sections).sort((a, b) => {
+      const A = a.split(',').map(Number), B = b.split(',').map(Number);
+      return A[1] - B[1] || A[0] - B[0];
+    });
+    return keys.map((k) => {
+      const [cx, cy] = coordsOfKey(k);
+      const sec = App.project.sections[k];
+      return `<option value="${esc(k)}" ${k === selected ? 'selected' : ''}>${esc(D.coordLabel(cx, cy))} · ${esc(sec.name || 'Area')}</option>`;
+    }).join('');
   }
   function enemyOptions(selected) {
     return Object.keys(D.ENEMIES).map((k) => {
@@ -262,8 +297,10 @@
     shop: 'Tap a cell to place a shop stall. Talk to it in Play Test to open the village shop.',
     rupee: 'Tap a cell to place a rupee pickup. Choose green, blue or red in the inspector.',
     key: 'Tap a cell to place a key pickup. Choose red, blue, green or yellow in the inspector.',
+    bosskey: 'Tap a cell to place a Boss Key pickup. Collect it in Play Test to open the ornate Boss Door blocks.',
     fireball: 'Tap a cell to place a Magic Fireball pickup. It grants the fireball spell and adds charges to the mana bar.',
     potion: 'Tap a cell to place a Mana Potion pickup. It refills the mana bar to maximum.',
+    lantern: 'Tap a cell to place a Lantern pickup. Collect it to widen the hero\'s light radius in dark rooms for the rest of the run.',
     wateringcan: 'Tap a cell to place a Watering Can pickup. It fills an empty inventory slot when collected.',
     spring: 'Tap a cell to place a water spring. Use a watering can on it to fill the can.',
     sapling: 'Tap a cell to place an apple sapling. Water it with a full watering can to grow an apple tree.',
@@ -273,6 +310,10 @@
     pickaxe: 'Tap a cell to place a Pickaxe pickup. Use it while facing a boulder tile to break it into ground.',
     bomb: 'Tap a cell to place a Bomb pickup. It occupies an inventory slot and is set down with the item action to blast enemies, bosses, pots and cracked walls.',
     switch: 'Tap a cell to place a switch. Choose its colour channel in the inspector; matching drawbridges open and close when it is hit.',
+    stoneblock: 'Tap a cell to place a pushable Stone Block. In Play Test walk into it to push it one tile at a time when the next tile is free.',
+    plate: 'Tap a cell to place a Pressure Plate. Choose its colour channel in the inspector; it opens matching drawbridges while a Stone Block rests on it.',
+    chest: 'Tap a cell to place a Treasure Chest. Choose its reward in the inspector; in Play Test face it and press the sword/talk action to open it.',
+    warp: 'Tap a cell to place Warp Stairs. Choose a destination area in the inspector; stepping onto the stairs in Play Test warps the hero there.',
     heartpiece: 'Tap a cell to place a Heart Piece. Collect four in Play Test to form a Heart Container and gain an extra heart.',
     sword: 'Tap a cell to place a sword enemy (Stalfos by default — switch to Moblin in the inspector).',
     shooter: 'Tap a cell to place a shooting enemy (Octorok by default — switch to Wizzrobe in the inspector).',
@@ -390,6 +431,16 @@
     html += `<label class="field"><span>Area name</span><input id="secNameInput" type="text" maxlength="32" value="${esc(sec.name)}"></label>`;
     html += `<label class="field"><span>Music tune for this section</span><select id="secMusicSelect">${tuneOptions(sec.music)}</select></label>`;
     html += `<div class="insp-note">This tune plays while the hero explores this area. Create more tunes in the Music tab and assign them to different sections.</div>`;
+    html += `<label class="switch-row"><input type="checkbox" id="secDark" ${sec.dark ? 'checked' : ''}><span>Darkness<br><small>Dim the room and light the area around the hero</small></span></label>`;
+    html += `<div class="insp-note">Dark rooms stay navigable with a soft pool of light around the hero. Torches, campfires and crystals glow with small pools of light, and a collected Lantern widens the hero's light for the rest of the run.</div>`;
+    const weather = sec.weather === 'rain' || sec.weather === 'snow' ? sec.weather : 'none';
+    html += `<label class="field"><span>Weather</span><select id="secWeather"><option value="none" ${weather === 'none' ? 'selected' : ''}>None</option><option value="rain" ${weather === 'rain' ? 'selected' : ''}>Rain</option><option value="snow" ${weather === 'snow' ? 'selected' : ''}>Snow</option></select></label>`;
+    html += `<div class="insp-note">Rain adds falling streaks and ground splashes; Snow adds drifting snowflakes. Weather is purely visual and plays in this area whenever the hero enters it, including dark rooms.</div>`;
+    const hasBoss = sec.entities.some((e) => e.type === 'boss');
+    if (hasBoss) {
+      html += `<label class="switch-row"><input type="checkbox" id="secSealArena" ${sec.sealArena !== false ? 'checked' : ''}><span>Seal arena<br><small>Lock the room's open edges while the boss lives</small></span></label>`;
+      html += `<div class="insp-note">When on, entering this area lowers gate barriers with a lock sound until every boss here is defeated. Turn off to let the hero come and go freely.</div>`;
+    }
     html += `<div class="insp-section-title">Area tools</div>
       <div class="insp-actions">
         <button class="btn btn-small" data-insp-act="fill">Fill with “${esc(blockName(App.currentBlock))}”</button>
@@ -420,6 +471,22 @@
     });
     $('secMusicSelect').addEventListener('change', (e) => {
       sec.music = e.target.value;
+      markDirty();
+      if (AU()) Au.playSfxById(App.project, 'menu');
+    });
+    const sealEl = $('secSealArena');
+    if (sealEl) sealEl.addEventListener('change', (e) => {
+      sec.sealArena = e.target.checked;
+      markDirty();
+    });
+    const darkEl = $('secDark');
+    if (darkEl) darkEl.addEventListener('change', (e) => {
+      sec.dark = e.target.checked;
+      markDirty();
+    });
+    const weatherEl = $('secWeather');
+    if (weatherEl) weatherEl.addEventListener('change', (e) => {
+      sec.weather = (e.target.value === 'rain' || e.target.value === 'snow') ? e.target.value : 'none';
       markDirty();
       if (AU()) Au.playSfxById(App.project, 'menu');
     });
@@ -477,10 +544,14 @@
     } else if (ent.type === 'key') {
       html += `<label class="field"><span>Key colour</span><select id="entKeyKind">${D.KEY_ORDER.map((k) => `<option value="${k}" ${k === ent.kind ? 'selected' : ''}>${esc(D.KEYS[k].name)}</option>`).join('')}</select></label>`;
       html += `<div class="insp-note">Walk over this key in Play Test to add it to the hero's keyring. Walking into the matching coloured locked door unlocks it for the rest of the run; keys do not use inventory slots.</div>`;
+    } else if (ent.type === 'bosskey') {
+      html += `<div class="insp-note">Collectible <strong>Boss Key</strong>. Walk over it in Play Test to add it to the HUD keyring. Carrying it opens matching <strong>Boss Door</strong> blocks with an unlock sound; the key stays on the keyring and opened Boss Doors remain open across rooms for the run until a new Play Test.</div>`;
     } else if (ent.type === 'fireball') {
       html += `<div class="insp-note">Collectible <strong>Magic Fireball</strong>. Walk over it in Play Test to learn the fireball spell and add ${D.FIREBALL_CHARGES} charges to the mana bar (maximum ${D.MANA_MAX}). Press <strong>F</strong>, gamepad <strong>Y</strong> or the <strong>FIRE</strong> button to cast in the direction the hero faces. Casting uses one charge and the fireball damages enemies and bosses until it hits a solid wall.</div>`;
     } else if (ent.type === 'potion') {
       html += `<div class="insp-note">Collectible <strong>Mana Potion</strong>. Walk over it in Play Test to refill the fireball mana bar to its maximum of ${D.MANA_MAX} charges.</div>`;
+    } else if (ent.type === 'lantern') {
+      html += `<div class="insp-note">Collectible <strong>Lantern</strong>. Walk over it in Play Test to widen the hero's light radius in dark rooms for the rest of the run. It does not use an inventory slot and resets on a new Play Test.</div>`;
     } else if (ent.type === 'wateringcan') {
       html += `<div class="insp-note">Collectible <strong>Watering Can</strong>. It fills an empty slot in the hero's ${D.INV_SLOTS}-slot inventory. Select the slot, then use the item on a water spring to fill the can and on an apple sapling to grow an apple tree.</div>`;
     } else if (ent.type === 'spring') {
@@ -500,6 +571,19 @@
     } else if (ent.type === 'switch') {
       html += `<label class="field"><span>Switch colour channel</span><select id="entSwitchColor">${D.KEY_ORDER.map((k) => `<option value="${k}" ${k === ent.kind ? 'selected' : ''}>${esc(D.KEYS[k].name.replace(/ Key$/, ''))}</option>`).join('')}</select></label>`;
       html += `<div class="insp-note">Hit this switch with the <strong>sword</strong>, <strong>arrows</strong> or <strong>fireballs</strong> to toggle it and its click sound. It opens or closes every matching coloured <strong>Drawbridge</strong> block placed from the Structures palette; open bridges stay open across rooms for the run.</div>`;
+    } else if (ent.type === 'stoneblock') {
+      html += `<div class="insp-note"><strong>Pushable Stone Block</strong>. In Play Test walk into it to push it one tile at a time when the destination tile is free. It blocks the hero, enemies and shots like a solid block. Push it onto a matching coloured <strong>Pressure Plate</strong> to open drawbridges and gates; block positions stay put across rooms for the run and reset on a new Play Test.</div>`;
+    } else if (ent.type === 'plate') {
+      html += `<label class="field"><span>Plate colour channel</span><select id="entPlateColor">${D.KEY_ORDER.map((k) => `<option value="${k}" ${k === ent.kind ? 'selected' : ''}>${esc(D.KEYS[k].name.replace(/ Key$/, ''))}</option>`).join('')}</select></label>`;
+      html += `<div class="insp-note">A coloured <strong>Pressure Plate</strong>. It opens every matching coloured <strong>Drawbridge</strong> block while a <strong>Stone Block</strong> rests on it, and closes them when the block is pushed off. Plate states persist across rooms for the run and reset on a new Play Test.</div>`;
+    } else if (ent.type === 'chest') {
+      const rw = D.CHEST_REWARDS.indexOf(ent.reward) >= 0 ? ent.reward : 'rupees';
+      html += `<label class="field"><span>Chest reward</span><select id="entChestReward">${D.CHEST_REWARDS.map((r) => `<option value="${r}" ${r === rw ? 'selected' : ''}>${esc(chestRewardLabel(r))}</option>`).join('')}</select></label>`;
+      html += `<div class="insp-note">A <strong>Treasure Chest</strong>. In Play Test face it and press the sword/talk action to open it with an animation and sound, claiming its reward. Open chests stay open across rooms for the run and reset on a new Play Test.</div>`;
+    } else if (ent.type === 'warp') {
+      const dest = ent.dest && App.project.sections[ent.dest] ? ent.dest : '';
+      html += `<label class="field"><span>Destination area</span><select id="entWarpDest"><option value="" ${dest === '' ? 'selected' : ''}>— Choose an area —</option>${sectionOptions(dest)}</select></label>`;
+      html += `<div class="insp-note">A <strong>Warp Stairs</strong> stairway. In Play Test, stepping onto it plays a warp sound, fades out and moves the hero to a free walkable tile near the centre of the chosen area. Warps update visited areas, respect defeated bosses and arena seals, and have a short cooldown so the hero cannot warp straight back.</div>`;
     } else if (ent.type === 'heartpiece') {
       html += `<div class="insp-note">Collectible <strong>Heart Piece</strong>. Collect four of them in Play Test to combine them into a <strong>Heart Container</strong>, permanently adding one extra heart to the hero's maximum health for the run. Collected pieces stay collected across rooms and reset on a new Play Test.</div>`;
     } else if (ent.type === 'enemy') {
@@ -548,7 +632,20 @@
       $('entKeyKind').addEventListener('change', (e) => { ent.kind = e.target.value; markDirty(); renderInspector(); drawEditorCanvas(); });
     } else if (ent.type === 'switch') {
       $('entSwitchColor').addEventListener('change', (e) => { ent.kind = e.target.value; markDirty(); renderInspector(); drawEditorCanvas(); });
-    } else if (ent.type === 'fireball' || ent.type === 'potion' || ent.type === 'wateringcan' || ent.type === 'spring' || ent.type === 'sapling' || ent.type === 'bow' || ent.type === 'boomerang' || ent.type === 'axe' || ent.type === 'pickaxe' || ent.type === 'bomb' || ent.type === 'heartpiece') {
+    } else if (ent.type === 'plate') {
+      $('entPlateColor').addEventListener('change', (e) => { ent.kind = e.target.value; markDirty(); renderInspector(); drawEditorCanvas(); });
+    } else if (ent.type === 'chest') {
+      $('entChestReward').addEventListener('change', (e) => {
+        ent.reward = D.CHEST_REWARDS.indexOf(e.target.value) >= 0 ? e.target.value : 'rupees';
+        markDirty(); renderInspector(); drawEditorCanvas();
+      });
+    } else if (ent.type === 'warp') {
+      $('entWarpDest').addEventListener('change', (e) => {
+        const v = e.target.value;
+        ent.dest = App.project.sections[v] ? v : '';
+        markDirty(); renderInspector(); drawEditorCanvas(); syncListLabel();
+      });
+    } else if (ent.type === 'fireball' || ent.type === 'potion' || ent.type === 'lantern' || ent.type === 'bosskey' || ent.type === 'stoneblock' || ent.type === 'wateringcan' || ent.type === 'spring' || ent.type === 'sapling' || ent.type === 'bow' || ent.type === 'boomerang' || ent.type === 'axe' || ent.type === 'pickaxe' || ent.type === 'bomb' || ent.type === 'heartpiece') {
       /* Object has no editable fields; behaviour is described above. */
     } else if (ent.type === 'enemy') {
       $('entKind').addEventListener('change', (e) => {
@@ -629,9 +726,13 @@
       else if (e.type === 'key') img = Sp.getFrame('key:' + e.kind, frame % 2);
       else if (e.type === 'rupee') img = Sp.getFrame('rupee:' + e.kind, frame % 2);
       else if (e.type === 'shop') img = Sp.getFrame('shop', frame % 2);
-      else if (e.type === 'fireball' || e.type === 'potion') img = Sp.getFrame(e.type, frame % 2);
+      else if (e.type === 'fireball' || e.type === 'potion' || e.type === 'lantern' || e.type === 'bosskey') img = Sp.getFrame(e.type, frame % 2);
       else if (e.type === 'wateringcan' || e.type === 'spring' || e.type === 'sapling' || e.type === 'bow' || e.type === 'boomerang' || e.type === 'axe' || e.type === 'pickaxe' || e.type === 'bomb') img = Sp.getFrame(e.type, frame % 4);
       else if (e.type === 'switch') img = Sp.getFrame('switch:' + e.kind, 0);
+      else if (e.type === 'stoneblock') img = Sp.getFrame('stoneblock', 0);
+      else if (e.type === 'plate') img = Sp.getFrame('plate:' + (D.KEYS[e.kind] ? e.kind : 'red'), 0);
+      else if (e.type === 'chest') img = Sp.getFrame('chest', frame % 2);
+      else if (e.type === 'warp') img = Sp.getFrame('warp', frame % 2);
       else if (e.type === 'heartpiece') img = Sp.getFrame('heartpiece', frame % 2);
       else img = Sp.getFrame(e.kind, frame, { scale: 1 });
     } catch (err) { return; }
@@ -778,6 +879,8 @@
     let ent;
     if (type === 'key') {
       ent = { id: uid('e'), type: 'key', x: c, y: r, kind: 'red' };
+    } else if (type === 'bosskey') {
+      ent = { id: uid('e'), type: 'bosskey', x: c, y: r };
     } else if (type === 'rupee') {
       ent = { id: uid('e'), type: 'rupee', x: c, y: r, kind: 'green' };
     } else if (type === 'shop') {
@@ -788,6 +891,8 @@
       ent = { id: uid('e'), type: 'fireball', x: c, y: r };
     } else if (type === 'potion') {
       ent = { id: uid('e'), type: 'potion', x: c, y: r };
+    } else if (type === 'lantern') {
+      ent = { id: uid('e'), type: 'lantern', x: c, y: r };
     } else if (type === 'wateringcan') {
       ent = { id: uid('e'), type: 'wateringcan', x: c, y: r };
     } else if (type === 'spring') {
@@ -806,6 +911,16 @@
       ent = { id: uid('e'), type: 'bomb', x: c, y: r };
     } else if (type === 'switch') {
       ent = { id: uid('e'), type: 'switch', x: c, y: r, kind: 'red' };
+    } else if (type === 'stoneblock') {
+      ent = { id: uid('e'), type: 'stoneblock', x: c, y: r };
+    } else if (type === 'plate') {
+      ent = { id: uid('e'), type: 'plate', x: c, y: r, kind: 'red' };
+    } else if (type === 'chest') {
+      ent = { id: uid('e'), type: 'chest', x: c, y: r, reward: 'rupees' };
+    } else if (type === 'warp') {
+      const keys = Object.keys(App.project.sections);
+      const dest = keys.find((k) => k !== App.currentSection) || App.currentSection || '';
+      ent = { id: uid('e'), type: 'warp', x: c, y: r, dest };
     } else if (type === 'heartpiece') {
       ent = { id: uid('e'), type: 'heartpiece', x: c, y: r };
     } else if (type === 'npc') {
@@ -966,7 +1081,10 @@
         name: 'Area ' + D.coordLabel(cx, cy),
         music: tuneId,
         tiles: D.blankTiles('grass'),
-        entities: []
+        entities: [],
+        sealArena: true,
+        dark: false,
+        weather: 'none'
       };
       App.currentSection = key;
       App.selectedEntityId = null;

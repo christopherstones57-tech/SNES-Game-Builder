@@ -1,4 +1,4 @@
-/* SNES Game Builder — built-in block library (79 blocks) + 32 custom block slots.
+/* SNES Game Builder — built-in block library (81 blocks) + 32 custom block slots.
    Every block is a 16x16 pixel tile rendered procedurally onto tiny canvases and cached. */
 (function () {
   'use strict';
@@ -215,6 +215,22 @@
       WR(g, '#5aaed8', (i * 5 + 3) % 16, i * 3 + 2, 4, 1);
     }
     WR(g, '#e8fbff', 10, 2, 2, 1); WR(g, '#4a9ac4', 3, 11, 1, 3);
+  });
+  reg('slick_ice', 'Slick Ice', 'ground', { animated: true }, (g, f) => {
+    // glassy blue ice slab with frosted edges and animated glints
+    R(g, '#63bfe4', 0, 0, 16, 16);
+    R(g, '#8bd9f3', 0, 0, 16, 1); R(g, '#d4f6ff', 0, 0, 10, 1); R(g, '#3e96bf', 0, 15, 16, 1);
+    R(g, '#4ba6cd', 15, 1, 1, 14); R(g, '#b3ecfb', 0, 1, 1, 12);
+    R(g, '#7cd1ee', 2, 3, 2, 1); R(g, '#a8e9fa', 4, 4, 2, 1); R(g, '#d8f8ff', 6, 5, 1, 1);
+    R(g, '#77cdea', 8, 9, 3, 1); R(g, '#9fe4f7', 11, 10, 2, 1);
+    R(g, '#c4f2ff', 2, 13, 4, 1); R(g, '#c4f2ff', 11, 2, 3, 1);
+    R(g, '#3e8fb8', 5, 8, 1, 2); R(g, '#3e8fb8', 6, 10, 2, 1);
+    const glints = [[3, 5], [12, 4], [9, 11], [4, 10]];
+    const gp = glints[((f | 0) % 4 + 4) % 4];
+    R(g, '#ffffff', gp[0], gp[1], 1, 3); R(g, '#ffffff', gp[0] - 1, gp[1] + 1, 3, 1);
+    R(g, '#e8fdff', gp[0], gp[1] + 1, 1, 1);
+    const gp2 = glints[((f | 0) + 2) % 4];
+    R(g, '#d8f8ff', gp2[0], gp2[1], 1, 2); R(g, '#d8f8ff', gp2[0] - 1, gp2[1], 1, 1);
   });
   reg('moss_stone', 'Mossy Stone', 'ground', {}, (g) => {
     R(g, '#474a57', 0, 0, 16, 16);
@@ -448,13 +464,37 @@
     const name = color.charAt(0).toUpperCase() + color.slice(1) + ' Locked Door';
     reg('door_' + color, name, 'structure', { solid: true, keyColor: color }, (g) => drawColoredDoor(g, color, false));
   });
+  function drawBossDoor(g, open) {
+    R(g, '#120e1c', 0, 0, 16, 16);
+    if (!open) {
+      R(g, '#3a2a12', 1, 1, 14, 14);
+      R(g, '#c99a2e', 1, 1, 14, 1); R(g, '#c99a2e', 1, 14, 14, 1); R(g, '#c99a2e', 1, 1, 1, 14); R(g, '#c99a2e', 14, 1, 1, 14);
+      R(g, '#ffe27a', 2, 2, 12, 1); R(g, '#8a6512', 2, 12, 12, 1);
+      R(g, '#241f38', 2, 3, 12, 10);
+      R(g, '#3a3558', 3, 4, 10, 2); R(g, '#1a162b', 3, 9, 10, 3);
+      R(g, '#7a8298', 4, 4, 1, 8); R(g, '#7a8298', 11, 4, 1, 8);
+      R(g, '#ffcf4a', 5, 5, 1, 6); R(g, '#ffcf4a', 10, 5, 1, 6);
+      R(g, '#1a0f1e', 6, 6, 4, 4); R(g, '#c53b45', 7, 7, 2, 2); R(g, '#ff8a9a', 7, 7, 1, 1); R(g, '#ffcf4a', 8, 8, 1, 1);
+      R(g, '#ffcf4a', 6, 10, 4, 1);
+    } else {
+      R(g, '#3a2a12', 1, 1, 14, 14);
+      R(g, '#ffcf4a', 1, 1, 14, 1); R(g, '#ffcf4a', 1, 14, 14, 1); R(g, '#ffcf4a', 1, 1, 2, 14); R(g, '#ffcf4a', 13, 1, 2, 14);
+      R(g, '#0b0816', 3, 2, 10, 12);
+      R(g, '#16112b', 4, 3, 8, 11);
+      R(g, '#241c44', 5, 5, 6, 9); R(g, '#312759', 6, 8, 4, 6);
+      R(g, '#9a7a2e', 3, 3, 1, 11); R(g, '#ffe27a', 12, 4, 1, 2);
+      R(g, '#ffcf4a', 7, 4, 2, 1); R(g, '#ffcf4a', 11, 9, 1, 1);
+    }
+  }
+  reg('door_boss', 'Boss Door', 'structure', { solid: true, keyColor: 'boss' }, (g) => drawBossDoor(g, false));
   const openDoorCache = new Map();
   function getOpenDoorImage(color) {
     let c = openDoorCache.get(color);
     if (!c) {
       c = document.createElement('canvas'); c.width = 16; c.height = 16;
       const g = c.getContext('2d'); g.imageSmoothingEnabled = false;
-      drawColoredDoor(g, color, true);
+      if (color === 'boss') drawBossDoor(g, true);
+      else drawColoredDoor(g, color, true);
       openDoorCache.set(color, c);
     }
     return c;

@@ -236,10 +236,12 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .entity-type.bat { background: #2f1d4e; color: #d9c4ff; }
 .entity-type.knight { background: #39465c; color: #d8e1f0; }
 .entity-type.key { background: #5a4712; color: #ffe89b; }
+.entity-type.bosskey { background: #4a2a0a; color: #ffe680; }
 .entity-type.rupee { background: #174a2c; color: #b8ffd0; }
 .entity-type.shop { background: #4a2f16; color: #ffd9a0; }
 .entity-type.fireball { background: #5a2410; color: #ffd0a0; }
 .entity-type.potion { background: #143a5c; color: #b8e8ff; }
+.entity-type.lantern { background: #4a3a12; color: #ffe9a8; }
 .entity-type.wateringcan { background: #1d4a42; color: #bdf5e8; }
 .entity-type.spring { background: #193e6b; color: #bfe1ff; }
 .entity-type.sapling { background: #24451d; color: #c7f5a8; }
@@ -249,6 +251,10 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .entity-type.pickaxe { background: #3b3f55; color: #cfe0ff; }
 .entity-type.bomb { background: #3a2a12; color: #ffe2b0; }
 .entity-type.switch { background: #3d2f5e; color: #e3ccff; }
+.entity-type.stoneblock { background: #3a4052; color: #dfe4f2; }
+.entity-type.plate { background: #4a3a1e; color: #ffe9b8; }
+.entity-type.chest { background: #4a2f16; color: #ffd9a0; }
+.entity-type.warp { background: #1e3a5c; color: #bfe8ff; }
 .entity-type.heartpiece { background: #5a1c32; color: #ffc6d6; }
 .warn-box { font-size: 11.5px; line-height: 1.45; padding: 8px 10px; border-radius: 8px; background: #3c1728; border: 1px solid #7a2d4b; color: #ffd7e1; margin: 8px 0; }
 
