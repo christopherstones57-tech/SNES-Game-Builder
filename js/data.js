@@ -160,25 +160,19 @@
       track('triangle', 0.72, 'C3 . . . . . G2 . . . C3 . . . . . | A2 . . . . . E2 . . . F2 . . . G2 .', 32),
       track('noise', 0.32, 'H . . . H . . . H . . . H . . . | H . . . H . . . H . . . K . . .', 32)
     ));
-    // 3. Dungeon Depths — 32 steps
-    t.push(tune('dungeon', 'Dungeon Depths', 108, 32,
-      track('pulse', 0.62, 'A4 . C5 . E5 . D5 . C5 . B4 . A4 . . . | A4 . C5 . E5 . G5 . F5 . E5 . D5 . . .', 32),
-      track('triangle', 0.8, 'A2 . . . A2 . . . A2 . . . E2 . . . | F2 . . . F2 . . . E2 . . . E2 . . .', 32),
-      track('noise', 0.45, 'K . . H K . . H S . . H K . . H | K . . H K . . H S . . H K . S .', 32)
-    ));
-    // 4. Boss Battle — 32 steps
+    // 3. Boss Battle — 32 steps
     t.push(tune('boss', 'Boss Battle', 156, 32,
       track('square', 0.68, 'E5 . E5 . G5 . E5 . B5 . A5 . G5 . F#5 . | E5 . E5 . G5 . B5 . C6 . B5 . A5 . G5 .', 32),
       track('sawtooth', 0.62, 'E2 E2 . E2 E2 E2 . E2 E2 E2 . E2 D2 D2 . D2 | E2 E2 . E2 E2 E2 . E2 C2 C2 . C2 D2 D2 . D2', 32),
       track('noise', 0.6, 'K . H K S . H . K . H K S . H . | K . H K S . H . K K H K S . S S', 32)
     ));
-    // 5. Ember Ridge — 32 steps
+    // 4. Ember Ridge — 32 steps
     t.push(tune('ember', 'Ember Ridge', 144, 32,
       track('pulse', 0.66, 'D5 . F5 . A5 . G5 . F5 . E5 . D5 . C5 . | D5 . F5 . A5 . C6 . A#5 . A5 . G5 . F5 .', 32),
       track('sawtooth', 0.58, 'D2 D2 . D2 D2 D2 . D2 D2 D2 . D2 C2 C2 . C2 | D2 D2 . D2 D2 D2 . D2 A#2 A#2 . A#2 C3 C3 . C3', 32),
       track('noise', 0.55, 'K . H . S . H K K . H . S . H . | K . H . S . H K K K H . S . S .', 32)
     ));
-    // 6. Victory Fanfare — 16 steps
+    // 5. Victory Fanfare — 16 steps
     t.push(tune('victory', 'Victory Fanfare', 150, 16,
       track('pulse', 0.8, 'C5 . E5 . G5 . C6 . . . G5 . C6 . . .', 16),
       track('triangle', 0.82, 'C3 . . . C3 . . . G2 . . . C3 . . .', 16),
@@ -436,7 +430,7 @@
   }
 
   function normTune(raw, fallbackId) {
-    const steps = raw.steps === 16 ? 16 : 32;
+    const steps = [16, 32, 64, 128].indexOf(+raw.steps) >= 0 ? +raw.steps : 32;
     const t = {
       id: String(raw.id || fallbackId || ('tune_' + Math.random().toString(36).slice(2, 8))),
       name: String(raw.name || 'Untitled Tune').slice(0, 32),
@@ -502,6 +496,7 @@
     if (Array.isArray(raw.tunes) && raw.tunes.length) {
       raw.tunes.forEach((rt, i) => {
         if (!rt || typeof rt !== 'object') return;
+        if (out.tunes.length >= 5) return;
         const t = normTune(rt, defTunes[i] ? defTunes[i].id : 'tune_' + i);
         let id = t.id;
         while (usedIds.has(id)) id += '_' + i;

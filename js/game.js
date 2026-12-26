@@ -36,8 +36,8 @@
     endingPadPrev: { up: false, down: false }, _celebrationToasted: false,
     miniMapMode: 1, miniMapCache: new Map(),
     keyHeld: new Set(), touchHeld: new Set(), touchDir: { x: 0, y: 0 },
-    pad: { connected: false, id: '', x: 0, y: 0, shield: false, sword: false, fire: false, item: false, prevSlot: false, nextSlot: false, map: false, journal: false, back: false, prevSword: false, prevFire: false, prevItem: false, prevPrevSlot: false, prevNextSlot: false, prevMap: false, prevJournal: false, prevBack: false },
-    input: { attackQueued: false, mapQueued: false, cancelQueued: false, fireQueued: false, itemQueued: false, slotQueued: null, cycleQueued: 0, journalQueued: false },
+    pad: { connected: false, id: '', x: 0, y: 0, shield: false, sword: false, fire: false, item: false, prevSlot: false, nextSlot: false, map: false, miniMap: false, journal: false, back: false, prevSword: false, prevFire: false, prevItem: false, prevPrevSlot: false, prevNextSlot: false, prevMap: false, prevMiniMap: false, prevJournal: false, prevBack: false },
+    input: { attackQueued: false, mapQueued: false, miniMapQueued: false, cancelQueued: false, fireQueued: false, itemQueued: false, slotQueued: null, cycleQueued: 0, journalQueued: false },
     uidCounter: 0, _msgCallbacks: null, _bound: false, _dpadPointer: null, _btnPressed: new Set(), _suppressSave: false
   };
   const Game = SGB.Game = { open, close, _state: G };
@@ -867,11 +867,6 @@
     if (!ch || ch.opened) return false;
     const p = G.player;
     const rw = D.CHEST_REWARDS.indexOf(ch.reward) >= 0 ? ch.reward : 'rupees';
-    const itemRewards = ['wateringcan', 'bow', 'boomerang', 'axe', 'pickaxe', 'bomb'];
-    if (itemRewards.indexOf(rw) >= 0 && !G.inventory.some((v) => !v)) {
-      inventoryFullNotice(chestItemName(rw));
-      return false;
-    }
     const cx = ch.x + 8, cy = ch.y + 8;
     ch.opened = true;
     ch.openAt = G.time;
@@ -895,7 +890,7 @@
       if (SGB.App && SGB.App.toast) SGB.App.toast('Treasure chest — mana refilled!', 1600);
     } else {
       const item = rw === 'wateringcan' ? { kind: 'wateringcan', full: false } : { kind: rw };
-      const slot = addInventoryItem(item, chestItemName(rw));
+      const slot = addInventoryItem(item, chestItemName(rw), { x: ch.x, y: ch.y });
       if (slot < 0) {
         ch.opened = false;
         G.openedChests.delete(G.sectionKey + '|' + ch.id);
@@ -1476,15 +1471,37 @@
     sfx('locked');
     if (SGB.App && SGB.App.toast) SGB.App.toast('Inventory full — no empty slot for ' + name, 1700);
   }
-  function addInventoryItem(item, noticeName) {
+  function addInventoryItem(item, noticeName, dropAt) {
     const slot = G.inventory.findIndex((v) => !v);
-    if (slot < 0) {
+    if (slot >= 0) {
+      G.inventory[slot] = item;
+      renderInventoryHud();
+      return slot;
+    }
+    if (!dropAt) {
       inventoryFullNotice(noticeName || 'that item');
       return -1;
     }
-    G.inventory[slot] = item;
+    const dropped = G.inventory.shift();
+    G.inventory.push(item);
+    if (dropped) {
+      const droppedItem = dropped.kind === 'wateringcan'
+        ? { kind: 'wateringcan', full: !!dropped.full }
+        : { kind: dropped.kind };
+      G.itemPickups.push({
+        id: 'drop_' + (G.uidCounter++),
+        type: droppedItem.kind,
+        droppedItem,
+        x: clamp(Math.round(dropAt.x), 0, W - 16),
+        y: clamp(Math.round(dropAt.y), 0, PH - 16),
+        phase: Math.random() * 6,
+        lock: true,
+        taken: false
+      });
+      if (SGB.App && SGB.App.toast) SGB.App.toast('Inventory full — dropped ' + itemDisplayName(droppedItem) + ' here', 1700);
+    }
     renderInventoryHud();
-    return slot;
+    return D.INV_SLOTS - 1;
   }
   function selectInvSlot(i) {
     const n = D.INV_SLOTS;
@@ -1806,21 +1823,30 @@
   }
   function updateItemPickups(dt, k) {
     const p = G.player;
-    for (const ip of G.itemPickups) {
+    for (let i = 0; i < G.itemPickups.length; i++) {
+      const ip = G.itemPickups[i];
       if (ip.taken) continue;
       const cx = ip.x + 8, cy = ip.y + 8;
-      if (Math.abs(cx - (p.x + 8)) < 13 && Math.abs(cy - (p.y + 9)) < 14) {
-        const item = ip.type === 'wateringcan' ? { kind: 'wateringcan', full: false } : { kind: ip.type };
-        const label = ip.type === 'bow' ? 'the Bow & Arrow' : ip.type === 'boomerang' ? 'the Boomerang' : ip.type === 'axe' ? 'the Axe' : ip.type === 'pickaxe' ? 'the Pickaxe' : ip.type === 'bomb' ? 'the Bomb' : 'the Watering Can';
-        const slot = addInventoryItem(item, label);
-        if (slot < 0) continue;
-        ip.taken = true;
+      const near = Math.abs(cx - (p.x + 8)) < 13 && Math.abs(cy - (p.y + 9)) < 14;
+      if (ip.lock) {
+        if (!near) ip.lock = false;
+        continue;
+      }
+      if (!near) continue;
+      const item = ip.droppedItem
+        ? (ip.droppedItem.kind === 'wateringcan' ? { kind: 'wateringcan', full: !!ip.droppedItem.full } : { kind: ip.droppedItem.kind })
+        : (ip.type === 'wateringcan' ? { kind: 'wateringcan', full: false } : { kind: ip.type });
+      const label = itemDisplayName(item);
+      const slot = addInventoryItem(item, label, { x: ip.x, y: ip.y });
+      if (slot < 0) continue;
+      ip.taken = true;
+      if (!ip.droppedItem) {
         G.takenItems.add(G.sectionKey + '|' + ip.id);
         if (G.foundItems) G.foundItems.add(ip.type);
-        sfx('pickup');
-        spark(cx, cy, ['#9ae8ff', '#cfe4f7', '#ffffff'], 9);
         saveRunProgress(true);
       }
+      sfx('pickup');
+      spark(cx, cy, ['#9ae8ff', '#cfe4f7', '#ffffff'], 9);
     }
     G.itemPickups = G.itemPickups.filter((ip) => !ip.taken);
   }
@@ -1830,7 +1856,7 @@
       if (!sap.grown || sap.harvested) continue;
       const cx = sap.x + 8, cy = sap.y + 7;
       if (Math.abs(cx - (p.x + 8)) < 12 && Math.abs(cy - (p.y + 9)) < 13) {
-        const slot = addInventoryItem({ kind: 'apple' }, 'the Apple');
+        const slot = addInventoryItem({ kind: 'apple' }, 'the Apple', { x: sap.x, y: sap.y });
         if (slot < 0) continue;
         sap.harvested = true;
         G.harvestedApples.add(G.sectionKey + '|' + sap.id);
@@ -1927,7 +1953,7 @@
       if (G.hasFireball) out.push({ badge: 'Spell', title: 'Magic Fireball', sub: `Mana ${G.mana} / ${D.MANA_MAX}`, body: 'Fires a damaging fireball in the facing direction. Each shot uses one mana charge; potions and fireball pickups refill the bar.', meta: 'Cast with F / gamepad Y / FIRE button.' });
       if (G.hasLantern) out.push({ badge: 'Item', title: 'Lantern', sub: 'Widened light radius', body: 'A lantern found in the dark. It widens the soft pool of light around the hero in dark rooms for the rest of the run.', meta: 'Collected for this adventure.' });
       if (G.hasBossKey) out.push({ badge: 'Key', title: 'Boss Key', sub: 'Opens Boss Doors', body: 'An ornate Boss Key. Carrying it opens matching Boss Door blocks for the rest of the run.', meta: 'Kept on the HUD keyring.' });
-      if (G.hasMapCharm) out.push({ badge: 'Charm', title: 'Map Charm', sub: 'All areas revealed', body: 'A charm bought from a village shop. Every built area is marked on the world map for the rest of the run.', meta: 'Open the world map with M / TAB / gamepad START.' });
+      if (G.hasMapCharm) out.push({ badge: 'Charm', title: 'Map Charm', sub: 'All areas revealed', body: 'A charm bought from a village shop. Every built area is marked on the world map for the rest of the run.', meta: 'Open the world map with M / TAB / gamepad LB or START.' });
       D.KEY_ORDER.forEach((c) => {
         if (!kf[c]) return;
         const info = kf[c];
@@ -2069,7 +2095,7 @@
     G.player.shield = false; G.player.moving = false;
     G.keyHeld.clear(); G.touchHeld.clear(); setTouchDirs(0, 0);
     G.input.attackQueued = false; G.input.mapQueued = false; G.input.cancelQueued = false; G.input.fireQueued = false;
-    G.input.itemQueued = false; G.input.slotQueued = null; G.input.cycleQueued = 0; G.input.journalQueued = false;
+    G.input.itemQueued = false; G.input.slotQueued = null; G.input.cycleQueued = 0; G.input.journalQueued = false; G.input.miniMapQueued = false;
     resetShopPad();
     bindShopDom();
     const el = $('gameShop');
@@ -2085,7 +2111,7 @@
     if (el) { el.classList.add('hidden'); el.setAttribute('aria-hidden', 'true'); }
     G.keyHeld.clear(); G.touchHeld.clear(); setTouchDirs(0, 0);
     G.input.attackQueued = false; G.input.mapQueued = false; G.input.cancelQueued = false; G.input.fireQueued = false;
-    G.input.itemQueued = false; G.input.slotQueued = null; G.input.cycleQueued = 0; G.input.journalQueued = false;
+    G.input.itemQueued = false; G.input.slotQueued = null; G.input.cycleQueued = 0; G.input.journalQueued = false; G.input.miniMapQueued = false;
     resetShopPad();
     sfx('menu');
     updateTalkPromptDom();
@@ -2292,6 +2318,10 @@
         G.mapOpen = !G.mapOpen;
         sfx(G.mapOpen ? 'map_open' : 'menu');
       }
+    }
+    if (G.input.miniMapQueued) {
+      G.input.miniMapQueued = false;
+      if (!G.dialogue && !G.dead && !G.msgOpen) cycleMiniMapMode();
     }
     if (G.input.cancelQueued) {
       G.input.cancelQueued = false;
@@ -3926,7 +3956,7 @@
     G.takenItems = new Set(); G.grownTrees = new Set(); G.harvestedApples = new Set(); G.invFullMsgAt = -10; G.itemDeniedAt = -10;
     G.player = newPlayer();
     G.input.attackQueued = false; G.input.mapQueued = false; G.input.cancelQueued = false; G.input.fireQueued = false;
-    G.input.itemQueued = false; G.input.slotQueued = null; G.input.cycleQueued = 0; G.input.journalQueued = false;
+    G.input.itemQueued = false; G.input.slotQueued = null; G.input.cycleQueued = 0; G.input.journalQueued = false; G.input.miniMapQueued = false;
     G.keyHeld.clear(); G.touchHeld.clear(); G.touchDir = { x: 0, y: 0 }; resetDpadVisual();
     resetPadRuntime(false);
     syncFireButton();
@@ -4069,7 +4099,7 @@
     hideOverlayMsg(); hideDialogueDom(); hideJournalDom(); hideShopDom();
     G.mapOpen = false; G.dialogue = null; G.msgOpen = false; G.shopOpen = false;
     G.input.attackQueued = false; G.input.mapQueued = false; G.input.cancelQueued = false; G.input.fireQueued = false;
-    G.input.itemQueued = false; G.input.slotQueued = null; G.input.cycleQueued = 0; G.input.journalQueued = false;
+    G.input.itemQueued = false; G.input.slotQueued = null; G.input.cycleQueued = 0; G.input.journalQueued = false; G.input.miniMapQueued = false;
     G.keyHeld.clear(); G.touchHeld.clear(); setTouchDirs(0, 0); resetDpadVisual();
     const padHeld = { sword: G.pad.sword, fire: G.pad.fire, item: G.pad.item, map: G.pad.map, back: G.pad.back };
     resetPadRuntime(false);
@@ -4177,7 +4207,7 @@
     G.player.shield = false; G.player.moving = false; G.player.attackTimer = 0; G.player.attackCooldown = 0;
     G.keyHeld.clear(); G.touchHeld.clear(); setTouchDirs(0, 0); resetDpadVisual();
     G.input.attackQueued = false; G.input.mapQueued = false; G.input.cancelQueued = false; G.input.fireQueued = false;
-    G.input.itemQueued = false; G.input.slotQueued = null; G.input.cycleQueued = 0; G.input.journalQueued = false;
+    G.input.itemQueued = false; G.input.slotQueued = null; G.input.cycleQueued = 0; G.input.journalQueued = false; G.input.miniMapQueued = false;
     hideOverlayMsg(); hideDialogueDom(); hideJournalDom(); hideShopDom();
     updateTalkPromptDom();
     const victory = G.project.tunes.find((t) => t.id === 'victory') || G.project.tunes.find((t) => /victor|fanfare/i.test(t.name));
@@ -4201,7 +4231,7 @@
     hideShopDom();
     G.keyHeld.clear(); G.touchHeld.clear(); setTouchDirs(0, 0); resetDpadVisual();
     G.input.attackQueued = false; G.input.mapQueued = false; G.input.cancelQueued = false; G.input.fireQueued = false;
-    G.input.itemQueued = false; G.input.slotQueued = null; G.input.cycleQueued = 0; G.input.journalQueued = false;
+    G.input.itemQueued = false; G.input.slotQueued = null; G.input.cycleQueued = 0; G.input.journalQueued = false; G.input.miniMapQueued = false;
     const root = $('gameEnding');
     if (!root) return;
     const titleEl = $('endingTitle');
@@ -4486,8 +4516,8 @@
   }
   function resetPadRuntime(clearConnection) {
     const p = G.pad;
-    p.x = 0; p.y = 0; p.shield = false; p.sword = false; p.fire = false; p.item = false; p.prevSlot = false; p.nextSlot = false; p.map = false; p.journal = false; p.back = false;
-    p.prevSword = false; p.prevFire = false; p.prevItem = false; p.prevPrevSlot = false; p.prevNextSlot = false; p.prevMap = false; p.prevJournal = false; p.prevBack = false;
+    p.x = 0; p.y = 0; p.shield = false; p.sword = false; p.fire = false; p.item = false; p.prevSlot = false; p.nextSlot = false; p.map = false; p.miniMap = false; p.journal = false; p.back = false;
+    p.prevSword = false; p.prevFire = false; p.prevItem = false; p.prevPrevSlot = false; p.prevNextSlot = false; p.prevMap = false; p.prevMiniMap = false; p.prevJournal = false; p.prevBack = false;
     if (clearConnection) { p.connected = false; p.id = ''; updatePadStatus(null); }
   }
   function pollGamepads() {
@@ -4505,8 +4535,8 @@
     } catch (err) { pad = null; }
     if (!pad) {
       if (p.connected) {
-        p.connected = false; p.id = ''; p.x = 0; p.y = 0; p.shield = false; p.sword = p.fire = p.item = p.prevSlot = p.nextSlot = p.map = p.journal = p.back = false;
-        p.prevSword = p.prevFire = p.prevItem = p.prevPrevSlot = p.prevNextSlot = p.prevMap = p.prevJournal = p.prevBack = false;
+        p.connected = false; p.id = ''; p.x = 0; p.y = 0; p.shield = false; p.sword = p.fire = p.item = p.prevSlot = p.nextSlot = p.map = p.miniMap = p.journal = p.back = false;
+        p.prevSword = p.prevFire = p.prevItem = p.prevPrevSlot = p.prevNextSlot = p.prevMap = p.prevMiniMap = p.prevJournal = p.prevBack = false;
         updatePadStatus(null);
         if (SGB.App && SGB.App.toast) SGB.App.toast('🎮 Gamepad disconnected', 1800);
       }
@@ -4520,7 +4550,7 @@
     if (!p.connected || p.id !== newId) {
       p.connected = true; p.id = newId;
       updatePadStatus(pad);
-      if (SGB.App && SGB.App.toast) SGB.App.toast('🎮 Gamepad connected: ' + shortPadName(newId) + ' — A sword/talk · B shield · X item · LB/RB slots · Y fireball · Start map · Select journal', 3800);
+      if (SGB.App && SGB.App.toast) SGB.App.toast('🎮 Gamepad connected: ' + shortPadName(newId) + ' — A sword/talk · B shield · X item · Y fireball · LB world map · RB mini-map · LT/RT slots · Start map · Select journal', 3800);
     }
     // Movement: left analog stick (with dead zone) or d-pad.
     let ax = 0, ay = 0;
@@ -4537,26 +4567,28 @@
     if (Math.abs(ax) < 0.02) ax = 0;
     if (Math.abs(ay) < 0.02) ay = 0;
     p.x = ax; p.y = ay;
-    // Standard mapping: A(0) sword/talk, B(1)/triggers shield, X(2) use item, LB(4)/RB(5) cycle slots, Y(3) fireball, Start(9) map, Select/Back(8) journal.
+    // Standard mapping: A(0) sword/talk, B(1) shield, X(2) use item, Y(3) fireball, LB(4) world map, RB(5) mini-map, LT(6)/RT(7) cycle slots, Start(9) map, Select/Back(8) journal.
     const sword = btn(0);
-    const shield = btn(1) || btn(6) || btn(7);
+    const shield = btn(1);
     const fire = btn(3);
     const item = btn(2);
-    const prevSlotBtn = btn(4);
-    const nextSlotBtn = btn(5);
-    const map = btn(9);
+    const prevSlotBtn = btn(6);
+    const nextSlotBtn = btn(7);
+    const map = btn(9) || btn(4);
+    const miniMapBtn = btn(5);
     const journalBtn = btn(8);
     const back = btn(1);
-    p.shield = shield; p.sword = sword; p.fire = fire; p.item = item; p.prevSlot = prevSlotBtn; p.nextSlot = nextSlotBtn; p.map = map; p.journal = journalBtn; p.back = back;
+    p.shield = shield; p.sword = sword; p.fire = fire; p.item = item; p.prevSlot = prevSlotBtn; p.nextSlot = nextSlotBtn; p.map = map; p.miniMap = miniMapBtn; p.journal = journalBtn; p.back = back;
     const swordEdge = sword && !p.prevSword;
     const fireEdge = fire && !p.prevFire;
     const itemEdge = item && !p.prevItem;
     const prevSlotEdge = prevSlotBtn && !p.prevPrevSlot;
     const nextSlotEdge = nextSlotBtn && !p.prevNextSlot;
     const mapEdge = map && !p.prevMap;
+    const miniMapEdge = miniMapBtn && !p.prevMiniMap;
     const journalEdge = journalBtn && !p.prevJournal;
     const backEdge = back && !p.prevBack;
-    p.prevSword = sword; p.prevFire = fire; p.prevItem = item; p.prevPrevSlot = prevSlotBtn; p.prevNextSlot = nextSlotBtn; p.prevMap = map; p.prevJournal = journalBtn; p.prevBack = back;
+    p.prevSword = sword; p.prevFire = fire; p.prevItem = item; p.prevPrevSlot = prevSlotBtn; p.prevNextSlot = nextSlotBtn; p.prevMap = map; p.prevMiniMap = miniMapBtn; p.prevJournal = journalBtn; p.prevBack = back;
     // Title screen navigation: D-pad / stick to move focus, A (or Start) to choose, B to go back.
     if (G.titleOpen) {
       const titleUp = btn(12) || ay < -0.55;
@@ -4604,6 +4636,7 @@
     if (nextSlotEdge) G.input.cycleQueued = 1;
     if (backEdge && (G.mapOpen || G.dialogue || G.journalOpen)) G.input.cancelQueued = true;
     if (mapEdge) G.input.mapQueued = true;
+    if (miniMapEdge) G.input.miniMapQueued = true;
     if (journalEdge) G.input.journalQueued = true;
   }
 
@@ -5216,7 +5249,7 @@
     G._dpadPointer = null;
     G.keyHeld.clear(); G.touchHeld.clear(); setTouchDirs(0, 0); resetDpadVisual();
     G.input.attackQueued = false; G.input.mapQueued = false; G.input.cancelQueued = false; G.input.fireQueued = false;
-    G.input.itemQueued = false; G.input.slotQueued = null; G.input.cycleQueued = 0; G.input.journalQueued = false;
+    G.input.itemQueued = false; G.input.slotQueued = null; G.input.cycleQueued = 0; G.input.journalQueued = false; G.input.miniMapQueued = false;
     resetPadRuntime(true);
     resetTitlePad();
     resetEndingPad();

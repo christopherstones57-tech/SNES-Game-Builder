@@ -183,6 +183,7 @@
   Asm.prototype.sec = function () { this.emit(0x38); };
   Asm.prototype.clv = function () { this.emit(0xB8); };
   Asm.prototype.cld = function () { this.emit(0xD8); };
+  Asm.prototype.sed = function () { this.emit(0xF8); };
   Asm.prototype.sei = function () { this.emit(0x78); };
   Asm.prototype.cli = function () { this.emit(0x58); };
   Asm.prototype.lsr = function () { this.emit(0x4A); };
@@ -1474,24 +1475,6 @@
     a.label('boProjNext');
     for (let i = 0; i < 16; i++) a.inx();
     a.cpx16(0x0080); a.bne('boProjLoop');
-    // HUD hearts
-    a.stz(0x30);
-    a.label('boHeartLoop');
-    a.ldaAbs(0x30); a.cmp8(0x03); a.bcs('boDone');
-    a.ldaAbs(Z.hp); a.beq('boHeartEmpty');
-    a.cmpAbs(0x30); a.beq('boHeartEmpty'); a.bcc('boHeartEmpty');
-    a.lda8(heartFullKind); a.bra('boHeartKind');
-    a.label('boHeartEmpty');
-    a.lda8(heartEmptyKind);
-    a.label('boHeartKind');
-    a.sta(0x42);
-    a.ldaAbs(0x30); a.asl(); a.sta(0x31); a.asl(); a.asl(); a.clc(); a.adcAbs(0x31);
-    a.clc(); a.adc8(220); a.sta(0x40);
-    a.lda8(0x07); a.sta(0x41);
-    a.stz(0x43); a.stz(0x44);
-    a.jsr('drawSprite');
-    a.incAbs(0x30);
-    a.bra('boHeartLoop');
     a.label('boDone');
     a.rts();
 
@@ -1876,27 +1859,78 @@
     a.label('upkDxNeg');
     a.ldaAbsX(0x0802); a.sec(); a.sbcAbs(Z.heroX); a.sta(0x52);
     a.label('upkDxOk');
-    a.ldaAbs(0x52); a.cmp8(14); a.bcs('ueNext');
+    a.ldaAbs(0x52); a.cmp8(14); a.bcs('upkAway');
     a.ldaAbs(Z.heroY); a.cmpAbsX(0x0803); a.bcc('upkDyNeg');
     a.sec(); a.sbcAbsX(0x0803); a.sta(0x54); a.bra('upkDyOk');
     a.label('upkDyNeg');
     a.ldaAbsX(0x0803); a.sec(); a.sbcAbs(Z.heroY); a.sta(0x54);
     a.label('upkDyOk');
-    a.ldaAbs(0x54); a.cmp8(14); a.bcs('ueNext');
+    a.ldaAbs(0x54); a.cmp8(14); a.bcs('upkAway');
+    a.ldaAbsX(0x080A); a.bne('ueNext');
     a.ldaAbsX(0x0805); a.sta(0x56);
-    a.and8(0x01); a.beq('upkNoHeal');
-    a.ldaAbs(Z.hp); a.cmpAbs(Z.maxHp); a.bcs('upkNoHeal');
+    a.and8(0x01); a.beq('upkNotHeart');
+    a.ldaAbs(Z.hp); a.cmpAbs(Z.maxHp); a.bcs('upkHeartDone');
     a.incAbs(Z.hp);
-    a.label('upkNoHeal');
-    a.lda8(0x00); a.staAbsX(0x0800);
-    a.ldaAbs(0x56); a.and8(0x02); a.beq('upkPickupSfx');
-    a.lda8(sfxCmdFor('rupee')); a.jsr('playSfx');
-    a.bra('ueNext');
-    a.label('upkPickupSfx');
+    a.label('upkHeartDone');
     a.lda8(sfxCmdFor('pickup')); a.jsr('playSfx');
+    a.bra('upkRemove');
+    a.label('upkNotHeart');
+    a.ldaAbs(0x56); a.and8(0x02); a.beq('upkSpecial');
+    a.ldaAbsX(0x0809); a.jsr('addRupeeBCD');
+    a.lda8(sfxCmdFor('rupee')); a.jsr('playSfx');
+    a.bra('upkRemove');
+    a.label('upkSpecial');
+    a.ldaAbsX(0x0809); a.beq('upkGeneric');
+    a.cmp8(7); a.beq('upkFireball');
+    a.cmp8(8); a.beq('upkPotion');
+    a.cmp8(1); a.bcc('upkGeneric');
+    a.cmp8(7); a.bcs('upkGeneric');
+    a.sta(0x57);
+    a.ldy16(0);
+    a.label('upkInvScan');
+    a.ldaAbsY(0x0D04); a.beq('upkInvFree');
+    a.iny(); a.cpy16(4); a.bne('upkInvScan');
+    a.ldaAbs(0x0D04); a.sta(0x58);
+    a.ldaAbs(0x0D05); a.sta(0x0D04);
+    a.ldaAbs(0x0D06); a.sta(0x0D05);
+    a.ldaAbs(0x0D07); a.sta(0x0D06);
+    a.ldaAbs(0x57); a.sta(0x0D07);
+    a.ldaAbs(0x58); a.decA(); a.tay8(); a.ldaAbsY(0xC730); a.staAbsX(0x0801);
+    a.ldaAbs(0x58); a.staAbsX(0x0809);
+    a.lda8(0x01); a.staAbsX(0x080A);
+    a.lda8(sfxCmdFor('pickup')); a.jsr('playSfx');
+    a.bra('ueNext');
+    a.label('upkInvFree');
+    a.ldaAbs(0x57); a.staAbsY(0x0D04);
+    a.lda8(sfxCmdFor('pickup')); a.jsr('playSfx');
+    a.bra('upkRemove');
+    a.label('upkFireball');
+    a.lda8(0x01); a.sta(0x0D03);
+    a.ldaAbs(0x0D02); a.clc(); a.adc8(3); a.cmp8(7); a.bcc('upkManaOk');
+    a.lda8(6);
+    a.label('upkManaOk');
+    a.sta(0x0D02);
+    a.lda8(sfxCmdFor('mana_refill')); a.jsr('playSfx');
+    a.bra('upkRemove');
+    a.label('upkPotion');
+    a.lda8(6); a.sta(0x0D02);
+    a.lda8(sfxCmdFor('mana_refill')); a.jsr('playSfx');
+    a.bra('upkRemove');
+    a.label('upkGeneric');
+    a.lda8(sfxCmdFor('pickup')); a.jsr('playSfx');
+    a.label('upkRemove');
+    a.lda8(0x00); a.staAbsX(0x0800);
+    a.bra('ueNext');
+    a.label('upkAway');
+    a.ldaAbsX(0x080A); a.beq('ueNext');
+    a.lda8(0x00); a.staAbsX(0x080A);
     a.bra('ueNext');
     a.label('ueEnemy');
     a.ldaAbsX(0x0804); a.beq('ueNext');
+    a.ldaAbsX(0x080E); a.beq('ueEnemyAi');
+    a.jsr('knockMove');
+    a.bra('ueNext');
+    a.label('ueEnemyAi');
     // dx = heroX - ex; dy = heroY - ey
     a.ldaAbs(Z.heroX); a.sec(); a.sbcAbsX(0x0802); a.sta(0x50);
     a.ldaAbs(Z.heroY); a.sec(); a.sbcAbsX(0x0803); a.sta(0x51);
@@ -1942,6 +1976,10 @@
     a.bra('ueNext');
     a.label('ueBoss');
     a.ldaAbsX(0x0804); a.beq('ueNext');
+    a.ldaAbsX(0x080E); a.beq('ueBossAi');
+    a.jsr('knockMove');
+    a.bra('ueNext');
+    a.label('ueBossAi');
     a.ldaAbs(Z.heroX); a.cmpAbsX(0x0802); a.bcc('ubDxNeg');
     a.sec(); a.sbcAbsX(0x0802); a.sta(0x52); a.lda8(1); a.sta(0x53); a.bra('ubDxZero');
     a.label('ubDxNeg');
@@ -2027,6 +2065,7 @@
     a.label('upLoop');
     a.ldaAbsX(0x0A00); a.beq('upNext');
     a.cmp8(2); a.beq('upNext');
+    a.cmp8(3); a.beq('upNext');
     a.ldaAbsX(0x0A01); a.sta(0x40);
     a.ldaAbsX(0x0A02); a.sta(0x41);
     // move by vx/vy ($0A03/$0A04 signed)
@@ -2258,13 +2297,14 @@
     return pages;
   }
 
-  const CONTROLS_TEXT = 'D-PAD MOVE B/Y SWORD A/X SHIELD';
+  const CONTROLS_TEXT = '';
 
-  function makeTextRow(text, fontMap, uiDark) {
+  function makeTextRow(text, fontMap, uiDark, startCol) {
     const bytes = new Uint8Array(64);
-    const s = cleanUpper(text || '', 32);
+    const col = startCol || 0;
+    const s = cleanUpper(text || '', 32 - col);
     for (let i = 0; i < 32; i++) {
-      const ch = i < s.length ? s.charAt(i) : ' ';
+      const ch = (i >= col && i - col < s.length) ? s.charAt(i - col) : ' ';
       const code = ch.charCodeAt(0);
       const w = (code >= 32 && code < 127 && fontMap[code]) ? fontMap[code] : uiDark;
       bytes[i * 2] = w & 255;
@@ -2301,7 +2341,7 @@
         bytes[off + i * 2 + 1] = (tm[i] >> 8) & 255;
       }
     });
-    const prompt = makeTextRow('B/Y TALK TO ' + cleanUpper(name || 'VILLAGER', 20), fontMap, uiDark);
+    const prompt = makeTextRow('B/Y TALK: ' + cleanUpper(name || 'VILLAGER', 12), fontMap, uiDark, 10);
     bytes.set(prompt, promptOffset);
     return { bytes, promptOffset };
   }
@@ -2318,8 +2358,8 @@
         tm[row * 32 + col + i] = (code >= 32 && code < 127 && fontMap[code]) ? fontMap[code] : uiDark;
       }
     };
-    putRow(1, 1, 'AREA: ' + cleanUpper(sec && sec.name ? sec.name : 'UNKNOWN', 18), 24);
-    putRow(2, 0, CONTROLS_TEXT, 31);
+    const areaText = cleanUpper(sec && sec.name ? sec.name : 'UNKNOWN', 15);
+    putRow(1, 32 - areaText.length, areaText, areaText.length);
     for (let r = 0; r < 12; r++) {
       for (let c = 0; c < 16; c++) {
         const id = (sec && Array.isArray(sec.tiles) ? sec.tiles[r * 16 + c] : null) || 'grass';
@@ -2358,13 +2398,16 @@
     return ['rupee', 'key', 'heartpiece', 'fireball', 'potion', 'lantern', 'bosskey', 'wateringcan',
       'bow', 'boomerang', 'axe', 'pickaxe', 'bomb'].indexOf(t) >= 0;
   }
+  const ITEM_PICKUP_CODE = { wateringcan: 1, bow: 2, boomerang: 3, axe: 4, pickaxe: 5, bomb: 6 };
+  const EFFECT_PICKUP_CODE = { fireball: 7, potion: 8, lantern: 9, bosskey: 10 };
 
   /* ------------------------------------------------ SPC700 music + SFX driver */
-  const APU_BLOB_LEN = 0x1B00;
+  const APU_BLOB_LEN = 0x1C00;
   const SFX_SLOTS = [
     'sword_swing', 'sword_hit', 'sword_beam', 'shield_block',
     'hurt', 'enemy_hit', 'enemy_shot', 'enemy_die',
-    'boss_hit', 'boss_die', 'talk', 'pickup', 'rupee', 'menu', 'locked', 'warp'
+    'boss_hit', 'boss_die', 'talk', 'pickup', 'rupee', 'menu', 'locked', 'warp',
+    'mana_refill', 'fireball_cast', 'fireball_hit'
   ];
   const sfxCmdFor = (id) => 0x80 + Math.max(0, SFX_SLOTS.indexOf(id));
   const NOISE_CLOCKS = [
@@ -2538,7 +2581,7 @@
     s.call('startTune');
     s.bra('mainNoCmd');
     s.label('cmdSfx');
-    s.and_a_imm(0x0F);
+    s.and_a_imm(0x1F);
     s.call('startSfx');
     s.bra('mainNoCmd');
     s.label('cmdStop');
@@ -2557,7 +2600,7 @@
     s.mov_dp_a(0x20);
     s.mov_a_imm(0);
     s.mov_dp_a(0x21);
-    s.mov_x_imm(7);
+    s.mov_x_imm(9);
     s.label('stShift');
     s.asl_dp(0x20);
     s.rol_dp(0x21);
@@ -2674,10 +2717,10 @@
     s.mov_a_imm(0x04); s.mov_dp_a(0x22); s.mov_a_imm(0); s.mov_dp_a(0x23);
     s.mov_a_imm(0); s.mov_dp_a(0x25);
     s.call('trigCh');
-    s.mov_a_imm(0x26); s.mov_dp_a(0x22); s.mov_a_imm(0); s.mov_dp_a(0x23);
+    s.mov_a_imm(0x86); s.mov_dp_a(0x22); s.mov_a_imm(0); s.mov_dp_a(0x23);
     s.mov_a_imm(1); s.mov_dp_a(0x25);
     s.call('trigCh');
-    s.mov_a_imm(0x48); s.mov_dp_a(0x22); s.mov_a_imm(0); s.mov_dp_a(0x23);
+    s.mov_a_imm(0x08); s.mov_dp_a(0x22); s.mov_a_imm(0x01); s.mov_dp_a(0x23);
     s.mov_a_imm(2); s.mov_dp_a(0x25);
     s.call('trigCh');
     s.mov_a_dp(0x02);
@@ -2828,19 +2871,19 @@
         blob[smpOff + 10 + k] = ((vals[16 + k * 2] & 15) << 4) | (vals[16 + k * 2 + 1] & 15);
       }
     });
-    const tunes = Array.isArray(project.tunes) ? project.tunes.slice(0, 32) : [];
+    const tunes = Array.isArray(project.tunes) ? project.tunes.slice(0, 5) : [];
     tunes.forEach((tune, ti) => {
       if (!tune) return;
-      const steps = tune.steps === 16 ? 16 : 32;
+      const steps = [16, 32, 64, 128].indexOf(tune.steps) >= 0 ? tune.steps : 32;
       const bpm = Math.max(40, tune.bpm || 120);
       const ticks = Math.max(20, Math.min(2000, Math.round(15000 / bpm)));
-      const recOff = 0x0A00 + ti * 128;
+      const recOff = 0x0A00 + ti * 512;
       blob[recOff] = steps;
       blob[recOff + 1] = ticks & 255;
       blob[recOff + 2] = (ticks >> 8) & 255;
       for (let c = 0; c < 3; c++) {
         const ch = (tune.channels && tune.channels[c]) || {};
-        const base = recOff + 4 + c * 34;
+        const base = recOff + 4 + c * 130;
         blob[base] = c === 2 ? 0 : spcWaveIndex(ch.wave);
         const vol = Math.max(0, Math.min(1, ch.volume == null ? 0.6 : ch.volume));
         blob[base + 1] = Math.round(vol * 100);
@@ -2987,6 +3030,77 @@
     }));
     const heartFullKind = ensureKind('heart_full', 8, 8, 1, () => customCanvasFrame(8, 8, (g) => drawHeartFrame(g, true)));
     const heartEmptyKind = ensureKind('heart_empty', 8, 8, 1, () => customCanvasFrame(8, 8, (g) => drawHeartFrame(g, false)));
+    const paintMask = (g, rows, color, ox, oy) => {
+      g.fillStyle = color;
+      for (let y = 0; y < rows.length; y++) {
+        for (let x = 0; x < rows[y].length; x++) {
+          if (rows[y].charAt(x) === '1') g.fillRect((ox || 0) + x, (oy || 0) + y, 1, 1);
+        }
+      }
+    };
+    const fireballKind = ensureKind('fireball', 8, 8, 2, (f) => customCanvasFrame(8, 8, (g) => {
+      const off = f ? 1 : 0;
+      g.fillStyle = '#7a1c0c'; g.fillRect(1, 2 + off, 6, 4); g.fillRect(2 + off, 1, 4, 6);
+      g.fillStyle = '#ff6d1e'; g.fillRect(2, 2 + off, 4, 4); g.fillRect(2 + off, 2, 4, 4);
+      g.fillStyle = '#ffb43a'; g.fillRect(2 + off, 2, 3, 3);
+      g.fillStyle = '#fff3a8'; g.fillRect(3, 3, 2, 2);
+    }));
+    const hudFlameKind = ensureKind('hud_flame', 8, 8, 2, (f) => customCanvasFrame(8, 8, (g) => {
+      const outer = ['00011000', '00111100', '00111100', '01111110', '01111110', '01111110', '00111100', '00011000'];
+      const inner = ['00000000', '00011000', '00011000', '00111100', '00111100', '00111100', '00011000', '00000000'];
+      paintMask(g, outer, f ? '#ff6d1e' : '#43506e', 0, 0);
+      if (f) {
+        paintMask(g, inner, '#ffcf4a', 0, 0);
+        g.fillStyle = '#fff3c2'; g.fillRect(3, 3, 2, 3);
+      }
+    }));
+    const manaPipKind = ensureKind('mana_pip', 8, 8, 2, (f) => customCanvasFrame(8, 8, (g) => {
+      const shape = ['00000000', '00111100', '01111110', '01111110', '01111110', '00111100', '00000000', '00000000'];
+      paintMask(g, shape, f ? '#3f8cff' : '#2b3560', 0, 0);
+      if (f) {
+        g.fillStyle = '#9ae8ff'; g.fillRect(2, 2, 3, 2);
+        g.fillStyle = '#ffffff'; g.fillRect(2, 2, 1, 1);
+      } else {
+        g.fillStyle = '#43506e'; g.fillRect(2, 2, 4, 1);
+      }
+    }));
+    const hudRupeeKind = ensureKind('hud_rupee', 8, 8, 1, () => customCanvasFrame(8, 8, (g) => {
+      const gem = ['00011000', '00111100', '01111110', '01101110', '01111110', '00111100', '00011000', '00000000'];
+      paintMask(g, gem, '#3fbf68', 0, 0);
+      g.fillStyle = '#b8ffd0'; g.fillRect(2, 2, 1, 3);
+      g.fillStyle = '#1a6b36'; g.fillRect(4, 3, 1, 2);
+    }));
+    const hudDigitKind = ensureKind('hud_digit', 8, 8, 16, (f) => customCanvasFrame(8, 8, (g) => {
+      if (f >= 10) return;
+      const rows = glyphRows[String(f)];
+      if (!rows) return;
+      for (let y = 0; y < 7; y++) {
+        for (let x = 0; x < 5; x++) {
+          if (rows[y].charAt(x) !== '1') continue;
+          g.fillStyle = '#12102a'; g.fillRect(2 + x, y + 1, 1, 1);
+          g.fillStyle = '#ffffff'; g.fillRect(1 + x, y + 1, 1, 1);
+        }
+      }
+    }));
+    const slotFrameKind = ensureKind('slot_frame', 16, 16, 1, () => customCanvasFrame(16, 16, (g) => {
+      g.fillStyle = '#ffcf4a';
+      g.fillRect(1, 0, 14, 1); g.fillRect(1, 15, 14, 1);
+      g.fillRect(0, 1, 1, 14); g.fillRect(15, 1, 1, 14);
+      g.fillStyle = '#fff3c2';
+      g.fillRect(1, 0, 2, 1); g.fillRect(13, 0, 2, 1);
+      g.fillRect(1, 15, 2, 1); g.fillRect(13, 15, 2, 1);
+    }));
+    const talkIconKind = ensureKind('talk_icon', 8, 8, 1, () => customCanvasFrame(8, 8, (g) => {
+      g.fillStyle = '#12102a';
+      g.fillRect(1, 0, 6, 1); g.fillRect(0, 1, 8, 3); g.fillRect(1, 4, 6, 1);
+      g.fillRect(2, 5, 2, 1); g.fillRect(1, 6, 1, 1);
+      g.fillStyle = '#ffffff';
+      g.fillRect(1, 1, 6, 1); g.fillRect(1, 2, 6, 1); g.fillRect(1, 3, 6, 1);
+      g.fillStyle = '#12102a';
+      g.fillRect(2, 2, 1, 1); g.fillRect(4, 2, 1, 1);
+    }));
+    const itemKindIds = ['wateringcan', 'bow', 'boomerang', 'axe', 'pickaxe', 'bomb'].map((sk) =>
+      ensureKind('static:' + sk, 16, 16, 1, () => getFrameImageData(sk, 0)));
 
     const allFrames = [];
     kindList.forEach((kind) => {
@@ -3032,7 +3146,7 @@
     const tuneIndexFor = (sec) => {
       if (!tunes.length) return 0xFF;
       const idx = tunes.findIndex((t) => t && t.id === (sec && sec.music));
-      return idx >= 0 && idx < 32 ? idx : 0;
+      return idx >= 0 && idx < 5 ? idx : 0;
     };
 
     // build and place dialogue blocks first so pointers are known
@@ -3072,9 +3186,9 @@
         const nsec = sections[nk];
         let text = '';
         if (nsec && areaByKey.hasOwnProperty(nk) && areaByKey[nk] !== areaIdx) {
-          text = 'EXIT ' + label + ': ' + cleanUpper(nsec.name || 'AREA', 20);
+          text = 'EXIT: ' + cleanUpper(nsec.name || 'AREA', 16);
         }
-        exitBytes.set(makeTextRow(text, ui.fontMap, ui.uiDark), dir * 64);
+        exitBytes.set(makeTextRow(text, ui.fontMap, ui.uiDark, 10), dir * 64);
       });
       const xb = alloc.alloc(256, 4);
       xb.place(exitBytes);
@@ -3156,6 +3270,16 @@
         rec[3] = Math.max(0, Math.min(11, e.y | 0)) * 16;
         rec[4] = 0;
         rec[5] = (e.type === 'heartpiece' ? 1 : 0) | (e.type === 'rupee' ? 2 : 0);
+        let pcode = 0;
+        if (ITEM_PICKUP_CODE[e.type]) pcode = ITEM_PICKUP_CODE[e.type];
+        else if (EFFECT_PICKUP_CODE[e.type]) pcode = EFFECT_PICKUP_CODE[e.type];
+        else if (e.type === 'rupee') {
+          const rk = D.RUPEE_KINDS && D.RUPEE_KINDS[e.kind] ? D.RUPEE_KINDS[e.kind] : null;
+          const val = rk ? (rk.value | 0) : 1;
+          pcode = ((Math.floor(val / 10) % 10) << 4) | (val % 10);
+        }
+        rec[9] = pcode;
+        rec[10] = 0;
         recs.push(rec);
       });
       const entBytes = new Uint8Array((recs.length + 1) * 16);
@@ -3192,7 +3316,8 @@
     const assets = {
       bgTileBank: 1, bgTileLen: atlas.tiles.length * 32,
       spriteTileBank: 2, spriteTileLen: spriteAtlas.tiles.length * 32,
-      heroKind, shieldKind, slashKind, shotKind, beamHKind, beamVKind, heartFullKind, heartEmptyKind
+      heroKind, shieldKind, slashKind, shotKind, beamHKind, beamVKind, heartFullKind, heartEmptyKind,
+      fireballKind, hudFlameKind, manaPipKind, hudRupeeKind, hudDigitKind, slotFrameKind, talkIconKind
     };
     const built = buildPlayableCodeFinal(assets);
     if (built.size > 0x4000) throw new Error('ROM game code grew too large (' + built.size + ' bytes)');
@@ -3218,7 +3343,8 @@
     rom[0x4720] = 0; // start area index (ordered starts with startKey)
     rom[0x4721] = startCol;
     rom[0x4722] = startRow;
-    rom.set(makeTextRow(CONTROLS_TEXT, ui.fontMap, ui.uiDark), 0x4740);
+    itemKindIds.forEach((id, i) => { rom[0x4730 + i] = id & 255; });
+    rom.set(makeTextRow('', ui.fontMap, ui.uiDark), 0x4740);
     rom.set(new Uint8Array(frameData), 0x5000);
     rom.set(kindDescBytes, 0x6000);
     // bank 1 BG tiles
@@ -3268,7 +3394,7 @@
         palettes: 8,
         sections: ordered.length,
         section: sections[startKey] ? sections[startKey].name : '',
-        music: Math.min(32, tunes.length),
+        music: Math.min(5, tunes.length),
         embedded: true,
         codeSize: built.size,
         checksum: sum,
@@ -3343,6 +3469,9 @@
     a.ldx16(0x0000);
     a.label('bootHiClear');
     a.lda8(0x00); a.staAbsX(0x0400); a.inx(); a.cpx16(0x0020); a.bne('bootHiClear');
+    a.ldx16(0x0000);
+    a.label('bootStateClear');
+    a.lda8(0x00); a.staAbsX(0x0D00); a.inx(); a.cpx16(0x000A); a.bne('bootStateClear');
     a.lda8(0x00);
     [Z.dir, Z.frame, Z.walkTimer, Z.pad, Z.padExtra, Z.prevSword, Z.attackTimer, Z.attackCooldown,
       Z.attackDir, Z.shieldFlag, Z.invuln, Z.frameCounter, Z.sectionHi, Z.dialogueActive,
@@ -3371,6 +3500,9 @@
     const heroKind = assets.heroKind, shieldKind = assets.shieldKind, slashKind = assets.slashKind;
     const shotKind = assets.shotKind, heartFullKind = assets.heartFullKind, heartEmptyKind = assets.heartEmptyKind;
     const beamHKind = assets.beamHKind, beamVKind = assets.beamVKind;
+    const fireballKind = assets.fireballKind, hudFlameKind = assets.hudFlameKind, manaPipKind = assets.manaPipKind;
+    const hudRupeeKind = assets.hudRupeeKind, hudDigitKind = assets.hudDigitKind, slotFrameKind = assets.slotFrameKind;
+    const talkIconKind = assets.talkIconKind;
 
     a.label('mainLoop');
     a.jsr('readPad');
@@ -3378,6 +3510,9 @@
     a.ldaAbs(Z.dialogueActive); a.bne('mainSkipPrompt');
     a.jsr('updatePrompt');
     a.label('mainSkipPrompt');
+    a.ldaAbs(Z.pad); a.and8(0x30); a.sta(0x34);
+    a.ldaAbs(0x0D08); a.eor8(0xFF); a.andAbs(0x34); a.sta(0x35);
+    a.ldaAbs(0x34); a.sta(0x0D08);
     a.ldaAbs(Z.pad); a.and8(0xC0); a.sta(0x30);
     a.ldaAbs(Z.prevSword); a.eor8(0xFF); a.andAbs(0x30); a.sta(0x31);
     a.ldaAbs(0x30); a.sta(Z.prevSword);
@@ -3387,6 +3522,9 @@
     a.jsr('tryTalkOrAttack');
     a.ldaAbs(Z.dialogueActive); a.bne('mainOam');
     a.label('noAction');
+    a.ldaAbs(0x35); a.beq('noCast');
+    a.jsr('tryCastFireball');
+    a.label('noCast');
     a.stz(Z.shieldFlag);
     a.ldaAbs(0x32); a.beq('shieldDone');
     a.ldaAbs(Z.attackTimer); a.bne('shieldDone');
@@ -3400,6 +3538,8 @@
     a.label('invZero');
     a.ldaAbs(Z.shieldSfxCd); a.beq('shZero'); a.decAbs(Z.shieldSfxCd);
     a.label('shZero');
+    a.ldaAbs(0x0D09); a.beq('castCdZero'); a.decAbs(0x0D09);
+    a.label('castCdZero');
     a.jsr('updateHero');
     a.jsr('updateEntities');
     a.jsr('updateProjectiles');
@@ -3548,6 +3688,129 @@
     for (let i = 0; i < 4; i++) a.inx();
     a.cpx16(0x0200); a.bne('boHide');
     a.lda8(0x00); a.sta(Z.oamLo); a.lda8(0x02); a.sta(Z.oamHi);
+    // ---- HUD layer (drawn first so every status element stays visible) ----
+    // hearts
+    a.stz(0x30);
+    a.label('boHeartLoop');
+    a.ldaAbs(0x30); a.cmp8(0x03); a.bcs('boHeartsDone');
+    a.ldaAbs(Z.hp); a.beq('boHeartEmpty');
+    a.cmpAbs(0x30); a.beq('boHeartEmpty'); a.bcc('boHeartEmpty');
+    a.lda8(heartFullKind); a.bra('boHeartKind');
+    a.label('boHeartEmpty');
+    a.lda8(heartEmptyKind);
+    a.label('boHeartKind');
+    a.sta(0x42);
+    a.ldaAbs(0x30); a.asl(); a.sta(0x31);
+    a.ldaAbs(0x30); a.asl(); a.asl(); a.asl();
+    a.clc(); a.adcAbs(0x31); a.clc(); a.adc8(4); a.sta(0x40);
+    a.lda8(0x07); a.sta(0x41);
+    a.stz(0x43); a.stz(0x44);
+    a.jsr('drawSprite');
+    a.incAbs(0x30);
+    a.bra('boHeartLoop');
+    a.label('boHeartsDone');
+    // fireball spell icon
+    a.ldaAbs(0x0D03); a.beq('boFlameDim');
+    a.lda8(0x01); a.bra('boFlameSet');
+    a.label('boFlameDim');
+    a.lda8(0x00);
+    a.label('boFlameSet');
+    a.sta(0x43);
+    a.lda8(hudFlameKind); a.sta(0x42);
+    a.lda8(38); a.sta(0x40);
+    a.lda8(0x07); a.sta(0x41);
+    a.stz(0x44);
+    a.jsr('drawSprite');
+    // mana pips
+    a.stz(0x30);
+    a.label('boManaLoop');
+    a.ldaAbs(0x30); a.cmp8(6); a.bcs('boManaDone');
+    a.cmpAbs(0x0D02); a.bcc('boManaFull');
+    a.lda8(0x00); a.bra('boManaFrame');
+    a.label('boManaFull');
+    a.lda8(0x01);
+    a.label('boManaFrame');
+    a.sta(0x43);
+    a.lda8(manaPipKind); a.sta(0x42);
+    a.ldaAbs(0x30); a.asl(); a.sta(0x31);
+    a.asl(); a.clc(); a.adcAbs(0x31); a.clc(); a.adc8(49); a.sta(0x40);
+    a.lda8(0x07); a.sta(0x41);
+    a.stz(0x44);
+    a.jsr('drawSprite');
+    a.incAbs(0x30);
+    a.bra('boManaLoop');
+    a.label('boManaDone');
+    // rupee counter (icon + 3 BCD digits)
+    a.lda8(hudRupeeKind); a.sta(0x42);
+    a.lda8(92); a.sta(0x40);
+    a.lda8(0x07); a.sta(0x41);
+    a.stz(0x43); a.stz(0x44);
+    a.jsr('drawSprite');
+    a.ldaAbs(0x0D01); a.and8(0x0F); a.sta(0x30);
+    a.ldaAbs(0x0D00); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.and8(0x0F); a.sta(0x31);
+    a.ldaAbs(0x0D00); a.and8(0x0F); a.sta(0x32);
+    a.ldaAbs(0x30); a.bne('boDigitH');
+    a.lda8(10);
+    a.label('boDigitH');
+    a.sta(0x43);
+    a.lda8(hudDigitKind); a.sta(0x42);
+    a.lda8(102); a.sta(0x40);
+    a.lda8(0x07); a.sta(0x41);
+    a.stz(0x44); a.jsr('drawSprite');
+    a.ldaAbs(0x30); a.oraAbs(0x31); a.bne('boDigitTVal');
+    a.lda8(10); a.bra('boDigitTSet');
+    a.label('boDigitTVal');
+    a.ldaAbs(0x31);
+    a.label('boDigitTSet');
+    a.sta(0x43);
+    a.lda8(hudDigitKind); a.sta(0x42);
+    a.lda8(108); a.sta(0x40);
+    a.lda8(0x07); a.sta(0x41);
+    a.stz(0x44); a.jsr('drawSprite');
+    a.ldaAbs(0x32); a.sta(0x43);
+    a.lda8(hudDigitKind); a.sta(0x42);
+    a.lda8(114); a.sta(0x40);
+    a.lda8(0x07); a.sta(0x41);
+    a.stz(0x44); a.jsr('drawSprite');
+    // inventory belt slot frames
+    a.stz(0x30);
+    a.label('boSlotFrameLoop');
+    a.ldaAbs(0x30); a.asl(); a.sta(0x31);
+    a.ldaAbs(0x30); a.asl(); a.asl(); a.asl(); a.asl();
+    a.clc(); a.adcAbs(0x31); a.clc(); a.adc8(4); a.sta(0x40);
+    a.lda8(0x0F); a.sta(0x41);
+    a.lda8(slotFrameKind); a.sta(0x42);
+    a.stz(0x43); a.stz(0x44);
+    a.jsr('drawSprite');
+    a.incAbs(0x30);
+    a.ldaAbs(0x30); a.cmp8(4); a.bne('boSlotFrameLoop');
+    // inventory belt item icons
+    a.ldx16(0);
+    a.label('boSlotItemLoop');
+    a.ldaAbsX(0x0D04); a.beq('boSlotItemNext');
+    a.sta(0x57);
+    a.txa(); a.sta(0x30);
+    a.asl(); a.sta(0x31);
+    a.ldaAbs(0x30); a.asl(); a.asl(); a.asl(); a.asl();
+    a.clc(); a.adcAbs(0x31); a.clc(); a.adc8(4); a.sta(0x40);
+    a.lda8(0x0F); a.sta(0x41);
+    a.ldaAbs(0x57); a.decA(); a.tay8(); a.ldaAbsY(0xC730); a.sta(0x42);
+    a.stz(0x43); a.stz(0x44);
+    a.phx(); a.jsr('drawSprite'); a.plx();
+    a.label('boSlotItemNext');
+    a.inx(); a.cpx16(4); a.bne('boSlotItemLoop');
+    // speech bubble above the nearby NPC
+    a.ldaAbs(Z.dialogueActive); a.bne('boNoTalk');
+    a.ldaAbs(Z.nearNpc); a.beq('boNoTalk');
+    a.decA();
+    a.asl(); a.asl(); a.asl(); a.asl();
+    a.tax8();
+    a.ldaAbsX(0x0802); a.clc(); a.adc8(8); a.sta(0x40);
+    a.ldaAbsX(0x0803); a.clc(); a.adc8(0x1F); a.sta(0x41);
+    a.lda8(talkIconKind); a.sta(0x42);
+    a.stz(0x43); a.stz(0x44);
+    a.jsr('drawSprite');
+    a.label('boNoTalk');
     // shield overlay (drawn first so it appears on top of the hero sprite)
     a.ldaAbs(Z.shieldFlag); a.beq('boNoShield');
     a.ldaAbs(Z.heroX); a.sta(0x40);
@@ -3611,10 +3874,19 @@
     a.label('boProjLoop');
     a.ldaAbsX(0x0A00); a.beq('boProjNext');
     a.cmp8(2); a.beq('boBeam');
+    a.cmp8(3); a.beq('boFireball');
     a.ldaAbsX(0x0A01); a.sta(0x40);
     a.ldaAbsX(0x0A02); a.clc(); a.adc8(0x1F); a.sta(0x41);
     a.lda8(shotKind); a.sta(0x42);
     a.stz(0x43); a.stz(0x44);
+    a.phx(); a.jsr('drawSprite'); a.plx();
+    a.bra('boProjNext');
+    a.label('boFireball');
+    a.ldaAbsX(0x0A01); a.sta(0x40);
+    a.ldaAbsX(0x0A02); a.clc(); a.adc8(0x1F); a.sta(0x41);
+    a.lda8(fireballKind); a.sta(0x42);
+    a.ldaAbs(Z.frameCounter); a.lsr(); a.lsr(); a.and8(0x01); a.sta(0x43);
+    a.stz(0x44);
     a.phx(); a.jsr('drawSprite'); a.plx();
     a.bra('boProjNext');
     a.label('boBeam');
@@ -3639,24 +3911,6 @@
     a.label('boProjNext');
     for (let i = 0; i < 16; i++) a.inx();
     a.cpx16(0x0080); a.bne('boProjLoop');
-    // HUD hearts
-    a.stz(0x30);
-    a.label('boHeartLoop');
-    a.ldaAbs(0x30); a.cmp8(0x03); a.bcs('boDone');
-    a.ldaAbs(Z.hp); a.beq('boHeartEmpty');
-    a.cmpAbs(0x30); a.beq('boHeartEmpty'); a.bcc('boHeartEmpty');
-    a.lda8(heartFullKind); a.bra('boHeartKind');
-    a.label('boHeartEmpty');
-    a.lda8(heartEmptyKind);
-    a.label('boHeartKind');
-    a.sta(0x42);
-    a.ldaAbs(0x30); a.asl(); a.sta(0x31); a.asl(); a.asl(); a.clc(); a.adcAbs(0x31);
-    a.clc(); a.adc8(220); a.sta(0x40);
-    a.lda8(0x07); a.sta(0x41);
-    a.stz(0x43); a.stz(0x44);
-    a.jsr('drawSprite');
-    a.incAbs(0x30);
-    a.bra('boHeartLoop');
     a.label('boDone');
     a.rts();
 
@@ -3907,6 +4161,8 @@
     a.ldaAbs(0x55); a.bne('dshNext');
     a.ldaAbs(0x52); a.cmp8(17); a.bcs('dshNext');
     a.label('dshHit');
+    a.ldaAbs(Z.attackDir); a.staAbsX(0x080C);
+    a.lda8(8); a.staAbsX(0x080E);
     a.decAbsX(0x0804);
     a.beq('dshKilled');
     a.ldaAbsX(0x0800); a.cmp8(0x03); a.beq('dshHitBoss');
@@ -4027,27 +4283,78 @@
     a.label('upkDxNeg');
     a.ldaAbsX(0x0802); a.sec(); a.sbcAbs(Z.heroX); a.sta(0x52);
     a.label('upkDxOk');
-    a.ldaAbs(0x52); a.cmp8(14); a.bcs('ueNext');
+    a.ldaAbs(0x52); a.cmp8(14); a.bcs('upkAway');
     a.ldaAbs(Z.heroY); a.cmpAbsX(0x0803); a.bcc('upkDyNeg');
     a.sec(); a.sbcAbsX(0x0803); a.sta(0x54); a.bra('upkDyOk');
     a.label('upkDyNeg');
     a.ldaAbsX(0x0803); a.sec(); a.sbcAbs(Z.heroY); a.sta(0x54);
     a.label('upkDyOk');
-    a.ldaAbs(0x54); a.cmp8(14); a.bcs('ueNext');
+    a.ldaAbs(0x54); a.cmp8(14); a.bcs('upkAway');
+    a.ldaAbsX(0x080A); a.bne('ueNext');
     a.ldaAbsX(0x0805); a.sta(0x56);
-    a.and8(0x01); a.beq('upkNoHeal');
-    a.ldaAbs(Z.hp); a.cmpAbs(Z.maxHp); a.bcs('upkNoHeal');
+    a.and8(0x01); a.beq('upkNotHeart');
+    a.ldaAbs(Z.hp); a.cmpAbs(Z.maxHp); a.bcs('upkHeartDone');
     a.incAbs(Z.hp);
-    a.label('upkNoHeal');
-    a.lda8(0x00); a.staAbsX(0x0800);
-    a.ldaAbs(0x56); a.and8(0x02); a.beq('upkPickupSfx');
-    a.lda8(sfxCmdFor('rupee')); a.jsr('playSfx');
-    a.bra('ueNext');
-    a.label('upkPickupSfx');
+    a.label('upkHeartDone');
     a.lda8(sfxCmdFor('pickup')); a.jsr('playSfx');
+    a.bra('upkRemove');
+    a.label('upkNotHeart');
+    a.ldaAbs(0x56); a.and8(0x02); a.beq('upkSpecial');
+    a.ldaAbsX(0x0809); a.jsr('addRupeeBCD');
+    a.lda8(sfxCmdFor('rupee')); a.jsr('playSfx');
+    a.bra('upkRemove');
+    a.label('upkSpecial');
+    a.ldaAbsX(0x0809); a.beq('upkGeneric');
+    a.cmp8(7); a.beq('upkFireball');
+    a.cmp8(8); a.beq('upkPotion');
+    a.cmp8(1); a.bcc('upkGeneric');
+    a.cmp8(7); a.bcs('upkGeneric');
+    a.sta(0x57);
+    a.ldy16(0);
+    a.label('upkInvScan');
+    a.ldaAbsY(0x0D04); a.beq('upkInvFree');
+    a.iny(); a.cpy16(4); a.bne('upkInvScan');
+    a.ldaAbs(0x0D04); a.sta(0x58);
+    a.ldaAbs(0x0D05); a.sta(0x0D04);
+    a.ldaAbs(0x0D06); a.sta(0x0D05);
+    a.ldaAbs(0x0D07); a.sta(0x0D06);
+    a.ldaAbs(0x57); a.sta(0x0D07);
+    a.ldaAbs(0x58); a.decA(); a.tay8(); a.ldaAbsY(0xC730); a.staAbsX(0x0801);
+    a.ldaAbs(0x58); a.staAbsX(0x0809);
+    a.lda8(0x01); a.staAbsX(0x080A);
+    a.lda8(sfxCmdFor('pickup')); a.jsr('playSfx');
+    a.bra('ueNext');
+    a.label('upkInvFree');
+    a.ldaAbs(0x57); a.staAbsY(0x0D04);
+    a.lda8(sfxCmdFor('pickup')); a.jsr('playSfx');
+    a.bra('upkRemove');
+    a.label('upkFireball');
+    a.lda8(0x01); a.sta(0x0D03);
+    a.ldaAbs(0x0D02); a.clc(); a.adc8(3); a.cmp8(7); a.bcc('upkManaOk');
+    a.lda8(6);
+    a.label('upkManaOk');
+    a.sta(0x0D02);
+    a.lda8(sfxCmdFor('mana_refill')); a.jsr('playSfx');
+    a.bra('upkRemove');
+    a.label('upkPotion');
+    a.lda8(6); a.sta(0x0D02);
+    a.lda8(sfxCmdFor('mana_refill')); a.jsr('playSfx');
+    a.bra('upkRemove');
+    a.label('upkGeneric');
+    a.lda8(sfxCmdFor('pickup')); a.jsr('playSfx');
+    a.label('upkRemove');
+    a.lda8(0x00); a.staAbsX(0x0800);
+    a.bra('ueNext');
+    a.label('upkAway');
+    a.ldaAbsX(0x080A); a.beq('ueNext');
+    a.lda8(0x00); a.staAbsX(0x080A);
     a.bra('ueNext');
     a.label('ueEnemy');
     a.ldaAbsX(0x0804); a.beq('ueNext');
+    a.ldaAbsX(0x080E); a.beq('ueEnemyAi');
+    a.jsr('knockMove');
+    a.bra('ueNext');
+    a.label('ueEnemyAi');
     a.ldaAbs(Z.heroX); a.cmpAbsX(0x0802); a.bcc('ueDxNeg');
     a.sec(); a.sbcAbsX(0x0802); a.sta(0x52); a.lda8(1); a.sta(0x53); a.bra('ueDxZero');
     a.label('ueDxNeg');
@@ -4086,6 +4393,10 @@
     a.bra('ueNext');
     a.label('ueBoss');
     a.ldaAbsX(0x0804); a.beq('ueNext');
+    a.ldaAbsX(0x080E); a.beq('ueBossAi');
+    a.jsr('knockMove');
+    a.bra('ueNext');
+    a.label('ueBossAi');
     a.ldaAbs(Z.heroX); a.cmpAbsX(0x0802); a.bcc('ubDxNeg');
     a.sec(); a.sbcAbsX(0x0802); a.sta(0x52); a.lda8(1); a.sta(0x53); a.bra('ubDxZero');
     a.label('ubDxNeg');
@@ -4169,6 +4480,7 @@
     a.label('upLoop');
     a.ldaAbsX(0x0A00); a.beq('upNext');
     a.cmp8(2); a.beq('upNext');
+    a.cmp8(3); a.beq('upNext');
     a.ldaAbsX(0x0A01); a.sta(0x40);
     a.ldaAbsX(0x0A02); a.sta(0x41);
     a.ldaAbs(0x40); a.clc(); a.adcAbsX(0x0A03); a.sta(0x40);
@@ -4212,6 +4524,42 @@
     a.label('upNext');
     for (let i = 0; i < 16; i++) a.inx();
     a.cpx16(0x0080); a.bne('upLoop');
+    a.rts();
+
+    a.label('knockMove');
+    a.ldaAbsX(0x080C);
+    a.beq('kmDown');
+    a.cmp8(1); a.beq('kmUp');
+    a.cmp8(2); a.beq('kmLeft');
+    a.ldaAbsX(0x0802); a.clc(); a.adc8(2); a.cmp8(0xF1); a.bcs('kmRightClamp');
+    a.staAbsX(0x0802); a.bra('kmTick');
+    a.label('kmRightClamp'); a.lda8(0xF0); a.staAbsX(0x0802); a.bra('kmTick');
+    a.label('kmLeft');
+    a.ldaAbsX(0x0802); a.cmp8(2); a.bcc('kmLeftZero');
+    a.sec(); a.sbc8(2); a.staAbsX(0x0802); a.bra('kmTick');
+    a.label('kmLeftZero'); a.lda8(0); a.staAbsX(0x0802); a.bra('kmTick');
+    a.label('kmDown');
+    a.ldaAbsX(0x0803); a.clc(); a.adc8(2); a.cmp8(0xB1); a.bcs('kmDownClamp');
+    a.staAbsX(0x0803); a.bra('kmTick');
+    a.label('kmDownClamp'); a.lda8(0xB0); a.staAbsX(0x0803); a.bra('kmTick');
+    a.label('kmUp');
+    a.ldaAbsX(0x0803); a.cmp8(2); a.bcc('kmUpZero');
+    a.sec(); a.sbc8(2); a.staAbsX(0x0803); a.bra('kmTick');
+    a.label('kmUpZero'); a.lda8(0); a.staAbsX(0x0803);
+    a.label('kmTick');
+    a.decAbsX(0x080E);
+    a.rts();
+
+    a.label('addRupeeBCD');
+    a.sta(0x30);
+    a.sed();
+    a.ldaAbs(0x0D00); a.clc(); a.adcAbs(0x30); a.sta(0x0D00);
+    a.ldaAbs(0x0D01); a.adc8(0x00); a.sta(0x0D01);
+    a.cld();
+    a.ldaAbs(0x0D01); a.cmp8(0x0A); a.bcc('arbDone');
+    a.lda8(0x09); a.sta(0x0D01);
+    a.lda8(0x99); a.sta(0x0D00);
+    a.label('arbDone');
     a.rts();
   }
 
@@ -4265,10 +4613,71 @@
     a.label('tsbDone');
     a.plx(); a.rts();
 
+    a.label('tryCastFireball');
+    a.ldaAbs(0x0D03); a.beq('tcfDone');
+    a.ldaAbs(0x0D02); a.bne('tcfMana');
+    a.lda8(sfxCmdFor('locked')); a.jsr('playSfx');
+    a.label('tcfDone'); a.rts();
+    a.label('tcfMana');
+    a.ldaAbs(0x0D09); a.bne('tcfDone');
+    a.phx();
+    a.ldx16(0);
+    a.label('tcfFind');
+    a.ldaAbsX(0x0A00); a.beq('tcfFound');
+    for (let i = 0; i < 16; i++) a.inx();
+    a.cpx16(0x0080); a.bne('tcfFind');
+    a.plx(); a.rts();
+    a.label('tcfFound');
+    a.lda8(3); a.staAbsX(0x0A00);
+    a.lda8(60); a.staAbsX(0x0A06);
+    a.ldaAbs(Z.dir); a.staAbsX(0x0A05);
+    a.beq('tcfDown');
+    a.cmp8(1); a.beq('tcfUp');
+    a.cmp8(2); a.beq('tcfLeft');
+    a.ldaAbs(Z.heroX); a.clc(); a.adc8(12); a.staAbsX(0x0A01);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(6); a.staAbsX(0x0A02);
+    a.lda8(3); a.staAbsX(0x0A03);
+    a.lda8(0); a.staAbsX(0x0A04);
+    a.bra('tcfSpawned');
+    a.label('tcfLeft');
+    a.ldaAbs(Z.heroX); a.clc(); a.adc8(4); a.staAbsX(0x0A01);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(6); a.staAbsX(0x0A02);
+    a.lda8(0xFD); a.staAbsX(0x0A03);
+    a.lda8(0); a.staAbsX(0x0A04);
+    a.bra('tcfSpawned');
+    a.label('tcfDown');
+    a.ldaAbs(Z.heroX); a.clc(); a.adc8(6); a.staAbsX(0x0A01);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(12); a.staAbsX(0x0A02);
+    a.lda8(0); a.staAbsX(0x0A03);
+    a.lda8(3); a.staAbsX(0x0A04);
+    a.bra('tcfSpawned');
+    a.label('tcfUp');
+    a.ldaAbs(Z.heroX); a.clc(); a.adc8(6); a.staAbsX(0x0A01);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(4); a.staAbsX(0x0A02);
+    a.lda8(0); a.staAbsX(0x0A03);
+    a.lda8(0xFD); a.staAbsX(0x0A04);
+    a.label('tcfSpawned');
+    a.decAbs(0x0D02);
+    a.lda8(14); a.sta(0x0D09);
+    a.lda8(sfxCmdFor('fireball_cast')); a.jsr('playSfx');
+    a.plx(); a.rts();
+
     a.label('updateBeams');
     a.ldx16(0);
     a.label('ubLoop');
-    a.ldaAbsX(0x0A00); a.cmp8(2); a.bne('ubNext');
+    a.ldaAbsX(0x0A00); a.cmp8(2); a.beq('ubActive');
+    a.cmp8(3); a.bne('ubNext');
+    a.label('ubActive');
+    a.sta(0x5A);
+    a.ldaAbsX(0x0A03); a.beq('ubDirVert');
+    a.bmi('ubDirLeft');
+    a.lda8(3); a.bra('ubDirSet');
+    a.label('ubDirLeft'); a.lda8(2); a.bra('ubDirSet');
+    a.label('ubDirVert');
+    a.ldaAbsX(0x0A04); a.bmi('ubDirUp');
+    a.lda8(0); a.bra('ubDirSet');
+    a.label('ubDirUp'); a.lda8(1);
+    a.label('ubDirSet'); a.sta(0x36);
     a.ldaAbsX(0x0A01); a.sta(0x40);
     a.ldaAbsX(0x0A02); a.sta(0x41);
     a.ldaAbs(0x40); a.clc(); a.adcAbsX(0x0A03); a.sta(0x40);
@@ -4315,8 +4724,19 @@
     a.ldaAbs(0x51); a.sec(); a.sbcAbs(0x5C); a.sta(0x54);
     a.label('ubDyOk');
     a.ldaAbs(0x54); a.cmp8(14); a.bcs('ubEntNext');
+    a.ldaAbs(0x5A); a.cmp8(3); a.beq('ubDmgFire');
     a.decAbsX(0x0804);
-    a.beq('ubEntKilled');
+    a.bra('ubDmgCheck');
+    a.label('ubDmgFire');
+    a.ldaAbsX(0x0804); a.cmp8(2); a.bcc('ubDmgZero');
+    a.sec(); a.sbc8(2); a.staAbsX(0x0804);
+    a.bra('ubDmgCheck');
+    a.label('ubDmgZero');
+    a.lda8(0); a.staAbsX(0x0804);
+    a.label('ubDmgCheck');
+    a.ldaAbs(0x36); a.staAbsX(0x080C);
+    a.lda8(8); a.staAbsX(0x080E);
+    a.ldaAbsX(0x0804); a.beq('ubEntKilled');
     a.ldaAbsX(0x0800); a.cmp8(3); a.beq('ubHitBoss');
     a.lda8(sfxCmdFor('enemy_hit')); a.jsr('playSfx'); a.bra('ubHitDone');
     a.label('ubHitBoss');
@@ -4338,6 +4758,9 @@
     a.plx();
     a.bra('ubNext');
     a.label('ubKill');
+    a.ldaAbs(0x5A); a.cmp8(3); a.bne('ubKillSilent');
+    a.lda8(sfxCmdFor('fireball_hit')); a.jsr('playSfx');
+    a.label('ubKillSilent');
     a.lda8(0); a.staAbsX(0x0A00);
     a.label('ubNext');
     for (let i = 0; i < 16; i++) a.inx();

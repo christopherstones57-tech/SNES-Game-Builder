@@ -713,14 +713,35 @@
     const tune = getTune(); const el = $('tuneAssignments'); if (!el || !tune) return;
     const keys = tuneAssignments(tune.id);
     if (!keys.length) {
-      el.innerHTML = `Not assigned to a section yet. Open <strong>Build → Inspector → Music tune for this section</strong> to play “${esc(tune.name)}” in any area of your map.`;
+      el.innerHTML = `Not assigned to a room yet. Tick rooms below to play “${esc(tune.name)}” there, or use <strong>Build → Inspector → Music tune for this section</strong>.`;
     } else {
       const parts = keys.slice(0, 8).map((k) => {
         const [cx, cy] = k.split(',').map(Number);
         return `<strong>${D.coordLabel(cx, cy)}</strong> ${esc(App().project.sections[k].name)}`;
       });
-      el.innerHTML = `Assigned to ${keys.length} section${keys.length === 1 ? '' : 's'}: ${parts.join(' · ')}${keys.length > 8 ? ' …' : ''}`;
+      el.innerHTML = `Assigned to ${keys.length} room${keys.length === 1 ? '' : 's'}: ${parts.join(' · ')}${keys.length > 8 ? ' …' : ''}`;
     }
+    const roomsEl = $('tuneRooms');
+    if (!roomsEl) return;
+    const app = App();
+    const secKeys = Object.keys(app.project.sections);
+    if (!secKeys.length) {
+      roomsEl.innerHTML = '<p class="muted small">Build a room first, then apply this tune to it here.</p>';
+      return;
+    }
+    secKeys.sort((a, b) => {
+      const [ax, ay] = a.split(',').map(Number), [bx, by] = b.split(',').map(Number);
+      return ay - by || ax - bx;
+    });
+    let html = '<div class="tune-rooms-head"><span>Apply to rooms</span><small class="muted">Tick every room that should play this tune</small></div><div class="tune-rooms-grid">';
+    secKeys.forEach((key) => {
+      const sec = app.project.sections[key];
+      const checked = sec.music === tune.id;
+      const [cx, cy] = key.split(',').map(Number);
+      html += `<label class="tune-room ${checked ? 'on' : ''}"><input type="checkbox" data-room="${esc(key)}" ${checked ? 'checked' : ''}><span>${D.coordLabel(cx, cy)} ${esc(sec.name || 'Area')}</span></label>`;
+    });
+    html += '</div>';
+    roomsEl.innerHTML = html;
   }
 
   function updateChannelControls() {
@@ -766,7 +787,7 @@
     const tune = getTune(); if (!tune) return;
     const grid = $('trackerGrid'); if (!grid) return;
     const scroll = grid.scrollLeft;
-    const steps = tune.steps === 16 ? 16 : 32;
+    const steps = [16, 32, 64, 128].indexOf(+tune.steps) >= 0 ? +tune.steps : 32;
     if (Studio.trackerSel.step >= steps) Studio.trackerSel.step = 0;
     let html = '';
     // column-number header
@@ -849,6 +870,7 @@
     });
     $('newTuneBtn').addEventListener('click', () => {
       const app = App();
+      if (app.project.tunes.length >= 5) { toast('Up to 5 tunes — delete one before adding another'); return; }
       const id = makeTuneId();
       const n = app.project.tunes.length + 1;
       const t = {
@@ -881,7 +903,7 @@
     $('tuneBpm').addEventListener('change', () => { restartIfPlaying(); });
     $('tuneSteps').addEventListener('change', (ev) => {
       const tune = getTune(); if (!tune) return;
-      const steps = ev.target.value === '16' ? 16 : 32;
+      const steps = [16, 32, 64, 128].indexOf(+ev.target.value) >= 0 ? +ev.target.value : 32;
       tune.steps = steps;
       tune.channels.forEach((ch) => {
         while (ch.notes.length < steps) ch.notes.push(null);
@@ -920,6 +942,7 @@
     });
     $('tuneDuplicateBtn').addEventListener('click', () => {
       const app = App(); const tune = getTune(); if (!tune) return;
+      if (app.project.tunes.length >= 5) { toast('Up to 5 tunes — delete one before duplicating'); return; }
       const id = makeTuneId();
       const copy = {
         id, name: (tune.name + ' Copy').slice(0, 32), bpm: tune.bpm, steps: tune.steps,
@@ -983,6 +1006,24 @@
       renderTracker();
       updateChannelControls();
       renderNotePalette();
+    });
+    const roomsEl = $('tuneRooms');
+    if (roomsEl) roomsEl.addEventListener('change', (ev) => {
+      const box = ev.target.closest('input[data-room]');
+      if (!box) return;
+      const app = App(); const tune = getTune(); if (!tune) return;
+      const sec = app.project.sections[box.dataset.room];
+      if (!sec) return;
+      if (box.checked) {
+        sec.music = tune.id;
+      } else if (sec.music === tune.id) {
+        const fallback = app.project.tunes.find((t) => t.id !== tune.id);
+        sec.music = fallback ? fallback.id : tune.id;
+      }
+      markDirty();
+      updateTuneAssignments();
+      renderTuneList();
+      if (app.onTunesChanged) app.onTunesChanged();
     });
   }
 

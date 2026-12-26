@@ -167,10 +167,17 @@ jobs:
       - name: Publish the GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.4.7
-          name: SNES Game Builder v1.4.7
+          tag_name: v1.4.8
+          name: SNES Game Builder v1.4.8
           body: |
-            SNES Game Builder — a Zelda-style adventure game maker with a block editor, custom block studio, 16×16 4-frame pixel sprites, clue-giving NPCs, sword/shooter/cave-bat/armored-knight enemies, multi-hit bosses, SFX studio, multi-tune tracker, full adventure Play Test and .sfc ROM export.
+            SNES Game Builder — a Zelda-style adventure game maker with a block editor, custom block studio, 16×16 4-frame pixel sprites, clue-giving NPCs, sword/shooter/cave-bat/armored-knight enemies, multi-hit bosses, SFX studio, multi-tune composer, full adventure Play Test and .sfc ROM export.
+
+            **New in v1.4.8:**
+            - **Exported ROM HUD & pickups** — the ROM HUD now always shows the 4-slot inventory belt, fireball spell icon and mana pips, the rupee counter, hearts and the room name, while the D-pad controls line is gone. Rupee, heart piece, fireball spell, mana potion and inventory tool pickups all work on touch with sound effects. When the belt is full, picking up a new item drops the first-slot item at that spot, locked until the hero leaves so it can be re-collected later.
+            - **Enemy hit sound and knockback in the ROM** — enemies and bosses play a hit sound and bounce back away from the sword, sword beam or fireball when struck, with defeat sounds when killed.
+            - **Talk bubble and fireball casting in the ROM** — a speech bubble appears above a nearby NPC together with the B/Y TALK prompt, and Select or Start casts a fireball once the spell has been picked up, using one mana charge.
+            - **Music composer upgrades** — compose up to 5 tunes of up to 128 notes each (16/32/64/128-note patterns) and apply the current tune to selected rooms with tick boxes; exported ROMs carry all 5 tunes.
+            - **Play Test joypad and inventory** — LB opens the world map, RB cycles the mini-map size, LT/RT cycle inventory slots and B holds the shield. Picking up an item with a full inventory now drops the first-slot item at that pickup spot so you can swap it back later.
 
             **New in v1.4.7:**
             - **ROM music now plays at the right tempo** — fixed the SPC700 timer rate that made exported ROM tunes crawl, so every area's music (lead, bass and noise drums) now plays at the tempo set in the tracker.

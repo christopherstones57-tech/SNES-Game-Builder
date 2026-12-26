@@ -248,10 +248,10 @@
       <div class="music-layout">
         <aside class="panel tune-list-panel">
           <div class="panel-head">
-            <h2>Tunes</h2>
+            <h2>Composer</h2>
             <button id="newTuneBtn" class="btn btn-small btn-play">+ New Tune</button>
           </div>
-          <p class="micro-help">Make as many tunes as you like, then assign them to different sections of the map from the Build tab.</p>
+          <p class="micro-help">Compose up to 5 tunes of up to 128 notes each, then tick the rooms below to apply the current tune to them.</p>
           <div id="tuneList" class="tune-list"></div>
         </aside>
         <section class="panel tune-editor-panel">
@@ -269,7 +269,7 @@
           <div class="tune-controls">
             <label class="field small-field"><span>Tempo <b id="tuneBpmLabel">120</b> BPM</span><input id="tuneBpm" type="range" min="60" max="200" step="1" value="120"></label>
             <label class="field small-field"><span>Pattern length</span>
-              <select id="tuneSteps"><option value="16">16 steps (1 bar)</option><option value="32">32 steps (2 bars)</option></select>
+              <select id="tuneSteps"><option value="16">16 notes (1 bar)</option><option value="32">32 notes (2 bars)</option><option value="64">64 notes (4 bars)</option><option value="128">128 notes (8 bars)</option></select>
             </label>
             <label class="field small-field"><span>Channel wave</span>
               <select id="tuneWave">
@@ -285,6 +285,7 @@
             <label class="field small-field"><span>Channel volume <b id="tuneVolLabel">70</b>%</span><input id="tuneVol" type="range" min="0" max="100" step="1" value="70"></label>
           </div>
           <div id="tuneAssignments" class="tune-assignments"></div>
+          <div id="tuneRooms" class="tune-rooms"></div>
           <div class="tracker-wrap">
             <div class="tracker-head">
               <h3>Tracker</h3>
@@ -439,7 +440,7 @@
     </div>
     <div class="game-legend">
       <div><kbd>WASD</kbd> / <kbd>Arrows</kbd> move · <kbd>Z</kbd> / <kbd>Space</kbd> sword &amp; talk · <kbd>X</kbd> / <kbd>K</kbd> hold shield · <kbd>F</kbd> fireball · <kbd>M</kbd> map · <kbd>J</kbd> journal</div>
-      <div><kbd>1</kbd>–<kbd>4</kbd> / <kbd>Q</kbd> <kbd>E</kbd> pick item · <kbd>C</kbd> use item · 🎮 A sword · B shield · X item · LB/RB slots · Y fireball · Start map · Select journal</div>
+      <div><kbd>1</kbd>–<kbd>4</kbd> / <kbd>Q</kbd> <kbd>E</kbd> pick item · <kbd>C</kbd> use item · 🎮 A sword · B shield · X item · Y fireball · LB world map · RB mini-map · LT/RT slots · Start map · Select journal</div>
       <div>Talk to NPCs for clues · use the watering can on a spring, then on a sapling</div>
     </div>
     <div class="action-buttons">

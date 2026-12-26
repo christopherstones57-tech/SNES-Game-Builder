@@ -170,7 +170,7 @@
     playTune(tune) {
       const c = this.unlock(); if (!c || !tune) return;
       this.stopTune();
-      const steps = tune.steps === 16 ? 16 : 32;
+      const steps = [16, 32, 64, 128].indexOf(+tune.steps) >= 0 ? +tune.steps : 32;
       const stepDur = 60 / Math.max(40, tune.bpm || 120) / 4;
       const channels = (tune.channels || []).slice(0, 3);
       this.playingTune = tune;

@@ -430,7 +430,7 @@
     let html = `<div class="insp-note">Editing area <strong>${D.coordLabel(cx, cy)}</strong>${isStart ? ' · <span style="color:var(--gold)">★ Hero start</span>' : ''}</div>`;
     html += `<label class="field"><span>Area name</span><input id="secNameInput" type="text" maxlength="32" value="${esc(sec.name)}"></label>`;
     html += `<label class="field"><span>Music tune for this section</span><select id="secMusicSelect">${tuneOptions(sec.music)}</select></label>`;
-    html += `<div class="insp-note">This tune plays while the hero explores this area. Create more tunes in the Music tab and assign them to different sections.</div>`;
+    html += `<div class="insp-note">This tune plays while the hero explores this area. Create or edit tunes in the Music tab and apply them to rooms there.</div>`;
     html += `<label class="switch-row"><input type="checkbox" id="secDark" ${sec.dark ? 'checked' : ''}><span>Darkness<br><small>Dim the room and light the area around the hero</small></span></label>`;
     html += `<div class="insp-note">Dark rooms stay navigable with a soft pool of light around the hero. Torches, campfires and crystals glow with small pools of light, and a collected Lantern widens the hero's light for the rest of the run.</div>`;
     const weather = sec.weather === 'rain' || sec.weather === 'snow' ? sec.weather : 'none';
@@ -1216,7 +1216,7 @@
               <div><span>Checksum</span><b>$${info.checksum.toString(16).toUpperCase().padStart(4, '0')}</b></div>
             </div>
             <p class="modal-text"><a class="btn btn-save rom-download-link" href="${esc(info.downloadUrl || '#')}" download="${esc(info.filename)}">Download ${esc(info.filename)} again</a></p>
-            <p class="modal-text muted">This is a real SNES ROM with a valid header, checksum, 65816 game code and SPC700 music + sound effect engine. It boots to your starting area: <strong>D-pad / arrow keys</strong> move the hero, <strong>B / Y</strong> swings the sword and talks to NPCs, and <strong>A / X</strong> holds the shield. Each area plays its assigned music tune, hero actions have sound effects, at full health each sword swing launches a glowing sword beam, a <strong>B/Y TALK TO</strong> prompt appears beside NPCs and an <strong>EXIT</strong> prompt appears near open edges. Step off an open edge to enter the connected area; NPCs open multi-page dialogue, enemies chase and shoot, and the sword, beam and shield work against them. Import the newly exported file (a fresh library entry, not the old copy) into your emulator to play it.</p>`,
+            <p class="modal-text muted">This is a real SNES ROM with a valid header, checksum, 65816 game code and SPC700 music + sound effect engine. It boots to your starting area: <strong>D-pad / arrow keys</strong> move the hero, <strong>B / Y</strong> swings the sword and talks to NPCs, <strong>A / X</strong> holds the shield, and <strong>Select / Start</strong> casts a fireball once the spell is picked up. The HUD always shows hearts, the fireball spell and mana stock, the 4-slot inventory belt, the rupee counter and the room name; a speech bubble appears above a nearby NPC with a <strong>B/Y TALK TO</strong> prompt and an <strong>EXIT</strong> prompt appears near open edges. Pickups include rupees, heart pieces, the fireball spell, mana potions and inventory tools — when the belt is full, picking up a new item drops the first slot item at that spot. Enemies play a hit sound and bounce back when struck, and each room plays its assigned tune. Step off an open edge to enter the connected area; NPCs open multi-page dialogue, enemies chase and shoot, and the sword, beam, fireball and shield work against them. Import the newly exported file (a fresh library entry, not the old copy) into your emulator to play it.</p>`,
           buttons: [{ label: 'Great!', cls: 'btn-play' }]
         });
       } catch (err) {
@@ -1238,7 +1238,7 @@
       if (act === 'download') downloadBackup();
       else if (act === 'import') $('fileInput').click();
       else if (act === 'demo') {
-        confirmDialog('Load the demo adventure?', 'This replaces your current project with the 8-section demo world “The Ember Crown”, including NPC clues, enemies, two bosses and six tunes.', 'Load Demo', () => {
+        confirmDialog('Load the demo adventure?', 'This replaces your current project with the 8-section demo world “The Ember Crown”, including NPC clues, enemies, two bosses and five tunes.', 'Load Demo', () => {
           if (App.dirty) persistProject();
           replaceProject(D.defaultDemoProject(), 'Demo adventure loaded', true);
         }, true);
