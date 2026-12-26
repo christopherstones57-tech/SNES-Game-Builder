@@ -22,11 +22,11 @@ A complete browser-based game maker for top-down 16-bit action adventures. Every
 | Sword / Talk | Z, Space or Enter | **A** button | **A** (bottom face button) |
 | Shield (hold) | X, K or Shift | **B** button (hold) | **B** |
 | World map | M or Tab | **MAP** button | **LB** or **Start** |
-| Mini-map size | — | **Map: Small/Large/Off** button | **RB** |
+| Mini-map size | — | **Map: Small/Large/Off** button | — |
 | Fireball | F | **FIRE** button | **Y** |
 | Inventory slot | 1–4, or Q / E to cycle | Tap a slot | **LT** / **RT** to cycle |
 | Use item | C | **ITEM** button | **X** |
-| Quest journal | J | **Journal** button | **Select** (Back) |
+| Quest journal | J | **Journal** button | **RB** or **Select** (Back) |
 | Close map | M / Esc | **MAP** or **A** | **B** or **A** |
 | Dialogue / retry | Z / A | **A** | **A** advances; **B** cancels dialogue |
 | Village shop | ↑ / ↓ select, Enter buy, Esc leave | Tap a ware, then **Buy** / **Leave** | D-pad select, **A** buy, **B** leave |

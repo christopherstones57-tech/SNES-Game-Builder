@@ -78,6 +78,16 @@
   function boxOverlap(a, b) {
     return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
   }
+  function boxMoveBlockedBy(curBox, nextBox, otherBox) {
+    if (!boxOverlap(nextBox, otherBox)) return false;
+    if (!boxOverlap(curBox, otherBox)) return true;
+    const otherCx = otherBox.x + otherBox.w / 2, otherCy = otherBox.y + otherBox.h / 2;
+    const curCx = curBox.x + curBox.w / 2, curCy = curBox.y + curBox.h / 2;
+    const nextCx = nextBox.x + nextBox.w / 2, nextCy = nextBox.y + nextBox.h / 2;
+    const curD = (curCx - otherCx) * (curCx - otherCx) + (curCy - otherCy) * (curCy - otherCy);
+    const nextD = (nextCx - otherCx) * (nextCx - otherCx) + (nextCy - otherCy) * (nextCy - otherCy);
+    return nextD < curD;
+  }
 
   /* --------------------------------------------------------------- tiles */
   function tileAt(c, r) {
@@ -209,11 +219,21 @@
     return {
       x: 0, y: 0, dir: 'down', hp: 4, maxHp: 4, invuln: 0,
       attackCooldown: 0, attackTimer: 0, attackDir: 'down', hitIds: new Set(),
-      shield: false, animTime: 0, moving: false, knockX: 0, knockY: 0, iceVx: 0, iceVy: 0
+      shield: false, shieldHold: 0, shieldCooldown: 0, animTime: 0, moving: false, knockX: 0, knockY: 0, iceVx: 0, iceVy: 0
     };
   }
   function playerBox(x, y) { return { x: x + 3, y: y + 7, w: 10, h: 8 }; }
-  function playerCollides(x, y) { return boxHitsSolid(playerBox(x, y), true); }
+  function playerCollides(x, y) {
+    const box = playerBox(x, y);
+    if (boxHitsSolid(box, true)) return true;
+    const p = G.player;
+    const curBox = p ? playerBox(p.x, p.y) : box;
+    for (const en of (G.enemies || [])) {
+      if (!en.alive) continue;
+      if (boxMoveBlockedBy(curBox, box, enemyBox(en))) return true;
+    }
+    return false;
+  }
   function playerOnSlickIce() {
     const p = G.player;
     if (!p) return false;
@@ -478,8 +498,14 @@
     const hb = enemyBox(en);
     const ox = nx - en.x, oy = ny - en.y;
     const box = { x: hb.x + ox, y: hb.y + oy, w: hb.w, h: hb.h };
-    if (en.def && en.def.ignoresHazards) return boxHitsSolidIgnoringHazards(box);
-    return boxHitsSolid(box, false);
+    if (en.def && en.def.ignoresHazards) {
+      if (boxHitsSolidIgnoringHazards(box)) return true;
+    } else if (boxHitsSolid(box, false)) {
+      return true;
+    }
+    const p = G.player;
+    if (p && boxMoveBlockedBy(hb, box, playerBox(p.x, p.y))) return true;
+    return false;
   }
   function moveEnemy(en, dx, dy) {
     let movedX = false, movedY = false;
@@ -2369,7 +2395,24 @@
     const left = G.keyHeld.has('left') || G.touchDir.x < 0 || G.touchHeld.has('left');
     const right = G.keyHeld.has('right') || G.touchDir.x > 0 || G.touchHeld.has('right');
     const shieldHeld = G.keyHeld.has('shield') || G.touchHeld.has('shield') || G.pad.shield;
-    p.shield = shieldHeld && p.attackTimer <= 0 && !G.dialogue;
+    p.shieldCooldown = Math.max(0, p.shieldCooldown - dt);
+    const shieldWanted = shieldHeld && p.attackTimer <= 0 && !G.dialogue;
+    if (p.shieldCooldown > 0) {
+      p.shield = false;
+      p.shieldHold = 0;
+    } else if (shieldWanted) {
+      if (!p.shield) p.shieldHold = 0;
+      p.shield = true;
+      p.shieldHold += dt;
+      if (p.shieldHold >= 5) {
+        p.shield = false;
+        p.shieldHold = 0;
+        p.shieldCooldown = 1;
+      }
+    } else {
+      p.shield = false;
+      p.shieldHold = 0;
+    }
 
     let dx = (right ? 1 : 0) - (left ? 1 : 0);
     let dy = (down ? 1 : 0) - (up ? 1 : 0);
@@ -3913,7 +3956,7 @@
     const sec = G.project.sections[start.section];
     const spawn = findFreeSpawnCell(sec, start.x, start.y);
     p.x = spawn.c * 16; p.y = spawn.r * 16; p.dir = 'down'; p.moving = false; p.animTime = 0;
-    p.knockX = p.knockY = 0; p.iceVx = p.iceVy = 0; p.shield = false; p.attackTimer = 0; p.attackCooldown = 0;
+    p.knockX = p.knockY = 0; p.iceVx = p.iceVy = 0; p.shield = false; p.shieldHold = 0; p.shieldCooldown = 0; p.attackTimer = 0; p.attackCooldown = 0;
     p.invuln = 1.0;
     loadSection(start.section, { fade: true });
     return true;
@@ -4550,7 +4593,7 @@
     if (!p.connected || p.id !== newId) {
       p.connected = true; p.id = newId;
       updatePadStatus(pad);
-      if (SGB.App && SGB.App.toast) SGB.App.toast('🎮 Gamepad connected: ' + shortPadName(newId) + ' — A sword/talk · B shield · X item · Y fireball · LB world map · RB mini-map · LT/RT slots · Start map · Select journal', 3800);
+      if (SGB.App && SGB.App.toast) SGB.App.toast('🎮 Gamepad connected: ' + shortPadName(newId) + ' — A sword/talk · B shield · X item · Y fireball · LB world map · RB journal · LT/RT slots · Start map · Select journal', 3800);
     }
     // Movement: left analog stick (with dead zone) or d-pad.
     let ax = 0, ay = 0;
@@ -4567,7 +4610,7 @@
     if (Math.abs(ax) < 0.02) ax = 0;
     if (Math.abs(ay) < 0.02) ay = 0;
     p.x = ax; p.y = ay;
-    // Standard mapping: A(0) sword/talk, B(1) shield, X(2) use item, Y(3) fireball, LB(4) world map, RB(5) mini-map, LT(6)/RT(7) cycle slots, Start(9) map, Select/Back(8) journal.
+    // Standard mapping: A(0) sword/talk, B(1) shield, X(2) use item, Y(3) fireball, LB(4) world map, RB(5) journal, LT(6)/RT(7) cycle slots, Start(9) map, Select/Back(8) journal.
     const sword = btn(0);
     const shield = btn(1);
     const fire = btn(3);
@@ -4575,8 +4618,8 @@
     const prevSlotBtn = btn(6);
     const nextSlotBtn = btn(7);
     const map = btn(9) || btn(4);
-    const miniMapBtn = btn(5);
-    const journalBtn = btn(8);
+    const miniMapBtn = false;
+    const journalBtn = btn(8) || btn(5);
     const back = btn(1);
     p.shield = shield; p.sword = sword; p.fire = fire; p.item = item; p.prevSlot = prevSlotBtn; p.nextSlot = nextSlotBtn; p.map = map; p.miniMap = miniMapBtn; p.journal = journalBtn; p.back = back;
     const swordEdge = sword && !p.prevSword;

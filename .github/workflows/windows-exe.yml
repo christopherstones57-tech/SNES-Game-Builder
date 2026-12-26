@@ -167,10 +167,15 @@ jobs:
       - name: Publish the GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.4.10
-          name: SNES Game Builder v1.4.10
+          tag_name: v1.4.11
+          name: SNES Game Builder v1.4.11
           body: |
             SNES Game Builder — a Zelda-style adventure game maker with a block editor, custom block studio, 16×16 4-frame pixel sprites, clue-giving NPCs, sword/shooter/cave-bat/armored-knight enemies, multi-hit bosses, SFX studio, multi-tune composer, full adventure Play Test and .sfc ROM export.
+
+            **New in v1.4.11:**
+            - **Shield stamina** — the shield can be held up for up to 5 seconds, then drops for a 1 second cooldown before it can be raised again, in Play Test and exported ROMs.
+            - **Solid enemies** — enemies and bosses now collide with the hero and stop instead of walking inside them, and the hero cannot walk through them either, in Play Test and exported ROMs.
+            - **Gamepad shoulder buttons** — LB opens the world map and RB opens the quest journal during Play Test (Select also opens the journal).
 
             **New in v1.4.10:**
             - **Exported ROM graphics match Play Test** — tile-based palette building keeps each tile's real colours, so hero, NPCs, enemies, buildings, grass, trees and background tiles no longer shift colours in exported ROMs.

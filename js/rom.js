@@ -1490,7 +1490,8 @@
       dialoguePages: 0x24, deathFlag: 0x25, entityCount: 0x26, dmaMode: 0x28,
       pageLo: 0x38, pageHi: 0x39, pageBank: 0x3A,
       dlgLo: 0x3B, dlgHi: 0x3C, dlgBank: 0x3D,
-      oamLo: 0x60, oamHi: 0x61,
+      oamLo: 0x60, oamHi: 0x61, shieldCd: 0x62,
+      shieldHold: 0x3E, shieldHoldHi: 0x3F,
       descLo: 0x70, descHi: 0x71, sprPrio: 0x37
     };
     return { a, Z, assets };
@@ -1609,7 +1610,7 @@
     a.jsr('respawnRun');
     a.bra('mainOam');
     a.label('mainDialogue');
-    a.stz(Z.shieldFlag);
+    a.stz(Z.shieldFlag); a.stz(Z.shieldHold); a.stz(Z.shieldHoldHi);
     a.ldaAbs(0x31); a.beq('mainOam');
     a.jsr('advanceDialogue');
     a.label('mainOam');
@@ -1941,13 +1942,57 @@
     a.stz(Z.frame); a.stz(Z.walkTimer);
     a.rts();
 
+    a.label('checkEntityBlock');
+    a.ldaAbs(Z.entityCount); a.beq('cebFree');
+    a.sta(0x5A);
+    a.ldx16(0);
+    a.label('cebLoop');
+    a.ldaAbsX(0x0800); a.cmp8(2); a.beq('cebActive');
+    a.cmp8(3); a.bne('cebNext');
+    a.label('cebActive');
+    a.ldaAbsX(0x0804); a.beq('cebNext');
+    a.ldaAbsX(0x0800); a.cmp8(3); a.beq('cebBoss');
+    a.lda8(14); a.bra('cebThSet');
+    a.label('cebBoss'); a.lda8(22);
+    a.label('cebThSet'); a.sta(0x5D);
+    a.ldaAbs(0x58); a.cmpAbsX(0x0802); a.bcc('cebCandXNeg');
+    a.sec(); a.sbcAbsX(0x0802); a.sta(0x50); a.bra('cebCandXOk');
+    a.label('cebCandXNeg'); a.ldaAbsX(0x0802); a.sec(); a.sbcAbs(0x58); a.sta(0x50);
+    a.label('cebCandXOk');
+    a.ldaAbs(0x50); a.cmpAbs(0x5D); a.bcs('cebNext');
+    a.ldaAbs(0x59); a.cmpAbsX(0x0803); a.bcc('cebCandYNeg');
+    a.sec(); a.sbcAbsX(0x0803); a.sta(0x51); a.bra('cebCandYOk');
+    a.label('cebCandYNeg'); a.ldaAbsX(0x0803); a.sec(); a.sbcAbs(0x59); a.sta(0x51);
+    a.label('cebCandYOk');
+    a.ldaAbs(0x51); a.cmpAbs(0x5D); a.bcs('cebNext');
+    a.ldaAbs(Z.heroX); a.cmpAbsX(0x0802); a.bcc('cebCurXNeg');
+    a.sec(); a.sbcAbsX(0x0802); a.sta(0x52); a.bra('cebCurXOk');
+    a.label('cebCurXNeg'); a.ldaAbsX(0x0802); a.sec(); a.sbcAbs(Z.heroX); a.sta(0x52);
+    a.label('cebCurXOk');
+    a.ldaAbs(Z.heroY); a.cmpAbsX(0x0803); a.bcc('cebCurYNeg');
+    a.sec(); a.sbcAbsX(0x0803); a.sta(0x53); a.bra('cebCurYOk');
+    a.label('cebCurYNeg'); a.ldaAbsX(0x0803); a.sec(); a.sbcAbs(Z.heroY); a.sta(0x53);
+    a.label('cebCurYOk');
+    a.ldaAbs(0x52); a.cmpAbs(0x5D); a.bcs('cebBlock');
+    a.ldaAbs(0x53); a.cmpAbs(0x5D); a.bcs('cebBlock');
+    a.ldaAbs(0x50); a.cmpAbs(0x52); a.bcc('cebBlock');
+    a.ldaAbs(0x51); a.cmpAbs(0x53); a.bcc('cebBlock');
+    a.ldaAbs(0x50); a.cmpAbs(0x52); a.bne('cebNext');
+    a.ldaAbs(0x51); a.cmpAbs(0x53); a.beq('cebBlock');
+    a.bra('cebNext');
+    a.label('cebBlock'); a.lda8(1); a.rts();
+    a.label('cebNext');
+    for (let i = 0; i < 16; i++) a.inx();
+    a.decAbs(0x5A); a.bne('cebLoop');
+    a.label('cebFree'); a.lda8(0); a.rts();
     a.label('checkPos');
     a.ldaAbs(0x59); a.clc(); a.adc8(0x02); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x50);
     a.ldaAbs(0x59); a.clc(); a.adc8(0x0D); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x51);
     a.ldaAbs(0x58); a.clc(); a.adc8(0x02); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x52);
     a.ldaAbs(0x58); a.clc(); a.adc8(0x0D); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x53);
-    a.jsr('checkCorners');
-    a.rts();
+    a.jsr('checkCorners'); a.bne('cpBlocked');
+    a.jsr('checkEntityBlock'); a.rts();
+    a.label('cpBlocked'); a.lda8(0x01); a.rts();
     a.label('checkCorners');
     a.ldaAbs(0x50); a.sta(0x54); a.ldaAbs(0x52); a.sta(0x55); a.jsr('cellSolid'); a.bne('ccBlocked');
     a.ldaAbs(0x50); a.sta(0x54); a.ldaAbs(0x53); a.sta(0x55); a.jsr('cellSolid'); a.bne('ccBlocked');
@@ -2136,6 +2181,7 @@
     a.lda8(3); a.sta(Z.hp);
     a.lda8(0x3C); a.sta(Z.invuln);
     a.stz(Z.attackTimer); a.stz(Z.attackCooldown); a.stz(Z.shieldFlag);
+    a.stz(Z.shieldHold); a.stz(Z.shieldHoldHi); a.stz(Z.shieldCd);
     a.stz(Z.dialogueActive); a.stz(Z.deathFlag); a.stz(Z.frame); a.stz(Z.walkTimer);
     a.jsr('loadSection');
     a.rts();
@@ -2155,7 +2201,7 @@
     a.ldaAbs(Z.dlgHi); a.adc8(0); a.sta(Z.pageHi);
     a.ldaAbs(Z.dlgBank); a.sta(Z.pageBank);
     a.lda8(1); a.sta(Z.dialogueActive);
-    a.stz(Z.attackTimer); a.stz(Z.shieldFlag);
+    a.stz(Z.attackTimer); a.stz(Z.shieldFlag); a.stz(Z.shieldHold); a.stz(Z.shieldHoldHi);
     a.lda8(2); a.sta(Z.dmaMode);
     a.rts();
 
@@ -2340,11 +2386,13 @@
     a.label('ueNoTouchB');
     a.ldaAbsX(0x0805); a.and8(0x01); a.bne('ueShooter');
     a.ldaAbs(0x52); a.cmpAbs(0x54); a.bcs('ubMoveX');
+    a.jsr('checkStepY'); a.bne('ueNext');
     a.ldaAbs(0x55); a.bmi('ubMoveUp');
     a.ldaAbsX(0x0803); a.clc(); a.adcAbsX(0x080A); a.staAbsX(0x0803); a.bra('ueNext');
     a.label('ubMoveUp');
     a.ldaAbsX(0x0803); a.sec(); a.sbcAbsX(0x080A); a.staAbsX(0x0803); a.bra('ueNext');
     a.label('ubMoveX');
+    a.jsr('checkStepX'); a.bne('ueNext');
     a.ldaAbs(0x53); a.bmi('ubMoveLeft');
     a.ldaAbsX(0x0802); a.clc(); a.adcAbsX(0x080A); a.staAbsX(0x0802); a.bra('ueNext');
     a.label('ubMoveLeft');
@@ -2388,6 +2436,30 @@
     for (let i = 0; i < 16; i++) a.inx();
     a.decAbs(0x30); a.bne('ueLoop');
     a.label('ueDone'); a.rts();
+    a.label('checkStepX');
+    a.ldaAbsX(0x0800); a.cmp8(3); a.beq('csxBoss');
+    a.lda8(14); a.bra('csxThSet');
+    a.label('csxBoss'); a.lda8(22);
+    a.label('csxThSet'); a.sta(0x5D);
+    a.ldaAbs(0x54); a.cmpAbs(0x5D); a.bcs('csxFree');
+    a.ldaAbs(0x52); a.sec(); a.sbcAbsX(0x080A); a.bcs('csxNewAbs');
+    a.lda8(0);
+    a.label('csxNewAbs');
+    a.cmpAbs(0x5D); a.bcs('csxFree');
+    a.lda8(1); a.rts();
+    a.label('csxFree'); a.lda8(0); a.rts();
+    a.label('checkStepY');
+    a.ldaAbsX(0x0800); a.cmp8(3); a.beq('csyBoss');
+    a.lda8(14); a.bra('csyThSet');
+    a.label('csyBoss'); a.lda8(22);
+    a.label('csyThSet'); a.sta(0x5D);
+    a.ldaAbs(0x52); a.cmpAbs(0x5D); a.bcs('csyFree');
+    a.ldaAbs(0x54); a.sec(); a.sbcAbsX(0x080A); a.bcs('csyNewAbs');
+    a.lda8(0);
+    a.label('csyNewAbs');
+    a.cmpAbs(0x5D); a.bcs('csyFree');
+    a.lda8(1); a.rts();
+    a.label('csyFree'); a.lda8(0); a.rts();
     a.label('spawnShot');
     a.phx();
     a.ldx16(0);
@@ -3774,7 +3846,8 @@
       curTune: 0x2D, apuToken: 0x2E, shieldSfxCd: 0x2F,
       pageLo: 0x38, pageHi: 0x39, pageBank: 0x3A,
       dlgLo: 0x3B, dlgHi: 0x3C, dlgBank: 0x3D,
-      oamLo: 0x60, oamHi: 0x61,
+      oamLo: 0x60, oamHi: 0x61, shieldCd: 0x62,
+      shieldHold: 0x3E, shieldHoldHi: 0x3F,
       descLo: 0x70, descHi: 0x71, sprPrio: 0x37
     };
     return { a, Z, assets };
@@ -3833,7 +3906,8 @@
     [Z.dir, Z.frame, Z.walkTimer, Z.pad, Z.padExtra, Z.prevSword, Z.attackTimer, Z.attackCooldown,
       Z.attackDir, Z.shieldFlag, Z.invuln, Z.frameCounter, Z.sectionHi, Z.dialogueActive,
       Z.dialoguePage, Z.dialoguePages, Z.deathFlag, Z.entityCount, Z.dmaMode,
-      Z.nearNpc, Z.promptCur, Z.promptLo, Z.promptHi, Z.promptBank, Z.shieldSfxCd].forEach((z) => a.sta(z));
+      Z.nearNpc, Z.promptCur, Z.promptLo, Z.promptHi, Z.promptBank, Z.shieldSfxCd,
+      Z.shieldHold, Z.shieldHoldHi, Z.shieldCd].forEach((z) => a.sta(z));
     a.lda8(0xFE); a.sta(Z.curTune);
     a.lda8(0x20); a.sta(Z.apuToken);
     a.lda8(0x03); a.sta(Z.hp); a.sta(Z.maxHp);
@@ -3883,9 +3957,21 @@
     a.jsr('tryCastFireball');
     a.label('noCast');
     a.stz(Z.shieldFlag);
-    a.ldaAbs(0x32); a.beq('shieldDone');
-    a.ldaAbs(Z.attackTimer); a.bne('shieldDone');
+    a.ldaAbs(Z.shieldCd); a.beq('shieldCdZero'); a.decAbs(Z.shieldCd);
+    a.label('shieldCdZero');
+    a.ldaAbs(0x32); a.beq('shieldLower');
+    a.ldaAbs(Z.attackTimer); a.bne('shieldLower');
+    a.ldaAbs(Z.shieldCd); a.bne('shieldLower');
     a.lda8(0x01); a.sta(Z.shieldFlag);
+    a.incAbs(Z.shieldHold); a.bne('shieldHoldOk'); a.incAbs(Z.shieldHoldHi);
+    a.label('shieldHoldOk');
+    a.ldaAbs(Z.shieldHoldHi); a.cmp8(0x01); a.bcc('shieldDone');
+    a.ldaAbs(Z.shieldHold); a.cmp8(0x2C); a.bcc('shieldDone');
+    a.stz(Z.shieldFlag); a.stz(Z.shieldHold); a.stz(Z.shieldHoldHi);
+    a.lda8(60); a.sta(Z.shieldCd);
+    a.bra('shieldDone');
+    a.label('shieldLower');
+    a.stz(Z.shieldHold); a.stz(Z.shieldHoldHi);
     a.label('shieldDone');
     a.ldaAbs(Z.attackTimer); a.beq('atZero'); a.decAbs(Z.attackTimer);
     a.label('atZero');
@@ -3905,7 +3991,7 @@
     a.jsr('respawnRun');
     a.bra('mainOam');
     a.label('mainDialogue');
-    a.stz(Z.shieldFlag);
+    a.stz(Z.shieldFlag); a.stz(Z.shieldHold); a.stz(Z.shieldHoldHi);
     a.ldaAbs(0x31); a.beq('mainOam');
     a.jsr('advanceDialogue');
     a.label('mainOam');
@@ -4390,13 +4476,57 @@
     a.stz(Z.frame); a.stz(Z.walkTimer);
     a.rts();
 
+    a.label('checkEntityBlock');
+    a.ldaAbs(Z.entityCount); a.beq('cebFree');
+    a.sta(0x5A);
+    a.ldx16(0);
+    a.label('cebLoop');
+    a.ldaAbsX(0x0800); a.cmp8(2); a.beq('cebActive');
+    a.cmp8(3); a.bne('cebNext');
+    a.label('cebActive');
+    a.ldaAbsX(0x0804); a.beq('cebNext');
+    a.ldaAbsX(0x0800); a.cmp8(3); a.beq('cebBoss');
+    a.lda8(14); a.bra('cebThSet');
+    a.label('cebBoss'); a.lda8(22);
+    a.label('cebThSet'); a.sta(0x5D);
+    a.ldaAbs(0x58); a.cmpAbsX(0x0802); a.bcc('cebCandXNeg');
+    a.sec(); a.sbcAbsX(0x0802); a.sta(0x50); a.bra('cebCandXOk');
+    a.label('cebCandXNeg'); a.ldaAbsX(0x0802); a.sec(); a.sbcAbs(0x58); a.sta(0x50);
+    a.label('cebCandXOk');
+    a.ldaAbs(0x50); a.cmpAbs(0x5D); a.bcs('cebNext');
+    a.ldaAbs(0x59); a.cmpAbsX(0x0803); a.bcc('cebCandYNeg');
+    a.sec(); a.sbcAbsX(0x0803); a.sta(0x51); a.bra('cebCandYOk');
+    a.label('cebCandYNeg'); a.ldaAbsX(0x0803); a.sec(); a.sbcAbs(0x59); a.sta(0x51);
+    a.label('cebCandYOk');
+    a.ldaAbs(0x51); a.cmpAbs(0x5D); a.bcs('cebNext');
+    a.ldaAbs(Z.heroX); a.cmpAbsX(0x0802); a.bcc('cebCurXNeg');
+    a.sec(); a.sbcAbsX(0x0802); a.sta(0x52); a.bra('cebCurXOk');
+    a.label('cebCurXNeg'); a.ldaAbsX(0x0802); a.sec(); a.sbcAbs(Z.heroX); a.sta(0x52);
+    a.label('cebCurXOk');
+    a.ldaAbs(Z.heroY); a.cmpAbsX(0x0803); a.bcc('cebCurYNeg');
+    a.sec(); a.sbcAbsX(0x0803); a.sta(0x53); a.bra('cebCurYOk');
+    a.label('cebCurYNeg'); a.ldaAbsX(0x0803); a.sec(); a.sbcAbs(Z.heroY); a.sta(0x53);
+    a.label('cebCurYOk');
+    a.ldaAbs(0x52); a.cmpAbs(0x5D); a.bcs('cebBlock');
+    a.ldaAbs(0x53); a.cmpAbs(0x5D); a.bcs('cebBlock');
+    a.ldaAbs(0x50); a.cmpAbs(0x52); a.bcc('cebBlock');
+    a.ldaAbs(0x51); a.cmpAbs(0x53); a.bcc('cebBlock');
+    a.ldaAbs(0x50); a.cmpAbs(0x52); a.bne('cebNext');
+    a.ldaAbs(0x51); a.cmpAbs(0x53); a.beq('cebBlock');
+    a.bra('cebNext');
+    a.label('cebBlock'); a.lda8(1); a.rts();
+    a.label('cebNext');
+    for (let i = 0; i < 16; i++) a.inx();
+    a.decAbs(0x5A); a.bne('cebLoop');
+    a.label('cebFree'); a.lda8(0); a.rts();
     a.label('checkPos');
     a.ldaAbs(0x59); a.clc(); a.adc8(0x02); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x50);
     a.ldaAbs(0x59); a.clc(); a.adc8(0x0D); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x51);
     a.ldaAbs(0x58); a.clc(); a.adc8(0x02); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x52);
     a.ldaAbs(0x58); a.clc(); a.adc8(0x0D); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x53);
-    a.jsr('checkCorners');
-    a.rts();
+    a.jsr('checkCorners'); a.bne('cpBlocked');
+    a.jsr('checkEntityBlock'); a.rts();
+    a.label('cpBlocked'); a.lda8(0x01); a.rts();
     a.label('checkCorners');
     a.ldaAbs(0x50); a.sta(0x54); a.ldaAbs(0x52); a.sta(0x55); a.jsr('cellSolid'); a.bne('ccBlocked');
     a.ldaAbs(0x50); a.sta(0x54); a.ldaAbs(0x53); a.sta(0x55); a.jsr('cellSolid'); a.bne('ccBlocked');
@@ -4579,6 +4709,7 @@
     a.lda8(3); a.sta(Z.hp);
     a.lda8(0x3C); a.sta(Z.invuln);
     a.stz(Z.attackTimer); a.stz(Z.attackCooldown); a.stz(Z.shieldFlag);
+    a.stz(Z.shieldHold); a.stz(Z.shieldHoldHi); a.stz(Z.shieldCd);
     a.stz(Z.dialogueActive); a.stz(Z.deathFlag); a.stz(Z.frame); a.stz(Z.walkTimer);
     a.jsr('loadSection');
     a.rts();
@@ -4596,7 +4727,7 @@
     a.ldaAbs(Z.dlgHi); a.adc8(0); a.sta(Z.pageHi);
     a.ldaAbs(Z.dlgBank); a.sta(Z.pageBank);
     a.lda8(1); a.sta(Z.dialogueActive);
-    a.stz(Z.attackTimer); a.stz(Z.shieldFlag);
+    a.stz(Z.attackTimer); a.stz(Z.shieldFlag); a.stz(Z.shieldHold); a.stz(Z.shieldHoldHi);
     a.stz(Z.promptCur);
     a.lda8(2); a.sta(Z.dmaMode);
     a.lda8(sfxCmdFor('talk')); a.jsr('playSfx');
@@ -4735,11 +4866,13 @@
     a.label('ueNoTouch');
     a.ldaAbsX(0x0805); a.and8(0x01); a.bne('ueShooter');
     a.ldaAbs(0x52); a.cmpAbs(0x54); a.bcs('ueMoveX');
+    a.jsr('checkStepY'); a.bne('ueNext');
     a.ldaAbs(0x55); a.bmi('ueMoveUp');
     a.ldaAbsX(0x0803); a.clc(); a.adcAbsX(0x080A); a.staAbsX(0x0803); a.bra('ueNext');
     a.label('ueMoveUp');
     a.ldaAbsX(0x0803); a.sec(); a.sbcAbsX(0x080A); a.staAbsX(0x0803); a.bra('ueNext');
     a.label('ueMoveX');
+    a.jsr('checkStepX'); a.bne('ueNext');
     a.ldaAbs(0x53); a.bmi('ueMoveLeft');
     a.ldaAbsX(0x0802); a.clc(); a.adcAbsX(0x080A); a.staAbsX(0x0802); a.bra('ueNext');
     a.label('ueMoveLeft');
@@ -4775,11 +4908,13 @@
     a.label('ueNoTouchB');
     a.ldaAbsX(0x0805); a.and8(0x01); a.bne('ueShooter');
     a.ldaAbs(0x52); a.cmpAbs(0x54); a.bcs('ubMoveX');
+    a.jsr('checkStepY'); a.bne('ueNext');
     a.ldaAbs(0x55); a.bmi('ubMoveUp');
     a.ldaAbsX(0x0803); a.clc(); a.adcAbsX(0x080A); a.staAbsX(0x0803); a.bra('ueNext');
     a.label('ubMoveUp');
     a.ldaAbsX(0x0803); a.sec(); a.sbcAbsX(0x080A); a.staAbsX(0x0803); a.bra('ueNext');
     a.label('ubMoveX');
+    a.jsr('checkStepX'); a.bne('ueNext');
     a.ldaAbs(0x53); a.bmi('ubMoveLeft');
     a.ldaAbsX(0x0802); a.clc(); a.adcAbsX(0x080A); a.staAbsX(0x0802); a.bra('ueNext');
     a.label('ubMoveLeft');
@@ -4823,6 +4958,30 @@
     for (let i = 0; i < 16; i++) a.inx();
     a.decAbs(0x30); a.bne('ueLoop');
     a.label('ueDone'); a.rts();
+    a.label('checkStepX');
+    a.ldaAbsX(0x0800); a.cmp8(3); a.beq('csxBoss');
+    a.lda8(14); a.bra('csxThSet');
+    a.label('csxBoss'); a.lda8(22);
+    a.label('csxThSet'); a.sta(0x5D);
+    a.ldaAbs(0x54); a.cmpAbs(0x5D); a.bcs('csxFree');
+    a.ldaAbs(0x52); a.sec(); a.sbcAbsX(0x080A); a.bcs('csxNewAbs');
+    a.lda8(0);
+    a.label('csxNewAbs');
+    a.cmpAbs(0x5D); a.bcs('csxFree');
+    a.lda8(1); a.rts();
+    a.label('csxFree'); a.lda8(0); a.rts();
+    a.label('checkStepY');
+    a.ldaAbsX(0x0800); a.cmp8(3); a.beq('csyBoss');
+    a.lda8(14); a.bra('csyThSet');
+    a.label('csyBoss'); a.lda8(22);
+    a.label('csyThSet'); a.sta(0x5D);
+    a.ldaAbs(0x52); a.cmpAbs(0x5D); a.bcs('csyFree');
+    a.ldaAbs(0x54); a.sec(); a.sbcAbsX(0x080A); a.bcs('csyNewAbs');
+    a.lda8(0);
+    a.label('csyNewAbs');
+    a.cmpAbs(0x5D); a.bcs('csyFree');
+    a.lda8(1); a.rts();
+    a.label('csyFree'); a.lda8(0); a.rts();
     a.label('spawnShot');
     a.phx();
     a.ldx16(0);
