@@ -1210,12 +1210,12 @@
             <div class="rom-facts">
               <div><span>Format</span><b>LoROM .sfc cartridge</b></div>
               <div><span>Scene</span><b>${esc(info.section || 'No area')}</b></div>
-              <div><span>Graphics</span><b>${info.uniqueTiles} 8×8 tiles · 16 colours</b></div>
+              <div><span>Graphics</span><b>${info.uniqueTiles} 8×8 tiles · ${info.palettes || 1} palettes</b></div>
               <div><span>Checksum</span><b>$${info.checksum.toString(16).toUpperCase().padStart(4, '0')}</b></div>
               <div><span>Project data</span><b>${info.embedded ? 'Embedded in cartridge' : 'Too large to embed'}</b></div>
             </div>
             <p class="modal-text"><a class="btn btn-save rom-download-link" href="${esc(info.downloadUrl || '#')}" download="${esc(info.filename)}">Download ${esc(info.filename)} again</a></p>
-            <p class="modal-text muted">This is a real SNES ROM with a valid header, checksum and 65816 game code. It boots to your starting area, where you can walk the hero around with the <strong>D-pad or arrow keys</strong> — solid blocks from your project stop you. Use <strong>Play Test</strong> in the builder for the full interactive sword, shield, NPC, enemy, boss and map gameplay.</p>`,
+            <p class="modal-text muted">This is a real SNES ROM with a valid header, checksum and 65816 game code. It boots to your starting area, where you can walk the hero around with the <strong>D-pad or arrow keys</strong> — solid blocks from your project stop you, and <strong>Start</strong> returns to the starting point. Import the newly exported file (a fresh library entry, not the old copy) into your emulator to play it. Use <strong>Play Test</strong> in the builder for the full interactive sword, shield, NPC, enemy, boss and map gameplay.</p>`,
           buttons: [{ label: 'Great!', cls: 'btn-play' }]
         });
       } catch (err) {

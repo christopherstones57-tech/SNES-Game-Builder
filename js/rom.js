@@ -111,7 +111,7 @@
   }
   function pixelText(g, text, x, y, color, shadow) {
     const t = cleanText(text, 80);
-    if (shadow) drawRaw(g, t, x + 1, y + 1, shadow, 2);
+    if (shadow) drawRaw(g, t, x + 1, y + 1, shadow, 1);
     drawRaw(g, t, x, y, color, 1);
   }
   function drawRaw(g, t, x, y, color, scale) {
@@ -146,8 +146,9 @@
     }
     const sec = start ? project.sections[start.section] : null;
     const title = cleanText(project.title || 'SNES Adventure', 30);
-    pixelText(g, title, 8, 5, '#ffe27a', '#5a3a00');
-    pixelText(g, 'AREA: ' + cleanText(sec ? sec.name : 'NO AREA', 24), 8, 17, '#8fe0ff', '#102a3a');
+    pixelText(g, title, 8, 4, '#ffe27a', '#5a3a00');
+    pixelText(g, 'AREA: ' + cleanText(sec ? sec.name : 'NO AREA', 24), 8, 14, '#8fe0ff', '#102a3a');
+    pixelText(g, 'D-PAD MOVE  START RESET', 8, 23, '#8fe0ff', '#102a3a');
     // little hearts on the HUD
     const heart = ['0110110', '1111111', '1111111', '0111110', '0011100', '0001000'];
     for (let h = 0; h < 3; h++) {
@@ -197,92 +198,212 @@
     return { imageData: g.getImageData(0, 0, W, H), width: W, height: H, start, sec, secName: sec ? sec.name : null };
   }
 
-  /* ---------------------------------------------------- palette + tiles */
-  function quantize(imageData) {
+  /* ------------------------------------------- palettes + tiles (8 x 16) */
+  function quantizeScene(imageData) {
     const data = imageData.data;
     const W = imageData.width, H = imageData.height;
-    const bins = new Map();
+    // Count exact colours; the rendered pixel-art scenes keep this small.
+    const counts = new Map();
     for (let i = 0; i < data.length; i += 4) {
-      const r = data[i], g = data[i + 1], b = data[i + 2];
-      const key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
-      let e = bins.get(key);
-      if (!e) { e = { key, n: 0, r: 0, g: 0, b: 0 }; bins.set(key, e); }
-      e.n++; e.r += r; e.g += g; e.b += b;
+      const key = (data[i] << 16) | (data[i + 1] << 8) | data[i + 2];
+      counts.set(key, (counts.get(key) || 0) + 1);
     }
-    function boxStats(box) {
-      let n = 0, sr = 0, sg = 0, sb = 0, minR = 255, maxR = 0, minG = 255, maxG = 0, minB = 255, maxB = 0;
-      for (const e of box) {
-        const r = e.r / e.n, g = e.g / e.n, b = e.b / e.n;
-        n += e.n; sr += e.r; sg += e.g; sb += e.b;
-        if (r < minR) minR = r; if (r > maxR) maxR = r;
-        if (g < minG) minG = g; if (g > maxG) maxG = g;
-        if (b < minB) minB = b; if (b > maxB) maxB = b;
-      }
-      return { n, r: sr / n, g: sg / n, b: sb / n, minR, maxR, minG, maxG, minB, maxB };
-    }
-    let boxes = [{ bins: Array.from(bins.values()), st: null }];
-    boxes[0].st = boxStats(boxes[0].bins);
-    let guard = 0;
-    while (boxes.length < 16 && guard++ < 64) {
-      let bi = -1, best = -1;
-      for (let i = 0; i < boxes.length; i++) {
-        const bx = boxes[i]; if (bx.bins.length < 2) continue;
-        const st = bx.st;
-        const range = Math.max(st.maxR - st.minR, st.maxG - st.minG, st.maxB - st.minB);
-        const score = (st.n + 1) * (range + 8);
-        if (score > best) { best = score; bi = i; }
-      }
-      if (bi < 0) break;
-      const box = boxes[bi].bins, st = boxes[bi].st;
-      const channel = (st.maxR - st.minR >= st.maxG - st.minG && st.maxR - st.minR >= st.maxB - st.minB) ? 'r'
-        : (st.maxG - st.minG >= st.maxB - st.minB ? 'g' : 'b');
-      const ch = channel === 'r' ? 0 : channel === 'g' ? 1 : 2;
-      box.sort((a, b) => (a[channel] / a.n) - (b[channel] / b.n));
-      let total = 0; for (const e of box) total += e.n;
-      let acc = 0, split = 1;
-      for (let i = 0; i < box.length - 1; i++) { acc += box[i].n; if (acc >= total / 2) { split = i + 1; break; } }
-      split = Math.max(1, Math.min(box.length - 1, split));
-      const left = box.slice(0, split), right = box.slice(split);
-      if (!left.length || !right.length) break;
-      boxes.splice(bi, 1, { bins: left, st: boxStats(left) }, { bins: right, st: boxStats(right) });
-    }
-    let palette = boxes.map((bx) => [Math.round(bx.st.r), Math.round(bx.st.g), Math.round(bx.st.b)]);
-    while (palette.length < 16) palette.push([0, 0, 0]);
-    palette.sort((a, b) => (a[0] * 0.299 + a[1] * 0.587 + a[2] * 0.114) - (b[0] * 0.299 + b[1] * 0.587 + b[2] * 0.114));
-    palette = palette.slice(0, 16);
-    // map every 15-bit colour bin to nearest palette entry
-    const map = new Int16Array(32768).fill(-1);
-    const rep = new Uint8Array(32768 * 3);
-    for (const [key, e] of bins) {
-      rep[key * 3] = Math.round(e.r / e.n); rep[key * 3 + 1] = Math.round(e.g / e.n); rep[key * 3 + 2] = Math.round(e.b / e.n);
-    }
-    const pixels = new Uint8Array(W * H);
+    const all = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+    const K = Math.min(128, all.length);
+    const cols = all.slice(0, K).map(([key, w]) => ({ r: (key >> 16) & 255, g: (key >> 8) & 255, b: key & 255, w }));
+    const backdrop = { r: cols[0].r, g: cols[0].g, b: cols[0].b };
+    // Map every pixel to its nearest source colour (colour 0 is the backdrop).
+    const px = new Uint8Array(W * H);
     for (let i = 0, p = 0; i < data.length; i += 4, p++) {
       const r = data[i], g = data[i + 1], b = data[i + 2];
-      const key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
-      let idx = map[key];
-      if (idx < 0) {
-        const rr = rep[key * 3], gg = rep[key * 3 + 1], bb = rep[key * 3 + 2];
-        let bd = Infinity;
-        for (let k = 0; k < 16; k++) {
-          const pr = palette[k][0], pg = palette[k][1], pb = palette[k][2];
-          const d = (pr - rr) * (pr - rr) * 0.3 + (pg - gg) * (pg - gg) * 0.59 + (pb - bb) * (pb - bb) * 0.11;
-          if (d < bd) { bd = d; idx = k; }
-        }
-        map[key] = idx;
+      let best = 0, bd = Infinity;
+      for (let k = 0; k < K; k++) {
+        const c = cols[k];
+        const dr = c.r - r, dg = c.g - g, db = c.b - b;
+        const d = dr * dr * 0.3 + dg * dg * 0.59 + db * db * 0.11;
+        if (d < bd) { bd = d; best = k; }
       }
-      pixels[p] = idx;
+      px[p] = best;
     }
-    return { palette, pixels, W, H };
+    // Group the non-backdrop colours into 8 SNES background palettes of 15
+    // colours each (index 0 of every palette is the shared backdrop colour).
+    // The two most common contrasting colours (usually the path and dark ink)
+    // are repeated in every palette so mixed text, HUD and sprite tiles keep them.
+    const NP = 8, MAXC = 15;
+    const other = [];
+    for (let i = 1; i < K; i++) other.push(i);
+    const reservedIdx = [];
+    for (const idx of other) {
+      const c = cols[idx];
+      const dr = c.r - backdrop.r, dg = c.g - backdrop.g, db = c.b - backdrop.b;
+      if (dr * dr * 0.3 + dg * dg * 0.59 + db * db * 0.11 < 900) continue;
+      reservedIdx.push(idx);
+      if (reservedIdx.length >= 2) break;
+    }
+    const reserved = reservedIdx.map((idx) => cols[idx]);
+    const free = other.filter((idx) => reservedIdx.indexOf(idx) < 0);
+    const clusterCap = Math.max(1, MAXC - reserved.length);
+    const centers = [];
+    if (free.length > 0) {
+      let start = 0;
+      for (let i = 1; i < free.length; i++) if (cols[free[i]].w > cols[free[start]].w) start = i;
+      centers.push({ r: cols[free[start]].r, g: cols[free[start]].g, b: cols[free[start]].b, idx: free[start] });
+      while (centers.length < NP && centers.length < free.length) {
+        let best = -1, bestScore = -1;
+        for (const idx of free) {
+          const c = cols[idx];
+          if (c.w < 4 && free.length > 16) continue;
+          let md = Infinity;
+          for (const ce of centers) {
+            const dr = ce.r - c.r, dg = ce.g - c.g, db = ce.b - c.b;
+            const d = dr * dr * 0.3 + dg * dg * 0.59 + db * db * 0.11;
+            if (d < md) md = d;
+          }
+          const score = md * (1 + Math.sqrt(c.w));
+          if (score > bestScore) { bestScore = score; best = idx; }
+        }
+        if (best < 0) {
+          for (const idx of free) { if (!centers.some((ce) => ce.idx === idx)) { best = idx; break; } }
+        }
+        if (best < 0) break;
+        const c = cols[best];
+        centers.push({ r: c.r, g: c.g, b: c.b, idx: best });
+      }
+    }
+    while (centers.length < NP) centers.push({ r: backdrop.r, g: backdrop.g, b: backdrop.b, idx: -1 });
+    const assign = new Uint8Array(K);
+    if (free.length > 0) {
+      for (let iter = 0; iter < 25; iter++) {
+        const sums = Array.from({ length: NP }, () => ({ r: 0, g: 0, b: 0, w: 0 }));
+        for (const idx of free) {
+          const c = cols[idx];
+          let best = 0, bd = Infinity;
+          for (let j = 0; j < NP; j++) {
+            const ce = centers[j];
+            const dr = ce.r - c.r, dg = ce.g - c.g, db = ce.b - c.b;
+            const d = dr * dr * 0.3 + dg * dg * 0.59 + db * db * 0.11;
+            if (d < bd) { bd = d; best = j; }
+          }
+          assign[idx] = best;
+          const s = sums[best]; s.r += c.r * c.w; s.g += c.g * c.w; s.b += c.b * c.w; s.w += c.w;
+        }
+        for (let j = 0; j < NP; j++) {
+          const s = sums[j];
+          if (s.w > 0) centers[j] = { r: s.r / s.w, g: s.g / s.w, b: s.b / s.w, idx: centers[j].idx };
+        }
+      }
+    }
+    // Build the palettes, merging near colours when a cluster is over capacity.
+    const palettes = [];
+    for (let p = 0; p < NP; p++) {
+      const entries = [];
+      for (const idx of free) {
+        if (assign[idx] !== p) continue;
+        const c = cols[idx];
+        entries.push({ r: c.r, g: c.g, b: c.b, w: c.w });
+      }
+      while (entries.length > clusterCap) {
+        let bi = 0, bj = 1, bd = Infinity;
+        for (let a = 0; a < entries.length; a++) {
+          for (let b = a + 1; b < entries.length; b++) {
+            const dr = entries[a].r - entries[b].r, dg = entries[a].g - entries[b].g, db = entries[a].b - entries[b].b;
+            const d = dr * dr * 0.3 + dg * dg * 0.59 + db * db * 0.11;
+            if (d < bd) { bd = d; bi = a; bj = b; }
+          }
+        }
+        const A = entries[bi], B = entries[bj];
+        const w = A.w + B.w;
+        entries[bi] = {
+          r: Math.round((A.r * A.w + B.r * B.w) / w),
+          g: Math.round((A.g * A.w + B.g * B.w) / w),
+          b: Math.round((A.b * A.w + B.b * B.w) / w),
+          w
+        };
+        entries.splice(bj, 1);
+      }
+      const pal = [backdrop];
+      for (const e of reserved) pal.push({ r: e.r, g: e.g, b: e.b, w: e.w });
+      for (const e of entries) pal.push(e);
+      while (pal.length < 16) pal.push(backdrop);
+      palettes.push(pal);
+    }
+    // Nearest colour inside each palette for every source colour.
+    const toLocal = [];
+    const errors = [];
+    for (let p = 0; p < NP; p++) {
+      const map = new Uint8Array(K);
+      const err = new Float32Array(K);
+      const pal = palettes[p];
+      for (let i = 0; i < K; i++) {
+        const c = cols[i];
+        let best = 0, bd = Infinity;
+        for (let q = 0; q < 16; q++) {
+          const pc = pal[q];
+          const dr = pc.r - c.r, dg = pc.g - c.g, db = pc.b - c.b;
+          const d = dr * dr * 0.3 + dg * dg * 0.59 + db * db * 0.11;
+          if (d < bd) { bd = d; best = q; }
+        }
+        map[i] = best; err[i] = bd;
+      }
+      toLocal.push(map); errors.push(err);
+    }
+    // Choose the palette for each 8x8 tile that reproduces its pixels closest.
+    const tw = Math.ceil(W / 8), th = Math.ceil(H / 8);
+    const paletteIdx = new Uint8Array(W * H);
+    const colorIdx = new Uint8Array(W * H);
+    for (let ty = 0; ty < th; ty++) {
+      for (let tx = 0; tx < tw; tx++) {
+        let bestP = 0, bestErr = Infinity;
+        for (let p = 0; p < NP && bestErr > 0; p++) {
+          let err = 0;
+          const errMap = errors[p];
+          for (let y = 0; y < 8 && err < bestErr; y++) {
+            const sy = ty * 8 + y;
+            if (sy >= H) break;
+            for (let x = 0; x < 8; x++) {
+              const sx = tx * 8 + x;
+              if (sx >= W) continue;
+              err += errMap[px[sy * W + sx]];
+              if (err >= bestErr) break;
+            }
+          }
+          if (err < bestErr) { bestErr = err; bestP = p; }
+        }
+        const map = toLocal[bestP];
+        for (let y = 0; y < 8; y++) {
+          const sy = ty * 8 + y;
+          if (sy >= H) break;
+          for (let x = 0; x < 8; x++) {
+            const sx = tx * 8 + x;
+            if (sx >= W) continue;
+            const pos = sy * W + sx;
+            paletteIdx[pos] = bestP;
+            colorIdx[pos] = map[px[pos]];
+          }
+        }
+      }
+    }
+    const paletteBytes = new Uint8Array(NP * 32);
+    for (let p = 0; p < NP; p++) {
+      for (let q = 0; q < 16; q++) {
+        const c = palettes[p][q];
+        const bgr = (((c.b >> 3) & 31) << 10) | (((c.g >> 3) & 31) << 5) | ((c.r >> 3) & 31);
+        const at = (p * 16 + q) * 2;
+        paletteBytes[at] = bgr & 255;
+        paletteBytes[at + 1] = (bgr >> 8) & 255;
+      }
+    }
+    return { palettes: paletteBytes, paletteIdx, colorIdx, W, H, paletteCount: NP, colorCount: K };
   }
 
   function packTiles(q) {
-    const W = q.W, H = q.H, pix = q.pixels;
+    const W = q.W, H = q.H, pidx = q.paletteIdx, pix = q.colorIdx;
     const tiles = [], index = new Map();
     const cols = Math.ceil(W / 8), rows = Math.ceil(H / 8);
     const tilemap = new Uint8Array(2048);
     for (let ty = 0; ty < rows; ty++) {
       for (let tx = 0; tx < cols; tx++) {
+        const pal = pidx[(ty * 8) * W + tx * 8] & 7;
         const b = new Uint8Array(32);
         for (let y = 0; y < 8; y++) {
           let p0 = 0, p1 = 0, p2 = 0, p3 = 0;
@@ -303,7 +424,8 @@
         let ti = index.get(key);
         if (ti === undefined) { ti = tiles.length; tiles.push(b); index.set(key, ti); }
         const off = (ty * 32 + tx) * 2;
-        tilemap[off] = ti & 255; tilemap[off + 1] = (ti >> 8) & 255;
+        tilemap[off] = ti & 255;
+        tilemap[off + 1] = ((ti >> 8) & 3) | ((pal & 7) << 2);
       }
     }
     return { tiles, tilemap };
@@ -381,11 +503,31 @@
         }
       }
     }
-    let colors = Array.from(colorCounts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 15).map((e) => e[0]);
-    if (!colors.length) colors = [0xffffff];
-    const lum = (c) => ((c >> 16) & 255) * 0.299 + ((c >> 8) & 255) * 0.587 + (c & 255) * 0.114;
-    colors.sort((a, b) => lum(a) - lum(b));
-    const pal = colors.map((c) => [(c >> 16) & 255, (c >> 8) & 255, c & 255]);
+    let entries = Array.from(colorCounts.entries()).map(([key, w]) => ({
+      r: (key >> 16) & 255, g: (key >> 8) & 255, b: key & 255, w
+    }));
+    if (!entries.length) entries = [{ r: 255, g: 255, b: 255, w: 1 }];
+    while (entries.length > 15) {
+      let bi = 0, bj = 1, bd = Infinity;
+      for (let a = 0; a < entries.length; a++) {
+        for (let b = a + 1; b < entries.length; b++) {
+          const dr = entries[a].r - entries[b].r, dg = entries[a].g - entries[b].g, db = entries[a].b - entries[b].b;
+          const d = dr * dr * 0.3 + dg * dg * 0.59 + db * db * 0.11;
+          if (d < bd) { bd = d; bi = a; bj = b; }
+        }
+      }
+      const A = entries[bi], B = entries[bj];
+      const w = A.w + B.w;
+      entries[bi] = {
+        r: Math.round((A.r * A.w + B.r * B.w) / w),
+        g: Math.round((A.g * A.w + B.g * B.w) / w),
+        b: Math.round((A.b * A.w + B.b * B.w) / w),
+        w
+      };
+      entries.splice(bj, 1);
+    }
+    entries.sort((a, b) => (a.r * 0.299 + a.g * 0.587 + a.b * 0.114) - (b.r * 0.299 + b.g * 0.587 + b.b * 0.114));
+    const pal = entries.map((c) => [c.r, c.g, c.b]);
     const palette = new Uint8Array(32);
     for (let i = 0; i < 16; i++) {
       const c = i === 0 || i > pal.length ? [0, 0, 0] : pal[i - 1];
@@ -476,11 +618,11 @@
       a.lda8((len >> 8) & 255); a.sta(0x4306);          // length high
       a.lda8(0x01); a.sta(0x420B);                      // trigger DMA channel 0
     };
-    // CGRAM: background palette 0 ($00:A000) and sprite palette 0 ($00:A020)
+    // CGRAM: 8 background palettes ($00:A000, 256 bytes) and sprite palette 0 ($00:AC20)
     a.lda8(0x00); a.sta(0x2121);
-    dma(0x00, 0xA000, 0x22, 0x20);
+    dma(0x00, 0xA000, 0x22, 0x0100);
     a.lda8(0x80); a.sta(0x2121);
-    dma(0x00, 0xA020, 0x22, 0x20);
+    dma(0x00, 0xAC20, 0x22, 0x20);
     // VRAM tilemap from $00:A100 (2048 bytes) at word $0000
     a.lda8(0x00); a.sta(0x2116); a.sta(0x2117);
     dma(0x00, 0xA100, 0x18, 0x0800, 0x01);
@@ -492,30 +634,43 @@
     a.lda8(0x00); a.sta(0x2116);
     a.lda8(0x20); a.sta(0x2117);
     dma(0x00, 0xB000, 0x18, heroTilesBytes, 0x01);
-    // copy the 544-byte OAM template from $00:A900 into WRAM $0200
+    // copy the 544-byte OAM template from $00:AA00 into WRAM $0200
     a.ldx16(0x0000);
     a.label('oamCopy');
-    a.ldaAbsX(0xA900); a.staAbsX(0x0200); a.inx();
+    a.ldaAbsX(0xAA00); a.staAbsX(0x0200); a.inx();
     a.cpx16(0x0220); a.branch(0xD0, 'oamCopy');
-    // hero starting position and state (zero-page WRAM $10-$24)
-    a.lda8(startX); a.sta(0x10);    // hero X in playfield pixels
-    a.lda8(startY); a.sta(0x11);    // hero Y in playfield pixels
-    a.lda8(0x00); a.sta(0x12); a.sta(0x13); a.sta(0x14);
+    // hero starting position and state (zero-page WRAM $10-$27)
+    a.lda8(startX); a.sta(0x10); a.sta(0x25); // hero X and Start-reset X
+    a.lda8(startY); a.sta(0x11); a.sta(0x26); // hero Y and Start-reset Y
+    a.lda8(0x00); a.sta(0x12); a.sta(0x13); a.sta(0x14); a.sta(0x27);
     // first OAM copy, then enable BG1 + OBJ and turn the display on in vblank
     a.jsr('updateOam');
     a.jsr('oamDma');
     a.lda8(0x11); a.sta(0x212C);
-    a.lda8(0x00); a.sta(0x210D); a.sta(0x210D); a.sta(0x210E); a.sta(0x210E);
+    // horizontal scroll 0, vertical scroll -1 so source row 0 shows on screen row 0
+    a.lda8(0x00); a.sta(0x210D); a.sta(0x210D);
+    a.lda8(0xFF); a.sta(0x210E); a.sta(0x210E);
     a.jsr('waitVblank');
     a.lda8(0x0F); a.sta(0x2100);
     // main loop: one input/move/OAM update per frame
     a.label('mainLoop');
     a.jsr('readPad');
+    a.jsr('checkStart');
     a.jsr('updateHero');
     a.jsr('updateOam');
     a.jsr('waitVblank');
     a.jsr('oamDma');
     a.jmp('mainLoop');
+    // checkStart: pressing Start returns the hero to the starting tile (on press edge)
+    a.label('checkStart');
+    a.ldaAbs(0x15); a.and8(0x10); a.branch(0xF0, 'csNo');
+    a.ldaAbs(0x27); a.and8(0x10); a.branch(0xD0, 'csNo');
+    a.ldaAbs(0x25); a.sta(0x10);
+    a.ldaAbs(0x26); a.sta(0x11);
+    a.stz(0x12); a.stz(0x13); a.stz(0x14); a.stz(0x16);
+    a.label('csNo');
+    a.ldaAbs(0x15); a.sta(0x27);
+    a.rts();
     // readPad: latch controller port 1 and read the first 8 button bits
     // (B Y Select Start Up Down Left Right -> $15 bits 7..0)
     a.label('readPad');
@@ -600,14 +755,14 @@
     a.label('cc3');
     a.ldaAbs(0x1B); a.sta(0x1E); a.ldaAbs(0x1D); a.sta(0x1F); a.jsr('cellSolid');
     a.rts();
-    // cellSolid: look up the 12x16 collision map at $00:A040 using row $1E and column $1F
+    // cellSolid: look up the 12x16 collision map at $00:A900 using row $1E and column $1F
     a.label('cellSolid');
     a.ldaAbs(0x1E);
     for (let i = 0; i < 4; i++) a.asl();
     a.oraAbs(0x1F);
     a.sta(0x20); a.stz(0x21);
     a.ldxAbs(0x20);
-    a.ldaAbsX(0xA040);
+    a.ldaAbsX(0xA900);
     a.rts();
     // updateOam: place the four 8x8 hero sprites (2x2 grid) into the OAM shadow at WRAM $0200
     a.label('updateOam');
@@ -665,7 +820,7 @@
   /* ------------------------------------------------------------ ROM build */
   function buildRom(project) {
     const scene = renderScene(project, { hideHero: true });
-    const q = quantize(scene.imageData);
+    const q = quantizeScene(scene.imageData);
     const packed = packTiles(q);
     const tilesBytes = packed.tiles.length * 32;
     if (tilesBytes > 0x8000) throw new Error('Too many unique tiles for the preview cartridge (' + packed.tiles.length + ')');
@@ -705,24 +860,20 @@
     if (asm.size > 0x2000) throw new Error('ROM boot code grew too large');
 
     const ROM = new Uint8Array(128 * 1024);
-    // bank 0: game code, palettes, collision map, tilemap, OAM template, hero tiles at $B000
+    // bank 0: game code, 8 BG palettes, tilemap, collision map, OAM template, sprite palette, hero tiles
     ROM.set(asm.code, 0x0000);
-    // background palette (32 bytes) at $00:A000
-    for (let i = 0; i < 16; i++) {
-      const r = q.palette[i][0], g = q.palette[i][1], b = q.palette[i][2];
-      const bgr = (((b >> 3) & 31) << 10) | (((g >> 3) & 31) << 5) | ((r >> 3) & 31);
-      ROM[0x2000 + i * 2] = bgr & 255;
-      ROM[0x2000 + i * 2 + 1] = (bgr >> 8) & 255;
-    }
-    // sprite palette 0 ($00:A020) and collision map ($00:A040)
-    ROM.set(hero.palette, 0x2020);
-    ROM.set(solid, 0x2040);
-    // tilemap at $00:A100
+    // 8 background palettes (256 bytes) at $00:A000
+    ROM.set(q.palettes, 0x2000);
+    // tilemap at $00:A100 (2048 bytes)
     ROM.set(packed.tilemap, 0x2100);
-    // 544-byte OAM template at $00:A900: all 128 sprites offscreen, high table zero
+    // 12x16 collision map at $00:A900 (192 bytes)
+    ROM.set(solid, 0x2900);
+    // 544-byte OAM template at $00:AA00: all 128 sprites offscreen, high table zero
     const oam = new Uint8Array(544);
     for (let i = 0; i < 128; i++) { oam[i * 4] = 0; oam[i * 4 + 1] = 0xE0; oam[i * 4 + 2] = 0; oam[i * 4 + 3] = 0; }
-    ROM.set(oam, 0x2900);
+    ROM.set(oam, 0x2A00);
+    // hero sprite palette at $00:AC20 (32 bytes)
+    ROM.set(hero.palette, 0x2C20);
     // hero sprite tiles at $00:B000 (file 0x3000)
     hero.tiles.forEach((t, i) => ROM.set(t, 0x3000 + i * 32));
     // background tiles in bank 1 at $8000
@@ -776,7 +927,8 @@
         filename: safeFilename(project.title) + '.sfc',
         bytes: ROM.length,
         uniqueTiles: packed.tiles.length,
-        colors: q.palette.length,
+        colors: q.colorCount,
+        palettes: q.paletteCount,
         section: scene.secName,
         embedded,
         codeSize: asm.size,
