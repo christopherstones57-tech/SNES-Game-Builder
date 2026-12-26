@@ -262,7 +262,342 @@
     return (((c[2] >> 3) & 31) << 10) | (((c[1] >> 3) & 31) << 5) | ((c[0] >> 3) & 31);
   }
 
+  function colorDistSq(a, b) {
+    const dr = ((a >> 16) & 255) - ((b >> 16) & 255);
+    const dg = ((a >> 8) & 255) - ((b >> 8) & 255);
+    const db = (a & 255) - (b & 255);
+    return dr * dr * 0.3 + dg * dg * 0.59 + db * db * 0.11;
+  }
+
+  /* Groups 8x8 tile colour sets into up to NP palettes of at most MAXC colours each,
+     keeping every tile's exact colours whenever they fit in one palette. */
+  function buildTilePalettes(blocks, NP, MAXC) {
+    const palettes = [];
+    const order = [];
+    for (let i = 0; i < blocks.length; i++) if (blocks[i].colors.size > 0) order.push(i);
+    order.sort((a, b) => blocks[b].weight - blocks[a].weight);
+    for (const bi of order) {
+      const b = blocks[bi];
+      const keys = Array.from(b.colors.keys());
+      let best = -1, bestScore = -1, bestMissing = null;
+      for (let p = 0; p < palettes.length; p++) {
+        const set = palettes[p];
+        let all = true;
+        for (let i = 0; i < keys.length; i++) if (!set.has(keys[i])) { all = false; break; }
+        if (!all) continue;
+        let shared = 0;
+        for (const k of keys) shared += b.colors.get(k);
+        if (shared > bestScore) { bestScore = shared; best = p; bestMissing = []; }
+      }
+      if (best < 0) {
+        for (let p = 0; p < palettes.length; p++) {
+          const set = palettes[p];
+          const missing = [];
+          for (const k of keys) if (!set.has(k)) missing.push(k);
+          if (set.size + missing.length > MAXC) continue;
+          let shared = 0;
+          for (const k of keys) if (set.has(k)) shared += b.colors.get(k);
+          const score = shared * 2 + (MAXC - set.size - missing.length);
+          if (score > bestScore) { bestScore = score; best = p; bestMissing = missing; }
+        }
+      }
+      if (best >= 0) {
+        if (bestMissing) for (const k of bestMissing) palettes[best].add(k);
+        continue;
+      }
+      if (palettes.length < NP) {
+        const set = new Set();
+        const ks = keys.slice().sort((a, c) => b.colors.get(c) - b.colors.get(a)).slice(0, MAXC);
+        for (const k of ks) set.add(k);
+        palettes.push(set);
+      }
+    }
+    while (palettes.length < NP) palettes.push(new Set());
+    const assigned = new Int16Array(blocks.length);
+    for (let iter = 0; iter < 4; iter++) {
+      const palArr = palettes.map((s) => Array.from(s));
+      for (let bi = 0; bi < blocks.length; bi++) {
+        const b = blocks[bi];
+        if (!b.colors.size) { assigned[bi] = 0; continue; }
+        let bestP = 0, bestErr = Infinity;
+        for (let p = 0; p < NP; p++) {
+          const pal = palArr[p];
+          let err;
+          if (!pal.length) err = 1e12;
+          else {
+            err = 0;
+            for (const [k, w] of b.colors) {
+              let bd = Infinity;
+              for (let j = 0; j < pal.length; j++) {
+                const d = colorDistSq(k, pal[j]);
+                if (d < bd) { bd = d; if (bd === 0) break; }
+              }
+              err += w * bd;
+              if (err >= bestErr) break;
+            }
+          }
+          if (err < bestErr) { bestErr = err; bestP = p; }
+        }
+        assigned[bi] = bestP;
+      }
+      for (let p = 0; p < NP; p++) {
+        const cw = new Map();
+        for (let bi = 0; bi < blocks.length; bi++) {
+          if (assigned[bi] !== p) continue;
+          for (const [k, w] of blocks[bi].colors) cw.set(k, (cw.get(k) || 0) + w);
+        }
+        if (cw.size <= MAXC) { palettes[p] = new Set(cw.keys()); continue; }
+        const cols = Array.from(cw.entries());
+        let first = 0;
+        for (let i = 1; i < cols.length; i++) if (cols[i][1] > cols[first][1]) first = i;
+        const chosen = [cols[first][0]];
+        const cur = new Float64Array(cols.length);
+        for (let x = 0; x < cols.length; x++) cur[x] = colorDistSq(cols[x][0], chosen[0]);
+        while (chosen.length < MAXC) {
+          let bestGain = 0, bestIdx = -1;
+          for (let ci = 0; ci < cols.length; ci++) {
+            const c = cols[ci][0];
+            if (chosen.indexOf(c) >= 0) continue;
+            let gain = 0;
+            for (let x = 0; x < cols.length; x++) {
+              if (cur[x] === 0) continue;
+              const d = colorDistSq(cols[x][0], c);
+              if (d < cur[x]) gain += cols[x][1] * (cur[x] - d);
+            }
+            if (gain > bestGain) { bestGain = gain; bestIdx = ci; }
+          }
+          if (bestIdx < 0 || bestGain <= 0) break;
+          const c = cols[bestIdx][0];
+          chosen.push(c);
+          for (let x = 0; x < cols.length; x++) {
+            const d = colorDistSq(cols[x][0], c);
+            if (d < cur[x]) cur[x] = d;
+          }
+        }
+        palettes[p] = new Set(chosen);
+      }
+    }
+    return palettes;
+  }
+
   function quantizeImage(imageData, NP) {
+    const data = imageData.data;
+    const W = imageData.width, H = imageData.height;
+    const counts = new Map();
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] < 128) continue;
+      const key = (data[i] << 16) | (data[i + 1] << 8) | data[i + 2];
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    if (!counts.size) counts.set(0, 1);
+    let backdropKey = 0, bestW = -1;
+    for (const [key, w] of counts) if (w > bestW) { bestW = w; backdropKey = key; }
+    const tw = Math.ceil(W / 8), th = Math.ceil(H / 8);
+    const blocks = [];
+    const meta = [];
+    for (let ty = 0; ty < th; ty++) {
+      for (let tx = 0; tx < tw; tx++) {
+        const colors = new Map();
+        let weight = 0;
+        for (let y = 0; y < 8; y++) {
+          const sy = ty * 8 + y;
+          if (sy >= H) break;
+          for (let x = 0; x < 8; x++) {
+            const sx = tx * 8 + x;
+            if (sx >= W) continue;
+            const o = (sy * W + sx) * 4;
+            if (data[o + 3] < 128) continue;
+            weight++;
+            const key = (data[o] << 16) | (data[o + 1] << 8) | data[o + 2];
+            if (key !== backdropKey) colors.set(key, (colors.get(key) || 0) + 1);
+          }
+        }
+        blocks.push({ colors, weight });
+        meta.push({ tx, ty });
+      }
+    }
+    const palSets = buildTilePalettes(blocks, NP, 15);
+    const paletteKeys = palSets.map((set) => {
+      const arr = [backdropKey];
+      for (const k of set) { if (arr.length < 16) arr.push(k); }
+      while (arr.length < 16) arr.push(backdropKey);
+      return arr;
+    });
+    const colorKeys = Array.from(counts.keys());
+    const nearest = paletteKeys.map((pal) => {
+      const m = new Map();
+      for (const key of colorKeys) {
+        let bestQ = 0, bd = Infinity;
+        for (let q = 0; q < 16; q++) {
+          const d = colorDistSq(key, pal[q]);
+          if (d < bd) { bd = d; bestQ = q; if (bd === 0) break; }
+        }
+        m.set(key, [bestQ, bd]);
+      }
+      return m;
+    });
+    const paletteIdx = new Uint8Array(W * H);
+    const colorIdx = new Uint8Array(W * H);
+    for (let bi = 0; bi < blocks.length; bi++) {
+      const b = blocks[bi];
+      const m = meta[bi];
+      let bestP = 0, bestErr = Infinity;
+      for (let p = 0; p < NP; p++) {
+        const map = nearest[p];
+        let err = 0;
+        for (const [k, w] of b.colors) { err += w * map.get(k)[1]; if (err >= bestErr) break; }
+        if (err < bestErr) { bestErr = err; bestP = p; }
+      }
+      const map = nearest[bestP];
+      for (let y = 0; y < 8; y++) {
+        const sy = m.ty * 8 + y;
+        if (sy >= H) break;
+        for (let x = 0; x < 8; x++) {
+          const sx = m.tx * 8 + x;
+          if (sx >= W) continue;
+          const pos = sy * W + sx;
+          const o = pos * 4;
+          paletteIdx[pos] = bestP;
+          if (data[o + 3] < 128) { colorIdx[pos] = 0; continue; }
+          const key = (data[o] << 16) | (data[o + 1] << 8) | data[o + 2];
+          colorIdx[pos] = map.get(key)[0];
+        }
+      }
+    }
+    const paletteBytes = new Uint8Array(NP * 32);
+    for (let p = 0; p < NP; p++) {
+      for (let q = 0; q < 16; q++) {
+        const key = paletteKeys[p][q];
+        const bgr = toBgr16([(key >> 16) & 255, (key >> 8) & 255, key & 255]);
+        const at = (p * 16 + q) * 2;
+        paletteBytes[at] = bgr & 255;
+        paletteBytes[at + 1] = (bgr >> 8) & 255;
+      }
+    }
+    const br = (backdropKey >> 16) & 255, bg = (backdropKey >> 8) & 255, bb = backdropKey & 255;
+    return { palettes: paletteBytes, paletteIdx, colorIdx, W, H, backdrop: { r: br, g: bg, b: bb } };
+  }
+
+  function quantizeSpriteFrames(frameList) {
+    const NP = 8, MAXC = 15;
+    const frameMetas = [];
+    const blocks = [];
+    for (const f of frameList) {
+      const bw = Math.ceil(f.width / 8), bh = Math.ceil(f.height / 8);
+      const blkList = [];
+      for (let by = 0; by < bh; by++) {
+        for (let bx = 0; bx < bw; bx++) {
+          const colors = new Map();
+          let weight = 0;
+          for (let y = 0; y < 8; y++) {
+            const sy = by * 8 + y;
+            if (sy >= f.height) break;
+            for (let x = 0; x < 8; x++) {
+              const sx = bx * 8 + x;
+              if (sx >= f.width) continue;
+              const o = (sy * f.width + sx) * 4;
+              if (f.data[o + 3] < 128) continue;
+              const key = (f.data[o] << 16) | (f.data[o + 1] << 8) | f.data[o + 2];
+              colors.set(key, (colors.get(key) || 0) + 1);
+              weight++;
+            }
+          }
+          const blk = { colors, weight, p: 0 };
+          blocks.push(blk);
+          blkList.push(blk);
+        }
+      }
+      frameMetas.push({ f, bw, bh, blocks: blkList });
+    }
+    const palSets = buildTilePalettes(blocks, NP, MAXC);
+    const palettes = palSets.map((set) => {
+      const arr = Array.from(set).slice(0, MAXC);
+      while (arr.length < MAXC) arr.push(0);
+      return arr;
+    });
+    const allKeys = new Set();
+    for (const b of blocks) for (const k of b.colors.keys()) allKeys.add(k);
+    const keyList = Array.from(allKeys);
+    const palMaps = palettes.map((pal) => {
+      const m = new Map();
+      for (const key of keyList) {
+        let bestQ = 1, bd = Infinity;
+        for (let q = 1; q <= MAXC; q++) {
+          const d = colorDistSq(key, pal[q - 1]);
+          if (d < bd) { bd = d; bestQ = q; }
+        }
+        m.set(key, [bestQ, bd]);
+      }
+      return m;
+    });
+    for (const blk of blocks) {
+      let bestP = 0, bestErr = Infinity;
+      for (let p = 0; p < NP; p++) {
+        const map = palMaps[p];
+        let err = 0;
+        for (const [k, w] of blk.colors) { err += w * map.get(k)[1]; if (err >= bestErr) break; }
+        if (err < bestErr) { bestErr = err; bestP = p; }
+      }
+      blk.p = bestP;
+    }
+    const paletteBytes = new Uint8Array(NP * 32);
+    for (let p = 0; p < NP; p++) {
+      for (let q = 1; q < 16; q++) {
+        const key = palettes[p][q - 1];
+        const bgr = toBgr16([(key >> 16) & 255, (key >> 8) & 255, key & 255]);
+        const at = (p * 16 + q) * 2;
+        paletteBytes[at] = bgr & 255;
+        paletteBytes[at + 1] = (bgr >> 8) & 255;
+      }
+    }
+    const tiles = [];
+    const tileIndex = new Map();
+    function addTile(bytes) {
+      const key = Array.from(bytes).join(',');
+      let i = tileIndex.get(key);
+      if (i === undefined) {
+        if (tiles.length >= 512) throw new Error('Too many sprite tiles for the SNES cartridge');
+        i = tiles.length;
+        tiles.push(bytes);
+        tileIndex.set(key, i);
+      }
+      return i;
+    }
+    const frameEntries = [];
+    for (const fm of frameMetas) {
+      const f = fm.f, bw = fm.bw, bh = fm.bh;
+      const entries = [];
+      for (let by = 0; by < bh; by++) {
+        for (let bx = 0; bx < bw; bx++) {
+          const blk = fm.blocks[by * bw + bx];
+          const p = blk.p;
+          const pmap = palMaps[p];
+          const pixels = new Uint8Array(64);
+          for (let y = 0; y < 8; y++) {
+            const sy = by * 8 + y;
+            for (let x = 0; x < 8; x++) {
+              const sx = bx * 8 + x;
+              let q = 0;
+              if (sx < f.width && sy < f.height) {
+                const o = (sy * f.width + sx) * 4;
+                if (f.data[o + 3] >= 128) {
+                  const key = (f.data[o] << 16) | (f.data[o + 1] << 8) | f.data[o + 2];
+                  q = pmap.get(key)[0];
+                }
+              }
+              pixels[y * 8 + x] = q;
+            }
+          }
+          const ti = addTile(packTile4bpp(pixels));
+          entries.push(ti & 255, (p << 1) | (ti >= 256 ? 1 : 0));
+        }
+      }
+      frameEntries.push(entries);
+    }
+    return { palettes: paletteBytes, tiles, frameEntries };
+  }
+
+  function quantizeImageLegacy(imageData, NP) {
     const data = imageData.data;
     const W = imageData.width, H = imageData.height;
     const counts = new Map();
@@ -528,7 +863,7 @@
     function tileWord(fn) {
       const pixels = new Uint8Array(64);
       for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) pixels[y * 8 + x] = fn(x, y);
-      return atlas.add(packTile4bpp(pixels)) | PAL7;
+      return atlas.add(packTile4bpp(pixels)) | PAL7 | 0x2000;
     }
     const uiDark = tileWord(() => 2);
     const uiTop = tileWord((x, y) => (y === 0 ? 3 : 2));
@@ -564,7 +899,7 @@
   }
 
   /* ------------------------------------------------------- sprite atlas */
-  function quantizeSpriteFrames(frameList) {
+  function quantizeSpriteFramesLegacy(frameList) {
     const counts = new Map();
     for (const f of frameList) {
       const d = f.data;
@@ -1156,7 +1491,7 @@
       pageLo: 0x38, pageHi: 0x39, pageBank: 0x3A,
       dlgLo: 0x3B, dlgHi: 0x3C, dlgBank: 0x3D,
       oamLo: 0x60, oamHi: 0x61,
-      descLo: 0x70, descHi: 0x71
+      descLo: 0x70, descHi: 0x71, sprPrio: 0x37
     };
     return { a, Z, assets };
   }
@@ -1525,7 +1860,7 @@
     a.ldy16(0); a.ldaAbs(0x4C); a.staIndY(0x60);
     a.ldy16(1); a.ldaAbs(0x4D); a.staIndY(0x60);
     a.ldy16(2); a.ldaAbsX(0xD000); a.staIndY(0x60);
-    a.ldaAbsX(0xD001); a.ora8(0x30); a.sta(0x4F);
+    a.ldaAbsX(0xD001); a.oraAbs(Z.sprPrio); a.sta(0x4F);
     a.ldaAbs(0x44); a.and8(0x01); a.beq('dsNoFlip');
     a.ldaAbs(0x4F); a.ora8(0x40); a.sta(0x4F);
     a.label('dsNoFlip');
@@ -2016,8 +2351,21 @@
     a.ldaAbsX(0x0802); a.sec(); a.sbcAbsX(0x080A); a.staAbsX(0x0802);
     a.bra('ueNext');
     a.label('ueShooter');
-    a.ldaAbsX(0x080B); a.bne('ueShooterTick');
-    a.lda8(75); a.staAbsX(0x080B);
+    a.ldaAbsX(0x080D); a.beq('ueShootIdle');
+    a.decAbsX(0x080D); a.bne('ueNext');
+    a.bra('ueShootFire');
+    a.label('ueShootIdle');
+    a.ldaAbsX(0x080B); a.beq('ueShootStart');
+    a.decAbsX(0x080B); a.bra('ueNext');
+    a.label('ueShootStart');
+    a.ldaAbsX(0x080F); a.beq('ueShootDefaultCd');
+    a.staAbsX(0x080B); a.bra('ueShootWind');
+    a.label('ueShootDefaultCd');
+    a.lda8(105); a.staAbsX(0x080B);
+    a.label('ueShootWind');
+    a.lda8(18); a.staAbsX(0x080D);
+    a.bra('ueNext');
+    a.label('ueShootFire');
     a.ldaAbs(0x52); a.cmpAbs(0x54); a.bcc('ueShootVert');
     a.ldaAbs(0x53); a.bne('ueShootHx'); a.lda8(1); a.sta(0x53);
     a.label('ueShootHx');
@@ -2036,8 +2384,6 @@
     a.label('ueShootGo');
     a.phx(); a.jsr('spawnShot'); a.plx();
     a.bra('ueNext');
-    a.label('ueShooterTick');
-    a.decA(); a.staAbsX(0x080B); a.bra('ueNext');
     a.label('ueNext');
     for (let i = 0; i < 16; i++) a.inx();
     a.decAbs(0x30); a.bne('ueLoop');
@@ -3245,7 +3591,10 @@
           rec[2] = Math.max(0, Math.min(15, e.x | 0)) * 16;
           rec[3] = Math.max(0, Math.min(11, e.y | 0)) * 16;
           rec[4] = hp; rec[5] = flags;
-          rec[10] = 1; rec[11] = 45;
+          rec[10] = 1; rec[11] = 55;
+          if (def.category === 'shooter') {
+            rec[15] = Math.max(24, Math.min(127, Math.round((Number(def.shootCooldown) || 1.6) * 60)));
+          }
           recs.push(rec);
           return;
         }
@@ -3261,7 +3610,10 @@
           rec[2] = Math.max(0, Math.min(224, (e.x | 0) * 16 - 8));
           rec[3] = Math.max(0, Math.min(160, (e.y | 0) * 16 - 8));
           rec[4] = hp; rec[5] = flags;
-          rec[10] = 1; rec[11] = 45;
+          rec[10] = 1; rec[11] = 55;
+          if (def.category === 'shooter') {
+            rec[15] = Math.max(24, Math.min(127, Math.round((Number(def.shootCooldown) || 1.6) * 60)));
+          }
           recs.push(rec);
           return;
         }
@@ -3423,7 +3775,7 @@
       pageLo: 0x38, pageHi: 0x39, pageBank: 0x3A,
       dlgLo: 0x3B, dlgHi: 0x3C, dlgBank: 0x3D,
       oamLo: 0x60, oamHi: 0x61,
-      descLo: 0x70, descHi: 0x71
+      descLo: 0x70, descHi: 0x71, sprPrio: 0x37
     };
     return { a, Z, assets };
   }
@@ -3693,6 +4045,7 @@
     for (let i = 0; i < 4; i++) a.inx();
     a.cpx16(0x0200); a.bne('boHide');
     a.lda8(0x00); a.sta(Z.oamLo); a.lda8(0x02); a.sta(Z.oamHi);
+    a.lda8(0x30); a.sta(Z.sprPrio);
     // ---- HUD layer (drawn first so every status element stays visible) ----
     // hearts
     a.stz(0x30);
@@ -3816,6 +4169,7 @@
     a.stz(0x43); a.stz(0x44);
     a.jsr('drawSprite');
     a.label('boNoTalk');
+    a.lda8(0x20); a.sta(Z.sprPrio);
     // shield overlay (drawn first so it appears on top of the hero sprite)
     a.ldaAbs(Z.shieldFlag); a.beq('boNoShield');
     a.ldaAbs(Z.heroX); a.sta(0x40);
@@ -3956,7 +4310,7 @@
     a.ldy16(0); a.ldaAbs(0x4C); a.staIndY(0x60);
     a.ldy16(1); a.ldaAbs(0x4D); a.staIndY(0x60);
     a.ldy16(2); a.ldaAbsX(0xD000); a.staIndY(0x60);
-    a.ldaAbsX(0xD001); a.ora8(0x30); a.sta(0x4F);
+    a.ldaAbsX(0xD001); a.oraAbs(Z.sprPrio); a.sta(0x4F);
     a.ldaAbs(0x44); a.and8(0x01); a.beq('dsNoFlip');
     a.ldaAbs(0x4F); a.ora8(0x40); a.sta(0x4F);
     a.label('dsNoFlip');
@@ -4432,8 +4786,21 @@
     a.ldaAbsX(0x0802); a.sec(); a.sbcAbsX(0x080A); a.staAbsX(0x0802);
     a.bra('ueNext');
     a.label('ueShooter');
-    a.ldaAbsX(0x080B); a.bne('ueShooterTick');
-    a.lda8(75); a.staAbsX(0x080B);
+    a.ldaAbsX(0x080D); a.beq('ueShootIdle');
+    a.decAbsX(0x080D); a.bne('ueNext');
+    a.bra('ueShootFire');
+    a.label('ueShootIdle');
+    a.ldaAbsX(0x080B); a.beq('ueShootStart');
+    a.decAbsX(0x080B); a.bra('ueNext');
+    a.label('ueShootStart');
+    a.ldaAbsX(0x080F); a.beq('ueShootDefaultCd');
+    a.staAbsX(0x080B); a.bra('ueShootWind');
+    a.label('ueShootDefaultCd');
+    a.lda8(105); a.staAbsX(0x080B);
+    a.label('ueShootWind');
+    a.lda8(18); a.staAbsX(0x080D);
+    a.bra('ueNext');
+    a.label('ueShootFire');
     a.ldaAbs(0x52); a.cmpAbs(0x54); a.bcc('ueShootVert');
     a.ldaAbs(0x53); a.bne('ueShootHx'); a.lda8(1); a.sta(0x53);
     a.label('ueShootHx');
@@ -4452,8 +4819,6 @@
     a.label('ueShootGo');
     a.phx(); a.jsr('spawnShot'); a.plx();
     a.bra('ueNext');
-    a.label('ueShooterTick');
-    a.decA(); a.staAbsX(0x080B); a.bra('ueNext');
     a.label('ueNext');
     for (let i = 0; i < 16; i++) a.inx();
     a.decAbs(0x30); a.bne('ueLoop');
