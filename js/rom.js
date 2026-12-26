@@ -203,6 +203,8 @@
   Asm.prototype.txa = function () { this.emit(0x8A); };
   Asm.prototype.tay = function () { this.emit(0xA8); };
   Asm.prototype.tya = function () { this.emit(0x98); };
+  Asm.prototype.tax8 = function () { this.sep(0x10); this.tax(); this.rep(0x10); };
+  Asm.prototype.tay8 = function () { this.sep(0x10); this.tay(); this.rep(0x10); };
   Asm.prototype.txy = function () { this.emit(0x9B); };
   Asm.prototype.tyx = function () { this.emit(0xBB); };
   Asm.prototype.txs = function () { this.emit(0x9A); };
@@ -2216,9 +2218,25 @@
     return pages;
   }
 
+  const CONTROLS_TEXT = 'D-PAD MOVE B/Y SWORD A/X SHIELD';
+
+  function makeTextRow(text, fontMap, uiDark) {
+    const bytes = new Uint8Array(64);
+    const s = cleanUpper(text || '', 32);
+    for (let i = 0; i < 32; i++) {
+      const ch = i < s.length ? s.charAt(i) : ' ';
+      const code = ch.charCodeAt(0);
+      const w = (code >= 32 && code < 127 && fontMap[code]) ? fontMap[code] : uiDark;
+      bytes[i * 2] = w & 255;
+      bytes[i * 2 + 1] = (w >> 8) & 255;
+    }
+    return bytes;
+  }
+
   function makeDialogueBlock(name, text, fontMap, uiDark, uiTop, uiBottom) {
     const pages = wrapDialoguePages(text);
-    const bytes = new Uint8Array(4 + pages.length * 384);
+    const promptOffset = 4 + pages.length * 384;
+    const bytes = new Uint8Array(promptOffset + 64);
     bytes[0] = pages.length;
     const cleanName = cleanUpper(name || 'VILLAGER', 30);
     pages.forEach((lines, p) => {
@@ -2243,7 +2261,9 @@
         bytes[off + i * 2 + 1] = (tm[i] >> 8) & 255;
       }
     });
-    return bytes;
+    const prompt = makeTextRow('B/Y TALK TO ' + cleanUpper(name || 'VILLAGER', 20), fontMap, uiDark);
+    bytes.set(prompt, promptOffset);
+    return { bytes, promptOffset };
   }
 
   function makeAreaTilemap(project, sectionKey, world, fontMap, uiDark, uiTop, uiBottom, titleText) {
@@ -2259,7 +2279,7 @@
       }
     };
     putRow(1, 1, 'AREA: ' + cleanUpper(sec && sec.name ? sec.name : 'UNKNOWN', 24), 29);
-    putRow(2, 0, 'B/Y SWORD  A/X SHIELD  MOVE', 27);
+    putRow(2, 0, CONTROLS_TEXT, 31);
     for (let r = 0; r < 12; r++) {
       for (let c = 0; c < 16; c++) {
         const id = (sec && Array.isArray(sec.tiles) ? sec.tiles[r * 16 + c] : null) || 'grass';
@@ -2271,10 +2291,6 @@
         tm[(br + 1) * 32 + bc] = e[2];
         tm[(br + 1) * 32 + bc + 1] = e[3];
       }
-    }
-    // fill rows 16..27 with the area's bottom tile row so no black slab appears below the playfield
-    for (let r = 16; r < 28; r++) {
-      for (let c = 0; c < 32; c++) tm[r * 32 + c] = tm[15 * 32 + c];
     }
     const bytes = new Uint8Array(2048);
     for (let i = 0; i < 1024; i++) {
@@ -2301,6 +2317,432 @@
   function isPickupType(t) {
     return ['rupee', 'key', 'heartpiece', 'fireball', 'potion', 'lantern', 'bosskey', 'wateringcan',
       'bow', 'boomerang', 'axe', 'pickaxe', 'bomb'].indexOf(t) >= 0;
+  }
+
+  /* ------------------------------------------------ SPC700 music driver */
+  const APU_BLOB_LEN = 0x1A00;
+  function SpcAsm(origin) {
+    this.origin = origin; this.b = []; this.labels = {}; this.fix = [];
+  }
+  SpcAsm.prototype.pc = function () { return this.origin + this.b.length; };
+  SpcAsm.prototype.emit = function () { for (let i = 0; i < arguments.length; i++) this.b.push(arguments[i] & 255); };
+  SpcAsm.prototype.label = function (n) { this.labels[n] = this.pc(); };
+  SpcAsm.prototype.rel = function (op, label) {
+    this.emit(op, 0);
+    this.fix.push({ rel: true, at: this.b.length - 1, label });
+  };
+  SpcAsm.prototype.absFix = function (op, label) {
+    this.emit(op, 0, 0);
+    this.fix.push({ rel: false, at: this.b.length - 2, label });
+  };
+  SpcAsm.prototype.resolve = function () {
+    for (const f of this.fix) {
+      const target = this.labels[f.label];
+      if (target === undefined) throw new Error('SPC asm: missing label ' + f.label);
+      if (f.rel) {
+        const off = target - (this.origin + f.at + 1);
+        if (off < -128 || off > 127) throw new Error('SPC asm: branch out of range for ' + f.label + ' (' + off + ')');
+        this.b[f.at] = off & 255;
+      } else {
+        this.b[f.at] = target & 255;
+        this.b[f.at + 1] = (target >> 8) & 255;
+      }
+    }
+    return new Uint8Array(this.b);
+  };
+  SpcAsm.prototype.mov_a_imm = function (v) { this.emit(0xE8, v); };
+  SpcAsm.prototype.mov_x_imm = function (v) { this.emit(0xCD, v); };
+  SpcAsm.prototype.mov_y_imm = function (v) { this.emit(0x8D, v); };
+  SpcAsm.prototype.mov_dp_imm = function (dp, v) { this.emit(0x8F, v, dp); };
+  SpcAsm.prototype.mov_a_dp = function (dp) { this.emit(0xE4, dp); };
+  SpcAsm.prototype.mov_dp_a = function (dp) { this.emit(0xC4, dp); };
+  SpcAsm.prototype.mov_x_dp = function (dp) { this.emit(0xF8, dp); };
+  SpcAsm.prototype.mov_y_dp = function (dp) { this.emit(0xEB, dp); };
+  SpcAsm.prototype.mov_dp_x = function (dp) { this.emit(0xD8, dp); };
+  SpcAsm.prototype.mov_x_a = function () { this.emit(0x5D); };
+  SpcAsm.prototype.mov_a_x = function () { this.emit(0x7D); };
+  SpcAsm.prototype.mov_y_a = function () { this.emit(0xFD); };
+  SpcAsm.prototype.mov_a_y = function () { this.emit(0xDD); };
+  SpcAsm.prototype.mov_a_absx = function (addr) { this.emit(0xF5, addr & 255, (addr >> 8) & 255); };
+  SpcAsm.prototype.mov_a_indy = function (dp) { this.emit(0xF7, dp); };
+  SpcAsm.prototype.mov_indx_a = function () { this.emit(0xC6); };
+  SpcAsm.prototype.movw_ya_dp = function (dp) { this.emit(0xBA, dp); };
+  SpcAsm.prototype.movw_dp_ya = function (dp) { this.emit(0xDA, dp); };
+  SpcAsm.prototype.addw_ya_dp = function (dp) { this.emit(0x7A, dp); };
+  SpcAsm.prototype.decw_dp = function (dp) { this.emit(0x1A, dp); };
+  SpcAsm.prototype.cmp_a_imm = function (v) { this.emit(0x68, v); };
+  SpcAsm.prototype.cmp_a_dp = function (dp) { this.emit(0x64, dp); };
+  SpcAsm.prototype.or_a_imm = function (v) { this.emit(0x08, v); };
+  SpcAsm.prototype.or_a_dp = function (dp) { this.emit(0x04, dp); };
+  SpcAsm.prototype.inc_a = function () { this.emit(0xBC); };
+  SpcAsm.prototype.dec_a = function () { this.emit(0x9C); };
+  SpcAsm.prototype.inc_x = function () { this.emit(0x3D); };
+  SpcAsm.prototype.dec_x = function () { this.emit(0x1D); };
+  SpcAsm.prototype.inc_y = function () { this.emit(0xFC); };
+  SpcAsm.prototype.dec_y = function () { this.emit(0xDC); };
+  SpcAsm.prototype.dec_dp = function (dp) { this.emit(0x8B, dp); };
+  SpcAsm.prototype.asl_a = function () { this.emit(0x1C); };
+  SpcAsm.prototype.asl_dp = function (dp) { this.emit(0x0B, dp); };
+  SpcAsm.prototype.rol_dp = function (dp) { this.emit(0x2B, dp); };
+  SpcAsm.prototype.nop = function () { this.emit(0x00); };
+  SpcAsm.prototype.clrp = function () { this.emit(0x20); };
+  SpcAsm.prototype.di = function () { this.emit(0xC0); };
+  SpcAsm.prototype.mov_sp_x = function () { this.emit(0xBD); };
+  SpcAsm.prototype.ret = function () { this.emit(0x6F); };
+  SpcAsm.prototype.call = function (label) { this.absFix(0x3F, label); };
+  SpcAsm.prototype.jmp = function (label) { this.absFix(0x5F, label); };
+  SpcAsm.prototype.bra = function (l) { this.rel(0x2F, l); };
+  SpcAsm.prototype.beq = function (l) { this.rel(0xF0, l); };
+  SpcAsm.prototype.bne = function (l) { this.rel(0xD0, l); };
+  SpcAsm.prototype.bcs = function (l) { this.rel(0xB0, l); };
+  SpcAsm.prototype.bcc = function (l) { this.rel(0x90, l); };
+
+  function noteToMidi(tok) {
+    const m = /^([A-G])([#b]?)([0-7])$/.exec(String(tok || ''));
+    if (!m) return -1;
+    const base = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }[m[1]];
+    return base + (m[2] === '#' ? 1 : m[2] === 'b' ? -1 : 0) + (parseInt(m[3], 10) + 1) * 12;
+  }
+  function spcWaveIndex(w) {
+    if (w === 'pulse') return 1;
+    if (w === 'pulse12') return 2;
+    if (w === 'triangle') return 3;
+    if (w === 'sawtooth') return 4;
+    return 0;
+  }
+  function spcWaveform(kind) {
+    const vals = [];
+    for (let i = 0; i < 32; i++) {
+      let v = 0;
+      if (kind === 'square') v = i < 16 ? 7 : -7;
+      else if (kind === 'pulse25') v = i < 8 ? 7 : -7;
+      else if (kind === 'pulse12') v = i < 4 ? 7 : -7;
+      else if (kind === 'triangle') { const t = i < 16 ? i : 31 - i; v = Math.round((t / 15) * 14 - 7); }
+      else if (kind === 'saw') v = Math.round((i / 31) * 14 - 7);
+      vals.push(Math.max(-8, Math.min(7, v)));
+    }
+    return vals;
+  }
+  function buildSpcDriver() {
+    const s = new SpcAsm(0x0200);
+    function dw(reg, val) { s.mov_dp_imm(0xF2, reg); s.mov_dp_imm(0xF3, val); }
+    s.clrp();
+    s.mov_x_imm(0xEF);
+    s.mov_sp_x();
+    s.di();
+    s.mov_a_imm(0);
+    s.mov_dp_a(0x00);
+    s.mov_x_imm(0x2F);
+    s.label('clr');
+    s.mov_indx_a();
+    s.dec_x();
+    s.bne('clr');
+    dw(0x6C, 0x20);
+    dw(0x0C, 0x60);
+    dw(0x1C, 0x60);
+    dw(0x2C, 0x00);
+    dw(0x3C, 0x00);
+    dw(0x0D, 0x00);
+    dw(0x4D, 0x00);
+    dw(0x2D, 0x00);
+    dw(0x3D, 0x04);
+    dw(0x5D, 0x0A);
+    dw(0x6D, 0x00);
+    dw(0x7D, 0x00);
+    dw(0x5C, 0x07);
+    dw(0x4C, 0x00);
+    for (let v = 0; v < 3; v++) {
+      const base = v << 4;
+      for (let r = 0; r < 7; r++) dw(base + r, 0x00);
+      dw(base + 7, 0x7F);
+    }
+    dw(0x6C, 0x3C);
+    s.mov_dp_imm(0xFA, 0xF8);
+    s.mov_dp_imm(0xF1, 0x01);
+    s.mov_a_dp(0xF4);
+    s.mov_dp_a(0x08);
+    s.mov_dp_imm(0xF7, 0x5A);
+    s.bra('main');
+
+    s.label('main');
+    s.mov_a_dp(0xF4);
+    s.cmp_a_dp(0x08);
+    s.beq('mainNoCmd');
+    s.mov_dp_a(0x08);
+    s.mov_a_dp(0xF5);
+    s.cmp_a_imm(0xFF);
+    s.beq('cmdStop');
+    s.cmp_a_imm(32);
+    s.bcs('mainNoCmd');
+    s.call('startTune');
+    s.bra('mainNoCmd');
+    s.label('cmdStop');
+    s.call('stopAll');
+    s.label('mainNoCmd');
+    s.mov_a_dp(0xFD);
+    s.beq('main');
+    s.mov_dp_a(0x09);
+    s.label('tickLoop');
+    s.call('doTick');
+    s.dec_dp(0x09);
+    s.bne('tickLoop');
+    s.jmp('main');
+
+    s.label('startTune');
+    s.mov_dp_a(0x20);
+    s.mov_a_imm(0);
+    s.mov_dp_a(0x21);
+    s.mov_x_imm(7);
+    s.label('stShift');
+    s.asl_dp(0x20);
+    s.rol_dp(0x21);
+    s.dec_x();
+    s.bne('stShift');
+    s.mov_a_imm(0x00);
+    s.mov_y_imm(0x0C);
+    s.addw_ya_dp(0x20);
+    s.movw_dp_ya(0x05);
+    s.mov_y_imm(0);
+    s.mov_a_indy(0x05);
+    s.mov_dp_a(0x07);
+    s.mov_a_imm(0);
+    s.mov_dp_a(0x02);
+    s.mov_dp_a(0x10); s.mov_dp_a(0x11);
+    s.mov_dp_a(0x12); s.mov_dp_a(0x13);
+    s.mov_dp_a(0x14); s.mov_dp_a(0x15);
+    s.mov_a_imm(1);
+    s.mov_dp_a(0x00);
+    dw(0x5C, 0x07);
+    dw(0x6C, 0x3C);
+    s.call('nextStep');
+    s.ret();
+
+    s.label('stopAll');
+    s.mov_a_imm(0);
+    s.mov_dp_a(0x00);
+    s.mov_dp_a(0x03); s.mov_dp_a(0x04);
+    s.mov_dp_a(0x10); s.mov_dp_a(0x11);
+    s.mov_dp_a(0x12); s.mov_dp_a(0x13);
+    s.mov_dp_a(0x14); s.mov_dp_a(0x15);
+    dw(0x5C, 0x07);
+    s.ret();
+
+    s.label('doTick');
+    s.mov_a_dp(0x00);
+    s.beq('tickEnd');
+    s.decw_dp(0x03);
+    s.bne('tickTimers');
+    s.call('nextStep');
+    s.label('tickTimers');
+    s.mov_a_dp(0x10); s.or_a_dp(0x11); s.beq('tm1');
+    s.decw_dp(0x10); s.bne('tm1');
+    dw(0x5C, 0x01);
+    s.label('tm1');
+    s.mov_a_dp(0x12); s.or_a_dp(0x13); s.beq('tm2');
+    s.decw_dp(0x12); s.bne('tm2');
+    dw(0x5C, 0x02);
+    s.label('tm2');
+    s.mov_a_dp(0x14); s.or_a_dp(0x15); s.beq('tickEnd');
+    s.decw_dp(0x14); s.bne('tickEnd');
+    dw(0x5C, 0x04);
+    s.label('tickEnd');
+    s.ret();
+
+    s.label('nextStep');
+    dw(0x5C, 0x00);
+    s.mov_y_imm(1); s.mov_a_indy(0x05); s.mov_dp_a(0x03);
+    s.mov_y_imm(2); s.mov_a_indy(0x05); s.mov_dp_a(0x04);
+    s.mov_a_imm(0x04); s.mov_dp_a(0x22); s.mov_a_imm(0); s.mov_dp_a(0x23);
+    s.mov_a_imm(0); s.mov_dp_a(0x25);
+    s.call('trigCh');
+    s.mov_a_imm(0x26); s.mov_dp_a(0x22); s.mov_a_imm(0); s.mov_dp_a(0x23);
+    s.mov_a_imm(1); s.mov_dp_a(0x25);
+    s.call('trigCh');
+    s.mov_a_imm(0x48); s.mov_dp_a(0x22); s.mov_a_imm(0); s.mov_dp_a(0x23);
+    s.mov_a_imm(2); s.mov_dp_a(0x25);
+    s.call('trigCh');
+    s.mov_a_dp(0x02);
+    s.inc_a();
+    s.cmp_a_dp(0x07);
+    s.bcc('nsOk');
+    s.mov_a_imm(0);
+    s.label('nsOk');
+    s.mov_dp_a(0x02);
+    s.ret();
+
+    s.label('trigCh');
+    s.movw_ya_dp(0x05);
+    s.addw_ya_dp(0x22);
+    s.movw_dp_ya(0x0A);
+    s.mov_y_dp(0x02);
+    s.inc_y();
+    s.inc_y();
+    s.mov_a_indy(0x0A);
+    s.bne('trigHasNote');
+    s.ret();
+    s.label('trigHasNote');
+    s.mov_dp_a(0x28);
+    s.mov_y_imm(0);
+    s.mov_a_indy(0x0A);
+    s.mov_dp_a(0x26);
+    s.mov_y_imm(1);
+    s.mov_a_indy(0x0A);
+    s.mov_dp_a(0x27);
+    s.mov_a_dp(0x25);
+    s.asl_a(); s.asl_a(); s.asl_a(); s.asl_a();
+    s.mov_dp_a(0x29);
+    s.mov_a_dp(0x25);
+    s.cmp_a_imm(2);
+    s.beq('trigDrum');
+    s.mov_x_dp(0x28);
+    s.mov_a_absx(0x0800);
+    s.mov_dp_a(0x2A);
+    s.mov_a_absx(0x0900);
+    s.mov_dp_a(0x2B);
+    s.mov_a_dp(0x29); s.or_a_imm(2); s.mov_dp_a(0xF2);
+    s.mov_a_dp(0x2A); s.mov_dp_a(0xF3);
+    s.mov_a_dp(0x29); s.or_a_imm(3); s.mov_dp_a(0xF2);
+    s.mov_a_dp(0x2B); s.mov_dp_a(0xF3);
+    s.mov_a_dp(0x29); s.or_a_imm(4); s.mov_dp_a(0xF2);
+    s.mov_a_dp(0x26); s.mov_dp_a(0xF3);
+    s.mov_a_dp(0x29); s.or_a_imm(0); s.mov_dp_a(0xF2);
+    s.mov_a_dp(0x27); s.mov_dp_a(0xF3);
+    s.mov_a_dp(0x29); s.or_a_imm(1); s.mov_dp_a(0xF2);
+    s.mov_a_dp(0x27); s.mov_dp_a(0xF3);
+    s.mov_a_dp(0x25);
+    s.bne('mMask1');
+    s.mov_a_imm(1);
+    s.bra('mSetMask');
+    s.label('mMask1');
+    s.mov_a_imm(2);
+    s.label('mSetMask');
+    s.mov_dp_a(0x2C);
+    s.mov_dp_imm(0xF2, 0x4C);
+    s.mov_a_dp(0x2C);
+    s.mov_dp_a(0xF3);
+    s.nop(); s.nop(); s.nop();
+    s.mov_a_dp(0x25);
+    s.beq('mTimer0');
+    s.movw_ya_dp(0x03);
+    s.addw_ya_dp(0x03);
+    s.movw_dp_ya(0x12);
+    s.ret();
+    s.label('mTimer0');
+    s.movw_ya_dp(0x03);
+    s.movw_dp_ya(0x10);
+    s.ret();
+
+    s.label('trigDrum');
+    s.mov_a_dp(0x28);
+    s.cmp_a_imm(1);
+    s.beq('dKick');
+    s.cmp_a_imm(2);
+    s.beq('dSnare');
+    s.cmp_a_imm(3);
+    s.beq('dHat');
+    s.bra('dCrash');
+    s.label('dKick');
+    s.mov_a_imm(0x34); s.mov_dp_a(0x2D);
+    s.mov_a_imm(0x44); s.mov_dp_a(0x27);
+    s.mov_a_imm(110); s.mov_dp_a(0x2E);
+    s.bra('dSet');
+    s.label('dSnare');
+    s.mov_a_imm(0x38); s.mov_dp_a(0x2D);
+    s.mov_a_imm(0x38); s.mov_dp_a(0x27);
+    s.mov_a_imm(70); s.mov_dp_a(0x2E);
+    s.bra('dSet');
+    s.label('dHat');
+    s.mov_a_imm(0x3D); s.mov_dp_a(0x2D);
+    s.mov_a_imm(0x28); s.mov_dp_a(0x27);
+    s.mov_a_imm(40); s.mov_dp_a(0x2E);
+    s.bra('dSet');
+    s.label('dCrash');
+    s.mov_a_imm(0x3B); s.mov_dp_a(0x2D);
+    s.mov_a_imm(0x3C); s.mov_dp_a(0x27);
+    s.mov_a_imm(220); s.mov_dp_a(0x2E);
+    s.label('dSet');
+    s.mov_dp_imm(0xF2, 0x6C);
+    s.mov_a_dp(0x2D);
+    s.mov_dp_a(0xF3);
+    s.mov_dp_imm(0xF2, 0x24); s.mov_a_imm(0); s.mov_dp_a(0xF3);
+    s.mov_dp_imm(0xF2, 0x22); s.mov_a_imm(0); s.mov_dp_a(0xF3);
+    s.mov_dp_imm(0xF2, 0x23); s.mov_a_imm(0); s.mov_dp_a(0xF3);
+    s.mov_dp_imm(0xF2, 0x20); s.mov_a_dp(0x27); s.mov_dp_a(0xF3);
+    s.mov_dp_imm(0xF2, 0x21); s.mov_a_dp(0x27); s.mov_dp_a(0xF3);
+    s.mov_dp_imm(0xF2, 0x4C); s.mov_a_imm(4); s.mov_dp_a(0xF3);
+    s.nop(); s.nop(); s.nop();
+    s.mov_a_dp(0x2E); s.mov_dp_a(0x14);
+    s.mov_a_imm(0); s.mov_dp_a(0x15);
+    s.ret();
+
+    const code = s.resolve();
+    if (code.length > 0x0600) throw new Error('SPC700 driver too large (' + code.length + ' bytes)');
+    return code;
+  }
+  function buildMusicBlob(project) {
+    const blob = new Uint8Array(APU_BLOB_LEN);
+    const driver = buildSpcDriver();
+    blob.set(driver, 0);
+    for (let code = 1; code <= 128; code++) {
+      const freq = 440 * Math.pow(2, ((code - 1) - 69) / 12);
+      let p = Math.round(freq * 4096 / 1000);
+      p = Math.max(0, Math.min(0x3FFF, p));
+      blob[0x0600 + code] = p & 255;
+      blob[0x0700 + code] = (p >> 8) & 255;
+    }
+    const waves = ['square', 'pulse25', 'pulse12', 'triangle', 'saw'];
+    waves.forEach((kind, i) => {
+      const vals = spcWaveform(kind);
+      const sampleAddr = 0x0B00 + i * 0x20;
+      const dirOff = 0x0800 + i * 4;
+      blob[dirOff] = sampleAddr & 255;
+      blob[dirOff + 1] = (sampleAddr >> 8) & 255;
+      blob[dirOff + 2] = sampleAddr & 255;
+      blob[dirOff + 3] = (sampleAddr >> 8) & 255;
+      const smpOff = 0x0900 + i * 0x20;
+      blob[smpOff] = 0xC2;
+      for (let k = 0; k < 8; k++) {
+        blob[smpOff + 1 + k] = ((vals[k * 2] & 15) << 4) | (vals[k * 2 + 1] & 15);
+      }
+      blob[smpOff + 9] = 0xC3;
+      for (let k = 0; k < 8; k++) {
+        blob[smpOff + 10 + k] = ((vals[16 + k * 2] & 15) << 4) | (vals[16 + k * 2 + 1] & 15);
+      }
+    });
+    const tunes = Array.isArray(project.tunes) ? project.tunes.slice(0, 32) : [];
+    tunes.forEach((tune, ti) => {
+      if (!tune) return;
+      const steps = tune.steps === 16 ? 16 : 32;
+      const bpm = Math.max(40, tune.bpm || 120);
+      const ticks = Math.max(20, Math.min(2000, Math.round(15000 / bpm)));
+      const recOff = 0x0A00 + ti * 128;
+      blob[recOff] = steps;
+      blob[recOff + 1] = ticks & 255;
+      blob[recOff + 2] = (ticks >> 8) & 255;
+      for (let c = 0; c < 3; c++) {
+        const ch = (tune.channels && tune.channels[c]) || {};
+        const base = recOff + 4 + c * 34;
+        blob[base] = c === 2 ? 0 : spcWaveIndex(ch.wave);
+        const vol = Math.max(0, Math.min(1, ch.volume == null ? 0.6 : ch.volume));
+        blob[base + 1] = Math.round(vol * 100);
+        const notes = Array.isArray(ch.notes) ? ch.notes : [];
+        for (let st = 0; st < steps; st++) {
+          const tok = notes[st];
+          let code = 0;
+          if (tok) {
+            if (c === 2) {
+              const u = String(tok).toUpperCase();
+              code = u === 'K' ? 1 : u === 'S' ? 2 : u === 'H' ? 3 : u === 'C' ? 4 : 0;
+            } else {
+              const midi = noteToMidi(tok);
+              code = (midi >= 0 && midi < 127) ? midi + 1 : 0;
+            }
+          }
+          blob[base + 2 + st] = code;
+        }
+      }
+    });
+    return blob;
   }
 
   function buildPlayableRomFinal(project) {
@@ -2411,13 +2853,24 @@
     if (frameData.length > 0x1000) throw new Error('Sprite frame table too large for the cartridge');
     if (kindDescBytes.length > 0x1FC0) throw new Error('Too many sprite kinds for the cartridge');
 
-    // 3. allocate banks 3+ for tilemaps, dialogue pages, collision and entity lists
+    // 3. allocate banks 3+ for music, tilemaps, dialogue pages, collision and entity lists
     const alloc = makeAllocator(3);
+    const musicBlob = buildMusicBlob(project);
+    const musicBlk = alloc.alloc(musicBlob.length, 4);
+    musicBlk.place(musicBlob);
+    if (musicBlk.bank !== 3 || musicBlk.addr !== 0x8000) throw new Error('Music data must sit at bank 3 $8000');
     const areaTilemapPtrs = [];
     const areaCollisionPtrs = [];
     const areaEntityPtrs = [];
-    const descBytes = new Uint8Array(32 * 16);
+    const areaExitPtrs = [];
+    const descBytes = new Uint8Array(32 * 32);
     const secTilemaps = ordered.map((k) => makeAreaTilemap(project, k, world, ui.fontMap, ui.uiDark, ui.uiTop, ui.uiBottom, project.title));
+    const tunes = Array.isArray(project.tunes) ? project.tunes : [];
+    const tuneIndexFor = (sec) => {
+      if (!tunes.length) return 0xFF;
+      const idx = tunes.findIndex((t) => t && t.id === (sec && sec.music));
+      return idx >= 0 && idx < 32 ? idx : 0;
+    };
 
     // build and place dialogue blocks first so pointers are known
     const dialoguePtrsByArea = ordered.map(() => []);
@@ -2426,10 +2879,15 @@
       (sec.entities || []).forEach((e, ei) => {
         if (!e || e.type !== 'npc') return;
         if ((sec.entities || []).length > 32 && ei >= 32) return;
-        const bytes = makeDialogueBlock(e.name, e.text, ui.fontMap, ui.uiDark, ui.uiTop, ui.uiBottom);
-        const blk = alloc.alloc(bytes.length, 4);
-        blk.place(bytes);
-        dialoguePtrsByArea[areaIdx].push({ ei, bank: blk.bank, lo: blk.addr & 255, hi: (blk.addr >> 8) & 255 });
+        const dlg = makeDialogueBlock(e.name, e.text, ui.fontMap, ui.uiDark, ui.uiTop, ui.uiBottom);
+        const blk = alloc.alloc(dlg.bytes.length, 4);
+        blk.place(dlg.bytes);
+        const pLo = (blk.addr + dlg.promptOffset) & 255;
+        const pHi = ((blk.addr + dlg.promptOffset) >> 8) & 255;
+        dialoguePtrsByArea[areaIdx].push({
+          ei, bank: blk.bank, lo: blk.addr & 255, hi: (blk.addr >> 8) & 255,
+          pBank: blk.bank, pLo, pHi
+        });
       });
     });
 
@@ -2439,6 +2897,25 @@
       const tb = alloc.alloc(2048, 0x100);
       tb.place(secTilemaps[areaIdx]);
       areaTilemapPtrs.push(tb);
+      // exit prompt rows (left, right, up, down)
+      const [cx, cy] = k.split(',').map(Number);
+      const exitBytes = new Uint8Array(256);
+      const exitDirs = [
+        [cx - 1, cy, 'LEFT'], [cx + 1, cy, 'RIGHT'],
+        [cx, cy - 1, 'UP'], [cx, cy + 1, 'DOWN']
+      ];
+      exitDirs.forEach(([nx, ny, label], dir) => {
+        const nk = nx + ',' + ny;
+        const nsec = sections[nk];
+        let text = '';
+        if (nsec && areaByKey.hasOwnProperty(nk) && areaByKey[nk] !== areaIdx) {
+          text = 'EXIT ' + label + ': ' + cleanUpper(nsec.name || 'AREA', 20);
+        }
+        exitBytes.set(makeTextRow(text, ui.fontMap, ui.uiDark), dir * 64);
+      });
+      const xb = alloc.alloc(256, 4);
+      xb.place(exitBytes);
+      areaExitPtrs.push(xb);
       // collision
       const coll = new Uint8Array(192);
       for (let i = 0; i < 192; i++) {
@@ -2468,6 +2945,7 @@
           rec[4] = 0;
           rec[5] = 0;
           rec[6] = dp.lo; rec[7] = dp.hi; rec[8] = dp.bank;
+          rec[12] = dp.pLo; rec[13] = dp.pHi; rec[14] = dp.pBank;
           recs.push(rec);
           return;
         }
@@ -2524,11 +3002,13 @@
       areaEntityPtrs.push(eb);
     });
 
-    // descriptors
+    // descriptors (32 bytes per area)
     ordered.forEach((k, areaIdx) => {
       const [cx, cy] = k.split(',').map(Number);
-      const d = areaIdx * 16;
+      const d = areaIdx * 32;
+      const sec = sections[k];
       const tb = areaTilemapPtrs[areaIdx], cb = areaCollisionPtrs[areaIdx], eb = areaEntityPtrs[areaIdx];
+      const xb = areaExitPtrs[areaIdx];
       descBytes[d] = tb.bank; descBytes[d + 1] = tb.addr & 255; descBytes[d + 2] = (tb.addr >> 8) & 255;
       descBytes[d + 3] = cb.bank; descBytes[d + 4] = cb.addr & 255; descBytes[d + 5] = (cb.addr >> 8) & 255;
       descBytes[d + 6] = eb.bank; descBytes[d + 7] = eb.addr & 255; descBytes[d + 8] = (eb.addr >> 8) & 255;
@@ -2541,6 +3021,8 @@
       descBytes[d + 10] = nb(cx + 1, cy);
       descBytes[d + 11] = nb(cx, cy - 1);
       descBytes[d + 12] = nb(cx, cy + 1);
+      descBytes[d + 13] = tuneIndexFor(sec);
+      descBytes[d + 14] = xb.bank; descBytes[d + 15] = xb.addr & 255; descBytes[d + 16] = (xb.addr >> 8) & 255;
     });
 
     // 4. build 65816 code
@@ -2570,9 +3052,10 @@
     rom[0x4302] = ui.uiTop & 255; rom[0x4303] = (ui.uiTop >> 8) & 255;
     rom[0x4304] = ui.uiBottom & 255; rom[0x4305] = (ui.uiBottom >> 8) & 255;
     rom.set(descBytes, 0x4320);
-    rom[0x4520] = 0; // start area index (ordered starts with startKey)
-    rom[0x4521] = startCol;
-    rom[0x4522] = startRow;
+    rom[0x4720] = 0; // start area index (ordered starts with startKey)
+    rom[0x4721] = startCol;
+    rom[0x4722] = startRow;
+    rom.set(makeTextRow(CONTROLS_TEXT, ui.fontMap, ui.uiDark), 0x4740);
     rom.set(new Uint8Array(frameData), 0x5000);
     rom.set(kindDescBytes, 0x6000);
     // bank 1 BG tiles
@@ -2622,6 +3105,7 @@
         palettes: 8,
         sections: ordered.length,
         section: sections[startKey] ? sections[startKey].name : '',
+        music: Math.min(32, tunes.length),
         embedded: true,
         codeSize: built.size,
         checksum: sum,
@@ -2639,7 +3123,9 @@
       attackTimer: 0x18, attackCooldown: 0x19, attackDir: 0x1A, shieldFlag: 0x1B,
       hp: 0x1C, maxHp: 0x1D, invuln: 0x1E, frameCounter: 0x1F,
       section: 0x20, sectionHi: 0x21, dialogueActive: 0x22, dialoguePage: 0x23,
-      dialoguePages: 0x24, deathFlag: 0x25, entityCount: 0x26, dmaMode: 0x28,
+      dialoguePages: 0x24, deathFlag: 0x25, entityCount: 0x26, nearNpc: 0x27, dmaMode: 0x28,
+      promptCur: 0x29, promptLo: 0x2A, promptHi: 0x2B, promptBank: 0x2C,
+      curTune: 0x2D, apuToken: 0x2E,
       pageLo: 0x38, pageHi: 0x39, pageBank: 0x3A,
       dlgLo: 0x3B, dlgHi: 0x3C, dlgBank: 0x3D,
       oamLo: 0x60, oamHi: 0x61,
@@ -2681,7 +3167,7 @@
       0x211E, 0x211F, 0x2120, 0x2123, 0x2124, 0x2125, 0x2126, 0x2127, 0x2128, 0x2129, 0x212A,
       0x212B, 0x212C, 0x212D, 0x212E, 0x212F, 0x2130, 0x2131, 0x2132, 0x2133].forEach((r) => a.sta(r));
     a.lda8(0x00); a.sta(0x210D); a.sta(0x210D);
-    a.lda8(0xFF); a.sta(0x210E); a.sta(0x210E);
+    a.lda8(0x00); a.sta(0x210E); a.sta(0x210E);
     a.lda8(0x80); a.sta(0x2115);
     a.lda8(0x00); a.sta(0x2121);
     dmaSetupFinal(a, 0x00, 0xC000, 0x22, 0x0100, 0x00);
@@ -2697,12 +3183,16 @@
     a.lda8(0x00);
     [Z.dir, Z.frame, Z.walkTimer, Z.pad, Z.padExtra, Z.prevSword, Z.attackTimer, Z.attackCooldown,
       Z.attackDir, Z.shieldFlag, Z.invuln, Z.frameCounter, Z.sectionHi, Z.dialogueActive,
-      Z.dialoguePage, Z.dialoguePages, Z.deathFlag, Z.entityCount, Z.dmaMode].forEach((z) => a.sta(z));
+      Z.dialoguePage, Z.dialoguePages, Z.deathFlag, Z.entityCount, Z.dmaMode,
+      Z.nearNpc, Z.promptCur, Z.promptLo, Z.promptHi, Z.promptBank].forEach((z) => a.sta(z));
+    a.lda8(0xFE); a.sta(Z.curTune);
+    a.lda8(0x20); a.sta(Z.apuToken);
     a.lda8(0x03); a.sta(Z.hp); a.sta(Z.maxHp);
     a.lda8(0x00); a.sta(Z.section);
-    a.ldaAbs(0xC520); a.sta(Z.section);
-    a.ldaAbs(0xC521); a.asl(); a.asl(); a.asl(); a.asl(); a.sta(Z.heroX);
-    a.ldaAbs(0xC522); a.asl(); a.asl(); a.asl(); a.asl(); a.sta(Z.heroY);
+    a.ldaAbs(0xC720); a.sta(Z.section);
+    a.ldaAbs(0xC721); a.asl(); a.asl(); a.asl(); a.asl(); a.sta(Z.heroX);
+    a.ldaAbs(0xC722); a.asl(); a.asl(); a.asl(); a.asl(); a.sta(Z.heroY);
+    a.jsr('uploadApu');
     a.jsr('loadSection');
     a.jsr('processDmaMode');
     a.lda8(0x11); a.sta(0x212C); // enable BG1 + OBJ on main screen
@@ -2721,6 +3211,9 @@
     a.label('mainLoop');
     a.jsr('readPad');
     a.incAbs(Z.frameCounter);
+    a.ldaAbs(Z.dialogueActive); a.bne('mainSkipPrompt');
+    a.jsr('updatePrompt');
+    a.label('mainSkipPrompt');
     a.ldaAbs(Z.pad); a.and8(0xC0); a.sta(0x30);
     a.ldaAbs(Z.prevSword); a.eor8(0xFF); a.andAbs(0x30); a.sta(0x31);
     a.ldaAbs(0x30); a.sta(Z.prevSword);
@@ -2789,7 +3282,25 @@
     a.cmp8(0x01); a.beq('pdFull');
     a.cmp8(0x02); a.beq('pdPage');
     a.cmp8(0x03); a.beq('pdRestore');
+    a.cmp8(0x04); a.beq('pdPrompt');
+    a.cmp8(0x05); a.beq('pdControls');
     a.label('pdDone');
+    a.stz(Z.dmaMode); a.rts();
+    a.label('pdPrompt');
+    a.lda8(0x40); a.sta(0x2116); a.lda8(0x7C); a.sta(0x2117);
+    a.lda8(0x01); a.sta(0x4300); a.lda8(0x18); a.sta(0x4301);
+    a.ldaAbs(Z.promptLo); a.sta(0x4302);
+    a.ldaAbs(Z.promptHi); a.sta(0x4303);
+    a.ldaAbs(Z.promptBank); a.sta(0x4304);
+    a.lda8(0x40); a.sta(0x4305); a.lda8(0x00); a.sta(0x4306);
+    a.lda8(0x01); a.sta(0x420B);
+    a.stz(Z.dmaMode); a.rts();
+    a.label('pdControls');
+    a.lda8(0x40); a.sta(0x2116); a.lda8(0x7C); a.sta(0x2117);
+    a.lda8(0x01); a.sta(0x4300); a.lda8(0x18); a.sta(0x4301);
+    a.lda8(0x40); a.sta(0x4302); a.lda8(0xC7); a.sta(0x4303); a.lda8(0x00); a.sta(0x4304);
+    a.lda8(0x40); a.sta(0x4305); a.lda8(0x00); a.sta(0x4306);
+    a.lda8(0x01); a.sta(0x420B);
     a.stz(Z.dmaMode); a.rts();
     a.label('pdFull');
     a.lda8(0x00); a.sta(0x2116); a.lda8(0x7C); a.sta(0x2117);
@@ -2821,7 +3332,7 @@
     a.stz(Z.sectionHi);
     a.rep(0x20);
     a.ldaAbs(Z.section);
-    a.asl(); a.asl(); a.asl(); a.asl();
+    a.asl(); a.asl(); a.asl(); a.asl(); a.asl();
     a.clc(); a.adc16(0xC320);
     a.staAbs(Z.descLo);
     a.sep(0x20);
@@ -2856,6 +3367,9 @@
     for (let i = 0; i < 16; i++) a.inx();
     a.cpx16(0x0080); a.bne('lsProjLoop');
     a.stz(Z.dialogueActive);
+    a.stz(Z.nearNpc);
+    a.stz(Z.promptCur);
+    a.ldy16(13); a.ldaIndY(Z.descLo); a.jsr('setMusic');
     a.lda8(0x01); a.sta(Z.dmaMode);
     a.rts();
 
@@ -3142,24 +3656,12 @@
     a.rts();
 
     a.label('tryTalkOrAttack');
-    a.ldaAbs(Z.entityCount); a.beq('ttaAttack');
-    a.sta(0x30);
-    a.ldx16(0);
-    a.label('ttaLoop');
-    a.ldaAbsX(0x0800); a.cmp8(0x01); a.bne('ttaNext');
-    a.ldaAbsX(0x0802); a.cmpAbs(Z.heroX); a.bcc('ttaDxNeg');
-    a.sec(); a.sbcAbs(Z.heroX); a.bra('ttaDxSet');
-    a.label('ttaDxNeg'); a.ldaAbs(Z.heroX); a.sec(); a.sbcAbsX(0x0802);
-    a.label('ttaDxSet'); a.cmp8(23); a.bcs('ttaNext');
-    a.ldaAbsX(0x0803); a.cmpAbs(Z.heroY); a.bcc('ttaDyNeg');
-    a.sec(); a.sbcAbs(Z.heroY); a.bra('ttaDySet');
-    a.label('ttaDyNeg'); a.ldaAbs(Z.heroY); a.sec(); a.sbcAbsX(0x0803);
-    a.label('ttaDySet'); a.cmp8(23); a.bcs('ttaNext');
+    a.ldaAbs(Z.nearNpc); a.beq('ttaAttack');
+    a.decA();
+    a.asl(); a.asl(); a.asl(); a.asl();
+    a.tax8();
     a.jsr('openDialogueX');
     a.rts();
-    a.label('ttaNext');
-    for (let i = 0; i < 16; i++) a.inx();
-    a.decAbs(0x30); a.bne('ttaLoop');
     a.label('ttaAttack');
     a.ldaAbs(Z.attackCooldown); a.bne('ttaDone');
     a.lda8(12); a.sta(Z.attackTimer);
@@ -3250,8 +3752,8 @@
 
     a.label('respawnRun');
     a.lda8(0x00); a.sta(Z.section); a.stz(Z.sectionHi);
-    a.ldaAbs(0xC521); a.asl(); a.asl(); a.asl(); a.asl(); a.sta(Z.heroX);
-    a.ldaAbs(0xC522); a.asl(); a.asl(); a.asl(); a.asl(); a.sta(Z.heroY);
+    a.ldaAbs(0xC721); a.asl(); a.asl(); a.asl(); a.asl(); a.sta(Z.heroX);
+    a.ldaAbs(0xC722); a.asl(); a.asl(); a.asl(); a.asl(); a.sta(Z.heroY);
     a.lda8(3); a.sta(Z.hp);
     a.lda8(0x3C); a.sta(Z.invuln);
     a.stz(Z.attackTimer); a.stz(Z.attackCooldown); a.stz(Z.shieldFlag);
@@ -3273,6 +3775,7 @@
     a.ldaAbs(Z.dlgBank); a.sta(Z.pageBank);
     a.lda8(1); a.sta(Z.dialogueActive);
     a.stz(Z.attackTimer); a.stz(Z.shieldFlag);
+    a.stz(Z.promptCur);
     a.lda8(2); a.sta(Z.dmaMode);
     a.rts();
 
@@ -3469,6 +3972,153 @@
     a.rts();
   }
 
+  function emitPromptFinal(c) {
+    const a = c.a, Z = c.Z;
+    a.label('updatePrompt');
+    a.stz(Z.nearNpc);
+    a.lda8(0); a.sta(0x33);
+    a.ldaAbs(Z.entityCount); a.beq('upEdgeStart');
+    a.sta(0x30);
+    a.lda8(1); a.sta(0x31);
+    a.ldx16(0);
+    a.label('upNpcLoop');
+    a.ldaAbsX(0x0800); a.cmp8(1); a.bne('upNpcNext');
+    a.ldaAbsX(0x0802); a.cmpAbs(Z.heroX); a.bcc('upDxNeg');
+    a.sec(); a.sbcAbs(Z.heroX); a.bra('upDxSet');
+    a.label('upDxNeg');
+    a.ldaAbs(Z.heroX); a.sec(); a.sbcAbsX(0x0802);
+    a.label('upDxSet');
+    a.cmp8(23); a.bcs('upNpcNext');
+    a.ldaAbsX(0x0803); a.cmpAbs(Z.heroY); a.bcc('upDyNeg');
+    a.sec(); a.sbcAbs(Z.heroY); a.bra('upDySet');
+    a.label('upDyNeg');
+    a.ldaAbs(Z.heroY); a.sec(); a.sbcAbsX(0x0803);
+    a.label('upDySet');
+    a.cmp8(23); a.bcs('upNpcNext');
+    a.ldaAbs(0x31); a.sta(Z.nearNpc); a.sta(0x33);
+    a.bra('upApply');
+    a.label('upNpcNext');
+    for (let i = 0; i < 16; i++) a.inx();
+    a.incAbs(0x31); a.decAbs(0x30); a.bne('upNpcLoop');
+
+    a.label('upEdgeStart');
+    a.ldaAbs(0x33); a.bne('upApply');
+    a.ldaAbs(Z.heroX); a.cmp8(17); a.bcs('upTryRight');
+    a.ldy16(9); a.ldaIndY(Z.descLo); a.cmp8(0xFF); a.beq('upTryRight');
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(8); a.lsr(); a.lsr(); a.lsr(); a.lsr();
+    a.asl(); a.asl(); a.asl(); a.asl();
+    a.tay8(); a.ldaAbsY(0x0500); a.bne('upTryRight');
+    a.lda8(0x40); a.sta(0x33); a.bra('upApply');
+
+    a.label('upTryRight');
+    a.ldaAbs(0x33); a.bne('upApply');
+    a.ldaAbs(Z.heroX); a.cmp8(0xE0); a.bcc('upTryUp');
+    a.ldy16(10); a.ldaIndY(Z.descLo); a.cmp8(0xFF); a.beq('upTryUp');
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(8); a.lsr(); a.lsr(); a.lsr(); a.lsr();
+    a.asl(); a.asl(); a.asl(); a.asl(); a.clc(); a.adc8(15);
+    a.tay8(); a.ldaAbsY(0x0500); a.bne('upTryUp');
+    a.lda8(0x41); a.sta(0x33); a.bra('upApply');
+
+    a.label('upTryUp');
+    a.ldaAbs(0x33); a.bne('upApply');
+    a.ldaAbs(Z.heroY); a.cmp8(17); a.bcs('upTryDown');
+    a.ldy16(11); a.ldaIndY(Z.descLo); a.cmp8(0xFF); a.beq('upTryDown');
+    a.ldaAbs(Z.heroX); a.clc(); a.adc8(8); a.lsr(); a.lsr(); a.lsr(); a.lsr();
+    a.tay8(); a.ldaAbsY(0x0500); a.bne('upTryDown');
+    a.lda8(0x42); a.sta(0x33); a.bra('upApply');
+
+    a.label('upTryDown');
+    a.ldaAbs(0x33); a.bne('upApply');
+    a.ldaAbs(Z.heroY); a.cmp8(0xA0); a.bcc('upApply');
+    a.ldy16(12); a.ldaIndY(Z.descLo); a.cmp8(0xFF); a.beq('upApply');
+    a.ldaAbs(Z.heroX); a.clc(); a.adc8(8); a.lsr(); a.lsr(); a.lsr(); a.lsr();
+    a.clc(); a.adc8(0xB0);
+    a.tay8(); a.ldaAbsY(0x0500); a.bne('upApply');
+    a.lda8(0x43); a.sta(0x33);
+
+    a.label('upApply');
+    a.ldaAbs(0x33); a.cmpAbs(Z.promptCur); a.beq('upDone');
+    a.sta(Z.promptCur);
+    a.ldaAbs(0x33); a.beq('upRestore');
+    a.cmp8(33); a.bcs('upExitPrompt');
+    a.decA(); a.asl(); a.asl(); a.asl(); a.asl();
+    a.tax8();
+    a.ldaAbsX(0x080C); a.sta(Z.promptLo);
+    a.ldaAbsX(0x080D); a.sta(Z.promptHi);
+    a.ldaAbsX(0x080E); a.sta(Z.promptBank);
+    a.lda8(4); a.sta(Z.dmaMode);
+    a.rts();
+    a.label('upRestore');
+    a.lda8(5); a.sta(Z.dmaMode);
+    a.rts();
+    a.label('upExitPrompt');
+    a.and8(0x03);
+    for (let i = 0; i < 6; i++) a.asl();
+    a.sta(0x35);
+    a.ldy16(14); a.ldaIndY(Z.descLo); a.sta(Z.promptBank);
+    a.ldy16(15); a.ldaIndY(Z.descLo); a.sta(Z.promptLo);
+    a.ldy16(16); a.ldaIndY(Z.descLo); a.sta(Z.promptHi);
+    a.ldaAbs(Z.promptLo); a.clc(); a.adcAbs(0x35); a.sta(Z.promptLo);
+    a.ldaAbs(Z.promptHi); a.adc8(0); a.sta(Z.promptHi);
+    a.lda8(4); a.sta(Z.dmaMode);
+    a.label('upDone');
+    a.rts();
+  }
+
+  function emitAudioFinal(c) {
+    const a = c.a, Z = c.Z;
+    const endToken = (() => {
+      const t = ((APU_BLOB_LEN - 1) + 2) & 255;
+      return t === 0 ? 1 : t;
+    })();
+    a.label('uploadApu');
+    a.ldx16(0xFFFF);
+    a.label('apuWaitReady');
+    a.ldaAbs(0x2140); a.cmp8(0xAA); a.bne('apuWaitNext');
+    a.ldaAbs(0x2141); a.cmp8(0xBB); a.beq('apuReady');
+    a.label('apuWaitNext');
+    a.dex(); a.bne('apuWaitReady');
+    a.rts();
+    a.label('apuReady');
+    a.lda8(0x01); a.sta(0x2141);
+    a.lda8(0x00); a.sta(0x2142);
+    a.lda8(0x02); a.sta(0x2143);
+    a.lda8(0xCC); a.sta(0x2140);
+    a.label('apuWaitCC');
+    a.ldaAbs(0x2140); a.cmp8(0xCC); a.beq('apuCCok');
+    a.dex(); a.bne('apuWaitCC');
+    a.rts();
+    a.label('apuCCok');
+    a.ldx16(0);
+    a.label('apuSend');
+    a.ldaLongX(0x038000);
+    a.sta(0x2141);
+    a.txa();
+    a.sta(0x003E);
+    a.sta(0x2140);
+    a.label('apuSendWait');
+    a.ldaAbs(0x2140); a.cmpAbs(0x003E); a.bne('apuSendWait');
+    a.inx(); a.cpx16(APU_BLOB_LEN); a.bne('apuSend');
+    a.lda8(0x00); a.sta(0x2141);
+    a.lda8(0x00); a.sta(0x2142);
+    a.lda8(0x02); a.sta(0x2143);
+    a.lda8(endToken); a.sta(0x2140);
+    a.ldx16(0xFFFF);
+    a.label('apuWaitRun');
+    a.ldaAbs(0x2143); a.cmp8(0x5A); a.beq('apuRunOk');
+    a.dex(); a.bne('apuWaitRun');
+    a.label('apuRunOk');
+    a.rts();
+
+    a.label('setMusic');
+    a.cmpAbs(Z.curTune); a.beq('smDone');
+    a.sta(Z.curTune);
+    a.sta(0x2141);
+    a.ldaAbs(Z.apuToken); a.incA(); a.sta(Z.apuToken); a.sta(0x2140);
+    a.label('smDone');
+    a.rts();
+  }
+
   function buildPlayableCodeFinal(assets) {
     const c = makeCodeContext(assets);
     emitBootFinal(c);
@@ -3476,6 +4126,8 @@
     emitHeroFinal(c);
     emitDialogueFinal(c);
     emitEntitiesFinal(c);
+    emitPromptFinal(c);
+    emitAudioFinal(c);
     const a = c.a;
     a.label('irq_handler'); a.rti();
     return { code: a.resolve(), labels: a.labels, size: a.b.length };

@@ -167,10 +167,16 @@ jobs:
       - name: Publish the GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.4.5
-          name: SNES Game Builder v1.4.5
+          tag_name: v1.4.6
+          name: SNES Game Builder v1.4.6
           body: |
             SNES Game Builder — a Zelda-style adventure game maker with a block editor, custom block studio, 16×16 4-frame pixel sprites, clue-giving NPCs, sword/shooter/cave-bat/armored-knight enemies, multi-hit bosses, SFX studio, multi-tune tracker, full adventure Play Test and .sfc ROM export.
+
+            **New in v1.4.6:**
+            - **Exported ROM maps fixed** — the lower half of every area is no longer overwritten with repeated tiles, so roads, exits, water and landmarks are all visible, and the one-pixel background shift is gone. HUD prompt lines now draw across the full width.
+            - **Music plays in the exported ROM** — a built-in SPC700 sound driver uploads the project's tunes to the SNES APU and plays each area's assigned tune on three channels (lead, bass and noise drums) at the tracker's tempo. Entering a new area switches to its music.
+            - **Visible NPC and exit prompts** — the HUD shows a **B/Y TALK TO <name>** prompt beside NPCs and an **EXIT <direction>: <area>** prompt near open area edges, and the default control line shows D-PAD MOVE / B/Y SWORD / A/X SHIELD.
+            - **Respawn fixed** — losing all hearts returns the hero to the project's starting tile instead of the top-left corner. Dialogue panels, prompt rows and area transitions all refresh cleanly.
 
             **New in v1.4.5:**
             - **Playable .sfc ROM adventure** — exported ROMs now include real gameplay instead of a single static room. Talk to NPCs with **B / Y** to open multi-page dialogue panels, swing the sword and hold the shield with **A / X**, and walk off an open edge to enter the connected neighbouring area. Each built area keeps its own tiles, collision, NPCs, enemies and boss, and the HUD updates with the area name.
