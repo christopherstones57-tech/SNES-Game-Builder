@@ -1,6 +1,6 @@
 [package]
 name = "snes-game-builder"
-version = "1.4.0"
+version = "1.4.1"
 description = "SNES Game Builder desktop app"
 edition = "2021"
 

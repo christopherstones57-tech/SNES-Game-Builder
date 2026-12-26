@@ -284,15 +284,19 @@
       for (let tx = 0; tx < cols; tx++) {
         const b = new Uint8Array(32);
         for (let y = 0; y < 8; y++) {
+          let p0 = 0, p1 = 0, p2 = 0, p3 = 0;
           for (let x = 0; x < 8; x++) {
             const sx = tx * 8 + x, sy = ty * 8 + y;
             const c = (sx < W && sy < H) ? pix[sy * W + sx] : 0;
             const bit = 7 - x;
-            if (c & 1) b[y] |= 1 << bit;
-            if (c & 2) b[8 + y] |= 1 << bit;
-            if (c & 4) b[16 + y] |= 1 << bit;
-            if (c & 8) b[24 + y] |= 1 << bit;
+            if (c & 1) p0 |= 1 << bit;
+            if (c & 2) p1 |= 1 << bit;
+            if (c & 4) p2 |= 1 << bit;
+            if (c & 8) p3 |= 1 << bit;
           }
+          // SNES 4bpp: planes 0/1 interleaved per row (16 bytes), then planes 2/3 (16 bytes)
+          b[y * 2] = p0; b[y * 2 + 1] = p1;
+          b[16 + y * 2] = p2; b[16 + y * 2 + 1] = p3;
         }
         const key = Array.from(b).join(',');
         let ti = index.get(key);
