@@ -2204,21 +2204,26 @@
 
 
   /* ================================================ final ROM implementation */
-  function drawSlashFrame(g, dir) {
+  function drawSlashFrame(g, dir, phase) {
     g.save();
-    g.translate(8, 8);
+    g.translate(16, 16);
     g.rotate([Math.PI / 2, -Math.PI / 2, Math.PI, 0][dir]);
-    g.translate(-8, -8);
-    g.fillStyle = '#9ed8ff';
-    g.fillRect(6, 5, 7, 2);
-    g.fillRect(6, 9, 7, 2);
-    g.fillStyle = '#ffffff';
-    g.fillRect(5, 7, 10, 2);
-    g.fillRect(12, 6, 2, 4);
-    g.fillStyle = '#f4c84e';
-    g.fillRect(4, 6, 2, 4);
-    g.fillStyle = '#6a4a18';
-    g.fillRect(2, 7, 2, 2);
+    g.lineCap = 'round';
+    if (phase === 0) {
+      g.strokeStyle = '#12102a'; g.lineWidth = 6;
+      g.beginPath(); g.arc(0, 0, 12.5, -0.95, 0.95); g.stroke();
+      g.strokeStyle = '#eaf5ff'; g.lineWidth = 4;
+      g.beginPath(); g.arc(0, 0, 12.5, -0.9, 0.9); g.stroke();
+      g.strokeStyle = '#ffffff'; g.lineWidth = 1.8;
+      g.beginPath(); g.arc(0, 0, 11.2, -0.72, 0.72); g.stroke();
+    } else {
+      g.strokeStyle = '#12102a'; g.lineWidth = 4;
+      g.beginPath(); g.arc(0, 0, 12.5, -0.85, 0.85); g.stroke();
+      g.strokeStyle = '#9ed8ff'; g.lineWidth = 2.6;
+      g.beginPath(); g.arc(0, 0, 12.5, -0.8, 0.8); g.stroke();
+      g.strokeStyle = '#eaf5ff'; g.lineWidth = 1;
+      g.beginPath(); g.arc(0, 0, 11.4, -0.6, 0.6); g.stroke();
+    }
     g.restore();
   }
   function drawShotFrame(g) {
@@ -3016,7 +3021,7 @@
     const shieldKind = ensureKind('shield', 16, 16, 4, (f) => customCanvasFrame(16, 16, (g) => {
       SGB.Sprites.drawShieldRaised(g, ['down', 'up', 'left', 'right'][f]);
     }));
-    const slashKind = ensureKind('slash', 16, 16, 4, (f) => customCanvasFrame(16, 16, (g) => drawSlashFrame(g, f)));
+    const slashKind = ensureKind('slash', 32, 32, 8, (f) => customCanvasFrame(32, 32, (g) => drawSlashFrame(g, f >> 1, f & 1)));
     const shotKind = ensureKind('shot', 8, 8, 1, () => customCanvasFrame(8, 8, drawShotFrame));
     const beamHKind = ensureKind('beam_h', 16, 8, 1, () => customCanvasFrame(16, 8, (g) => {
       g.fillStyle = '#6ec8ff'; g.fillRect(0, 2, 15, 4); g.fillRect(2, 1, 11, 6); g.fillRect(4, 0, 7, 8);
@@ -3820,23 +3825,18 @@
     a.stz(0x44);
     a.jsr('drawSprite');
     a.label('boNoShield');
-    // sword slash (also in front of the hero)
+    // sword slash arc (in front of the hero, matching the Play Test swing arc)
     a.ldaAbs(Z.attackTimer); a.beq('boNoSlash');
-    a.ldaAbs(Z.heroX); a.sta(0x40);
-    a.ldaAbs(Z.heroY); a.clc(); a.adc8(0x1F); a.sta(0x41);
-    a.ldaAbs(Z.attackDir); a.beq('slashDown');
-    a.cmp8(0x01); a.beq('slashUp');
-    a.cmp8(0x02); a.beq('slashLeft');
-    a.ldaAbs(Z.heroX); a.clc(); a.adc8(0x0A); a.sta(0x40); a.bra('slashDraw');
-    a.label('slashDown'); a.ldaAbs(0x41); a.clc(); a.adc8(0x0A); a.sta(0x41); a.bra('slashDraw');
-    a.label('slashUp'); a.ldaAbs(0x41); a.sec(); a.sbc8(0x0A); a.sta(0x41); a.bra('slashDraw');
-    a.label('slashLeft');
-    a.ldaAbs(Z.heroX); a.cmp8(0x0A); a.bcc('slashLeftZero');
-    a.sec(); a.sbc8(0x0A); a.sta(0x40); a.bra('slashDraw');
-    a.label('slashLeftZero'); a.lda8(0x00); a.sta(0x40);
-    a.label('slashDraw');
+    a.ldaAbs(Z.heroX); a.cmp8(8); a.bcc('slashXZero');
+    a.sec(); a.sbc8(8); a.bra('slashXSet');
+    a.label('slashXZero'); a.lda8(0);
+    a.label('slashXSet'); a.sta(0x40);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(0x17); a.sta(0x41);
     a.lda8(slashKind); a.sta(0x42);
-    a.ldaAbs(Z.attackDir); a.sta(0x43);
+    a.ldaAbs(Z.attackDir); a.asl(); a.sta(0x43);
+    a.ldaAbs(Z.attackTimer); a.cmp8(7); a.bcs('slashFrameSet');
+    a.ldaAbs(0x43); a.incA(); a.sta(0x43);
+    a.label('slashFrameSet');
     a.stz(0x44);
     a.jsr('drawSprite');
     a.label('boNoSlash');

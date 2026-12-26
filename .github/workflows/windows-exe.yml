@@ -167,10 +167,13 @@ jobs:
       - name: Publish the GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.4.8
-          name: SNES Game Builder v1.4.8
+          tag_name: v1.4.9
+          name: SNES Game Builder v1.4.9
           body: |
             SNES Game Builder — a Zelda-style adventure game maker with a block editor, custom block studio, 16×16 4-frame pixel sprites, clue-giving NPCs, sword/shooter/cave-bat/armored-knight enemies, multi-hit bosses, SFX studio, multi-tune composer, full adventure Play Test and .sfc ROM export.
+
+            **New in v1.4.9:**
+            - **Sword swing arc in exported ROMs** — every sword swing now draws the same large crescent slash arc as Play Test: centered on the hero, rotating with the attack direction, bright white early in the swing and blue as it fades, in front of the hero sprite.
 
             **New in v1.4.8:**
             - **Exported ROM HUD & pickups** — the ROM HUD now always shows the 4-slot inventory belt, fireball spell icon and mana pips, the rupee counter, hearts and the room name, while the D-pad controls line is gone. Rupee, heart piece, fireball spell, mana potion and inventory tool pickups all work on touch with sound effects. When the belt is full, picking up a new item drops the first-slot item at that spot, locked until the hero leaves so it can be re-collected later.
