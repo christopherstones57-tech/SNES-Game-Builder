@@ -361,32 +361,31 @@
     a.lda8(0x01); a.sta(0x210B);
     a.lda8(0x00);
     [0x2101, 0x2133, 0x212D, 0x212E, 0x212F, 0x2123, 0x2124, 0x2125, 0x2130, 0x2131, 0x210D, 0x210D, 0x210E, 0x210E].forEach((r) => a.sta(r));
-    // CGRAM palette from $A000 (32 bytes)
+    // DMA upload helper on channel 0: A-bus -> B-bus, 16-bit length
+    const dma = (srcBank, srcAddr, bReg, len, mode) => {
+      a.lda8(mode || 0); a.sta(0x4300);                 // direction A->B, transfer mode
+      a.lda8(bReg); a.sta(0x4301);                      // B-bus register
+      a.lda8(srcAddr & 255); a.sta(0x4302);             // source address low
+      a.lda8((srcAddr >> 8) & 255); a.sta(0x4303);      // source address high
+      a.lda8(srcBank & 255); a.sta(0x4304);             // source bank
+      a.lda8(len & 255); a.sta(0x4305);                 // length low
+      a.lda8((len >> 8) & 255); a.sta(0x4306);          // length high
+      a.lda8(0x01); a.sta(0x420B);                      // trigger DMA channel 0
+    };
+    // CGRAM palette from $00:A000 (32 bytes)
     a.lda8(0x00); a.sta(0x2121);
-    a.ldx16(0x0000);
-    a.label('cgLoop');
-    a.ldaAbsX(0xA000); a.sta(0x2122); a.inx();
-    a.cpx16(0x0020); a.branch(0xD0, 'cgLoop');
-    // VRAM tilemap from $A100 (2048 bytes) at word $0000
+    dma(0x00, 0xA000, 0x22, 0x20);
+    // VRAM tilemap from $00:A100 (2048 bytes) at word $0000
     a.lda8(0x80); a.sta(0x2115);
     a.lda8(0x00); a.sta(0x2116); a.sta(0x2117);
-    a.ldx16(0x0000);
-    a.label('mapLoop');
-    a.ldaAbsX(0xA100); a.sta(0x2118); a.inx();
-    a.ldaAbsX(0xA100); a.sta(0x2119); a.inx();
-    a.cpx16(0x0800); a.branch(0xD0, 'mapLoop');
+    dma(0x00, 0xA100, 0x18, 0x0800, 0x01);
     // VRAM tiles from bank 1 ($01:8000) at word $1000
     a.lda8(0x00); a.sta(0x2116);
     a.lda8(0x10); a.sta(0x2117);
-    a.ldx16(0x0000);
-    a.label('tileLoop');
-    a.ldaLongX(0x018000); a.sta(0x2118); a.inx();
-    a.ldaLongX(0x018000); a.sta(0x2119); a.inx();
-    a.cpx16(tilesBytes); a.branch(0xD0, 'tileLoop');
-    // BG1 on main screen, reset scroll, wait vblank, full brightness
+    dma(0x01, 0x8000, 0x18, tilesBytes, 0x01);
+    // BG1 on main screen, reset scroll, full brightness (all data is uploaded, so no vblank wait is needed)
     a.lda8(0x01); a.sta(0x212C);
     a.lda8(0x00); a.sta(0x210D); a.sta(0x210D); a.sta(0x210E); a.sta(0x210E);
-    a.label('vb3'); a.emit(0x2C, 0x12, 0x42); a.branch(0x10, 'vb3');
     a.lda8(0x0F); a.sta(0x2100);
     a.label('forever'); a.jmp('forever');
     a.label('irq_handler'); a.emit(0x40); // RTI
