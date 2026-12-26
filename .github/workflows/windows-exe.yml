@@ -167,10 +167,13 @@ jobs:
       - name: Publish the GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.4.2
-          name: SNES Game Builder v1.4.2
+          tag_name: v1.4.3
+          name: SNES Game Builder v1.4.3
           body: |
             SNES Game Builder — a Zelda-style adventure game maker with a block editor, custom block studio, 16×16 4-frame pixel sprites, clue-giving NPCs, sword/shooter/cave-bat/armored-knight enemies, multi-hit bosses, SFX studio, multi-tune tracker, full adventure Play Test and .sfc ROM export.
+
+            **New in v1.4.3:**
+            - **Playable .sfc ROM export** — exported SNES ROMs now boot straight into your starting area as a playable room: walk the hero around with the D-pad or arrow keys, with solid blocks from your project blocking the way and a 4-frame walk sprite. Startup now initializes the full PPU/CPU register set and OAM, and the export dialog offers a direct download link as a fallback.
 
             **New in v1.4.2:**
             - **Reliable .sfc ROM startup in SNES emulators** — exported ROMs now upload the palette, tilemap and tiles with SNES DMA instead of slow CPU loops and turn the display on as soon as the upload finishes, so the attract screen appears within the first frames instead of risking a blank screen.

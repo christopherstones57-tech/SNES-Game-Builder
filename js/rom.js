@@ -1,8 +1,8 @@
 /* SNES Game Builder — SNES ROM export
-   Builds a real 128 KB LoROM .sfc cartridge image (valid header, checksum, 65816 boot code)
-   that boots on SNES hardware/emulators and displays a static 256x224 attract screen of the
-   project's starting area, rendered from the project's blocks and sprites. The project JSON
-   is embedded in banks 2-3 of the cartridge when it fits (<= 64 KB). */
+   Builds a real 128 KB LoROM .sfc cartridge image (valid header, checksum, 65816 game code)
+   that boots on SNES hardware/emulators and displays the project's starting area as a playable
+   room: the hero sprite walks around with the D-pad / arrow keys, blocked by solid blocks from
+   the project. The project JSON is embedded in banks 2-3 of the cartridge when it fits (<= 64 KB). */
 (function () {
   'use strict';
   const SGB = window.SGB = window.SGB || {};
@@ -127,7 +127,8 @@
   }
 
   /* --------------------------------------------------------- attract scene */
-  function renderScene(project) {
+  function renderScene(project, opts) {
+    opts = opts || {};
     const W = 256, H = 224;
     const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
     const g = cv.getContext('2d'); g.imageSmoothingEnabled = false;
@@ -184,7 +185,7 @@
           }
         } catch (err) { /* skip bad entity */ }
       });
-      if (start && project.start && project.start.section === start.section) {
+      if (!opts.hideHero && start && project.start && project.start.section === start.section) {
         g.drawImage(SGB.Sprites.getFrame('hero:down', 0), start.x * 16, start.y * 16);
       }
     } else {
@@ -193,7 +194,7 @@
       pixelText(g, 'BUILD A SECTION FIRST', 62, 96, '#ffffff', '#102a3a');
     }
     g.restore();
-    return { imageData: g.getImageData(0, 0, W, H), width: W, height: H, start, secName: sec ? sec.name : null };
+    return { imageData: g.getImageData(0, 0, W, H), width: W, height: H, start, sec, secName: sec ? sec.name : null };
   }
 
   /* ---------------------------------------------------- palette + tiles */
@@ -317,14 +318,35 @@
   Asm.prototype.label = function (n) { this.labels[n] = this.pc(); };
   Asm.prototype.lda8 = function (v) { this.emit(0xA9, v); };
   Asm.prototype.lda16 = function (v) { this.emit(0xA9, v & 255, (v >> 8) & 255); };
+  Asm.prototype.ldaAbs = function (addr) { this.emit(0xAD, addr & 255, (addr >> 8) & 255); };
   Asm.prototype.sta = function (addr) { this.emit(0x8D, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.stz = function (addr) { this.emit(0x9C, addr & 255, (addr >> 8) & 255); };
   Asm.prototype.ldx16 = function (v) { this.emit(0xA2, v & 255, (v >> 8) & 255); };
-  Asm.prototype.cpx16 = function (v) { this.emit(0xE0, v & 255, (v >> 8) & 255); };
+  Asm.prototype.ldxAbs = function (addr) { this.emit(0xAE, addr & 255, (addr >> 8) & 255); };
   Asm.prototype.ldaAbsX = function (addr) { this.emit(0xBD, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.staAbsX = function (addr) { this.emit(0x9D, addr & 255, (addr >> 8) & 255); };
   Asm.prototype.ldaLongX = function (addr) { this.emit(0xBF, addr & 255, (addr >> 8) & 255, (addr >> 16) & 255); };
+  Asm.prototype.bitAbs = function (addr) { this.emit(0x2C, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.oraAbs = function (addr) { this.emit(0x0D, addr & 255, (addr >> 8) & 255); };
+  Asm.prototype.cmp8 = function (v) { this.emit(0xC9, v & 255); };
+  Asm.prototype.cmp16 = function (v) { this.emit(0xC9, v & 255, (v >> 8) & 255); };
+  Asm.prototype.cpx16 = function (v) { this.emit(0xE0, v & 255, (v >> 8) & 255); };
+  Asm.prototype.cpy16 = function (v) { this.emit(0xC0, v & 255, (v >> 8) & 255); };
+  Asm.prototype.and8 = function (v) { this.emit(0x29, v & 255); };
+  Asm.prototype.ora8 = function (v) { this.emit(0x09, v & 255); };
+  Asm.prototype.adc8 = function (v) { this.emit(0x69, v & 255); };
+  Asm.prototype.sbc8 = function (v) { this.emit(0xE9, v & 255); };
   Asm.prototype.inx = function () { this.emit(0xE8); };
+  Asm.prototype.dex = function () { this.emit(0xCA); };
+  Asm.prototype.clc = function () { this.emit(0x18); };
+  Asm.prototype.sec = function () { this.emit(0x38); };
+  Asm.prototype.lsr = function () { this.emit(0x4A); };
+  Asm.prototype.asl = function () { this.emit(0x0A); };
   Asm.prototype.branch = function (op, label) { this.emit(op, 0); this.fix.push({ rel: true, at: this.b.length - 1, label, base: this.pc() }); };
   Asm.prototype.jmp = function (label) { this.emit(0x4C, 0, 0); this.fix.push({ rel: false, at: this.b.length - 2, label }); };
+  Asm.prototype.jsr = function (label) { this.emit(0x20, 0, 0); this.fix.push({ rel: false, at: this.b.length - 2, label }); };
+  Asm.prototype.rts = function () { this.emit(0x60); };
+  Asm.prototype.rti = function () { this.emit(0x40); };
   Asm.prototype.resolve = function () {
     for (const f of this.fix) {
       const target = this.labels[f.label];
@@ -340,27 +362,109 @@
     return new Uint8Array(this.b);
   };
 
-  function buildCode(tilesBytes) {
+  /* -------------------------------------------------- playable hero sprite */
+  function buildHeroSprite() {
+    const dirs = ['down', 'up', 'left', 'right'];
+    const frames = [];
+    const colorCounts = new Map();
+    for (let d = 0; d < 4; d++) {
+      frames[d] = [];
+      for (let f = 0; f < 4; f++) {
+        const cv = SGB.Sprites.getFrame('hero:' + dirs[d], f);
+        const img = cv.getContext('2d').getImageData(0, 0, 16, 16);
+        frames[d][f] = img;
+        const data = img.data;
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i + 3] < 128) continue;
+          const key = (data[i] << 16) | (data[i + 1] << 8) | data[i + 2];
+          colorCounts.set(key, (colorCounts.get(key) || 0) + 1);
+        }
+      }
+    }
+    let colors = Array.from(colorCounts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 15).map((e) => e[0]);
+    if (!colors.length) colors = [0xffffff];
+    const lum = (c) => ((c >> 16) & 255) * 0.299 + ((c >> 8) & 255) * 0.587 + (c & 255) * 0.114;
+    colors.sort((a, b) => lum(a) - lum(b));
+    const pal = colors.map((c) => [(c >> 16) & 255, (c >> 8) & 255, c & 255]);
+    const palette = new Uint8Array(32);
+    for (let i = 0; i < 16; i++) {
+      const c = i === 0 || i > pal.length ? [0, 0, 0] : pal[i - 1];
+      const bgr = (((c[2] >> 3) & 31) << 10) | (((c[1] >> 3) & 31) << 5) | ((c[0] >> 3) & 31);
+      palette[i * 2] = bgr & 255;
+      palette[i * 2 + 1] = (bgr >> 8) & 255;
+    }
+    const tiles = [];
+    const sub = [[0, 0], [8, 0], [0, 8], [8, 8]];
+    for (let d = 0; d < 4; d++) {
+      for (let f = 0; f < 4; f++) {
+        const data = frames[d][f].data;
+        const idx = new Uint8Array(256);
+        for (let p = 0; p < 256; p++) {
+          if (data[p * 4 + 3] < 128) { idx[p] = 0; continue; }
+          const r = data[p * 4], gg = data[p * 4 + 1], b = data[p * 4 + 2];
+          let best = 1, bd = Infinity;
+          for (let k = 0; k < pal.length; k++) {
+            const dr = pal[k][0] - r, dg = pal[k][1] - gg, db = pal[k][2] - b;
+            const dist = dr * dr * 0.3 + dg * dg * 0.59 + db * db * 0.11;
+            if (dist < bd) { bd = dist; best = k + 1; }
+          }
+          idx[p] = best;
+        }
+        for (const [ox, oy] of sub) {
+          const tile = new Uint8Array(32);
+          for (let y = 0; y < 8; y++) {
+            let p0 = 0, p1 = 0, p2 = 0, p3 = 0;
+            for (let x = 0; x < 8; x++) {
+              const c = idx[(oy + y) * 16 + (ox + x)];
+              const bit = 7 - x;
+              if (c & 1) p0 |= 1 << bit;
+              if (c & 2) p1 |= 1 << bit;
+              if (c & 4) p2 |= 1 << bit;
+              if (c & 8) p3 |= 1 << bit;
+            }
+            tile[y * 2] = p0; tile[y * 2 + 1] = p1;
+            tile[16 + y * 2] = p2; tile[16 + y * 2 + 1] = p3;
+          }
+          tiles.push(tile);
+        }
+      }
+    }
+    return { palette, tiles };
+  }
+
+  function buildCode(opts) {
+    const tilesBytes = opts.tilesBytes;
+    const heroTilesBytes = opts.heroTilesBytes;
+    const startX = opts.startX | 0;
+    const startY = opts.startY | 0;
     const a = new Asm(0x8000);
     // native mode, clean 16-bit registers while setting stack/direct page, then 16-bit X/Y + 8-bit A
-    a.emit(0x78, 0x18, 0xFB);       // SEI; CLC; XCE
+    a.emit(0x78, 0x18, 0xFB, 0xD8); // SEI; CLC; XCE; CLD
     a.emit(0xC2, 0x30);             // REP #$30
     a.lda16(0x1FFF); a.emit(0x1B);  // TCS
     a.lda16(0x0000); a.emit(0x5B);  // TCD
     a.emit(0xE2, 0x20);             // SEP #$20 (8-bit A, 16-bit X/Y)
     a.lda8(0x00); a.emit(0x48, 0xAB); // PHA; PLB -> data bank 0
-    // interrupts off, forced blank
-    a.lda8(0x00); a.sta(0x4200); a.sta(0x420C);
-    a.lda8(0x80); a.sta(0x2100);
-    // PPU warm-up: wait for two vblanks
-    a.label('vb1'); a.emit(0x2C, 0x12, 0x42); a.branch(0x10, 'vb1');
-    a.label('vb2'); a.emit(0x2C, 0x12, 0x42); a.branch(0x10, 'vb2');
-    // PPU configuration: mode 1, BG1 tilemap at VRAM $0000, BG1 tiles at VRAM $1000 words
-    a.lda8(0x01); a.sta(0x2105);
-    a.lda8(0x00); a.sta(0x2107);
-    a.lda8(0x01); a.sta(0x210B);
+    // reset CPU I/O: interrupts off, no DMA/HDMA, slow ROM, standard controller port
     a.lda8(0x00);
-    [0x2101, 0x2133, 0x212D, 0x212E, 0x212F, 0x2123, 0x2124, 0x2125, 0x2130, 0x2131, 0x210D, 0x210D, 0x210E, 0x210E].forEach((r) => a.sta(r));
+    [0x4200, 0x4201, 0x420B, 0x420C, 0x420D].forEach((r) => a.sta(r));
+    // PPU warm-up: forced blank, then wait for two vblanks
+    a.lda8(0x80); a.sta(0x2100);
+    a.label('vb1'); a.bitAbs(0x4212); a.branch(0x10, 'vb1');
+    a.label('vb2'); a.bitAbs(0x4212); a.branch(0x10, 'vb2');
+    // full PPU register initialization while forced blank
+    a.lda8(0x01);
+    a.sta(0x2101);                  // OBJSEL: OBJ tiles at VRAM word $2000, 8x8 / 16x16
+    a.sta(0x2105);                  // BGMODE: mode 1, 8x8 tiles
+    a.sta(0x210B);                  // BG12NBA: BG1 tiles at VRAM word $1000
+    a.lda8(0x00);
+    [0x2102, 0x2103, 0x2106, 0x2107, 0x2108, 0x2109, 0x210A, 0x210C,
+     0x2116, 0x2117, 0x211A, 0x2121, 0x2122, 0x2123, 0x2124, 0x2125,
+     0x2126, 0x2127, 0x2128, 0x2129, 0x212A, 0x212B, 0x212C, 0x212D,
+     0x212E, 0x212F, 0x2130, 0x2131, 0x2132, 0x2133].forEach((r) => a.sta(r));
+    // clear scroll latches ($210D-$2114) and mode 7 registers ($211B-$2120)
+    for (let r = 0x210D; r <= 0x2120; r++) { a.sta(r); a.sta(r); }
+    a.lda8(0x80); a.sta(0x2115);    // VMAIN: increment word address after high byte write
     // DMA upload helper on channel 0: A-bus -> B-bus, 16-bit length
     const dma = (srcBank, srcAddr, bReg, len, mode) => {
       a.lda8(mode || 0); a.sta(0x4300);                 // direction A->B, transfer mode
@@ -372,48 +476,256 @@
       a.lda8((len >> 8) & 255); a.sta(0x4306);          // length high
       a.lda8(0x01); a.sta(0x420B);                      // trigger DMA channel 0
     };
-    // CGRAM palette from $00:A000 (32 bytes)
+    // CGRAM: background palette 0 ($00:A000) and sprite palette 0 ($00:A020)
     a.lda8(0x00); a.sta(0x2121);
     dma(0x00, 0xA000, 0x22, 0x20);
+    a.lda8(0x80); a.sta(0x2121);
+    dma(0x00, 0xA020, 0x22, 0x20);
     // VRAM tilemap from $00:A100 (2048 bytes) at word $0000
-    a.lda8(0x80); a.sta(0x2115);
     a.lda8(0x00); a.sta(0x2116); a.sta(0x2117);
     dma(0x00, 0xA100, 0x18, 0x0800, 0x01);
-    // VRAM tiles from bank 1 ($01:8000) at word $1000
+    // VRAM background tiles from bank 1 ($01:8000) at word $1000
     a.lda8(0x00); a.sta(0x2116);
     a.lda8(0x10); a.sta(0x2117);
     dma(0x01, 0x8000, 0x18, tilesBytes, 0x01);
-    // BG1 on main screen, reset scroll, full brightness (all data is uploaded, so no vblank wait is needed)
-    a.lda8(0x01); a.sta(0x212C);
+    // VRAM hero sprite tiles from $00:B000 at word $2000
+    a.lda8(0x00); a.sta(0x2116);
+    a.lda8(0x20); a.sta(0x2117);
+    dma(0x00, 0xB000, 0x18, heroTilesBytes, 0x01);
+    // copy the 544-byte OAM template from $00:A900 into WRAM $0200
+    a.ldx16(0x0000);
+    a.label('oamCopy');
+    a.ldaAbsX(0xA900); a.staAbsX(0x0200); a.inx();
+    a.cpx16(0x0220); a.branch(0xD0, 'oamCopy');
+    // hero starting position and state (zero-page WRAM $10-$24)
+    a.lda8(startX); a.sta(0x10);    // hero X in playfield pixels
+    a.lda8(startY); a.sta(0x11);    // hero Y in playfield pixels
+    a.lda8(0x00); a.sta(0x12); a.sta(0x13); a.sta(0x14);
+    // first OAM copy, then enable BG1 + OBJ and turn the display on in vblank
+    a.jsr('updateOam');
+    a.jsr('oamDma');
+    a.lda8(0x11); a.sta(0x212C);
     a.lda8(0x00); a.sta(0x210D); a.sta(0x210D); a.sta(0x210E); a.sta(0x210E);
+    a.jsr('waitVblank');
     a.lda8(0x0F); a.sta(0x2100);
-    a.label('forever'); a.jmp('forever');
-    a.label('irq_handler'); a.emit(0x40); // RTI
+    // main loop: one input/move/OAM update per frame
+    a.label('mainLoop');
+    a.jsr('readPad');
+    a.jsr('updateHero');
+    a.jsr('updateOam');
+    a.jsr('waitVblank');
+    a.jsr('oamDma');
+    a.jmp('mainLoop');
+    // readPad: latch controller port 1 and read the first 8 button bits
+    // (B Y Select Start Up Down Left Right -> $15 bits 7..0)
+    a.label('readPad');
+    a.lda8(0x01); a.sta(0x4016);
+    a.lda8(0x00); a.sta(0x4016);
+    a.stz(0x15);
+    a.ldx16(0x0008);
+    a.label('padLoop');
+    a.ldaAbs(0x4016);
+    a.lsr();
+    a.emit(0x2E, 0x15, 0x00);       // ROL $0015
+    a.dex();
+    a.branch(0xD0, 'padLoop');
+    a.rts();
+    // updateHero: D-pad movement (2 px/frame) with solid-block collision and 4-frame walk cycle
+    a.label('updateHero');
+    a.ldaAbs(0x15); a.and8(0x08); a.branch(0xD0, 'goUp');
+    a.ldaAbs(0x15); a.and8(0x04); a.branch(0xD0, 'goDown');
+    a.ldaAbs(0x15); a.and8(0x02); a.branch(0xD0, 'goLeft');
+    a.ldaAbs(0x15); a.and8(0x01); a.branch(0xD0, 'goRight');
+    a.stz(0x13); a.stz(0x14);
+    a.rts();
+    a.label('goUp');
+    a.lda8(0x01); a.sta(0x12);
+    a.ldaAbs(0x10); a.sta(0x17);
+    a.ldaAbs(0x11); a.cmp8(0x02); a.branch(0x90, 'upClamp');
+    a.sec(); a.sbc8(0x02); a.jmp('setUpY');
+    a.label('upClamp'); a.lda8(0x00);
+    a.label('setUpY'); a.sta(0x18); a.jmp('tryMove');
+    a.label('goDown');
+    a.lda8(0x00); a.sta(0x12);
+    a.ldaAbs(0x10); a.sta(0x17);
+    a.ldaAbs(0x11); a.clc(); a.adc8(0x02); a.sta(0x18); a.jmp('tryMove');
+    a.label('goLeft');
+    a.lda8(0x02); a.sta(0x12);
+    a.ldaAbs(0x11); a.sta(0x18);
+    a.ldaAbs(0x10); a.cmp8(0x02); a.branch(0x90, 'leftClamp');
+    a.sec(); a.sbc8(0x02); a.jmp('setLeftX');
+    a.label('leftClamp'); a.lda8(0x00);
+    a.label('setLeftX'); a.sta(0x17); a.jmp('tryMove');
+    a.label('goRight');
+    a.lda8(0x03); a.sta(0x12);
+    a.ldaAbs(0x11); a.sta(0x18);
+    a.ldaAbs(0x10); a.clc(); a.adc8(0x02); a.sta(0x17); a.jmp('tryMove');
+    // tryMove: validate the candidate position in $17 (X) / $18 (Y)
+    a.label('tryMove');
+    a.ldaAbs(0x17); a.cmp8(0xF1); a.branch(0xB0, 'moveBlocked');
+    a.ldaAbs(0x18); a.cmp8(0xB1); a.branch(0xB0, 'moveBlocked');
+    a.ldaAbs(0x18); a.clc(); a.adc8(0x02);
+    for (let i = 0; i < 4; i++) a.lsr();
+    a.sta(0x1A);                    // row top
+    a.ldaAbs(0x18); a.clc(); a.adc8(0x0D);
+    for (let i = 0; i < 4; i++) a.lsr();
+    a.sta(0x1B);                    // row bottom
+    a.ldaAbs(0x17); a.clc(); a.adc8(0x02);
+    for (let i = 0; i < 4; i++) a.lsr();
+    a.sta(0x1C);                    // column left
+    a.ldaAbs(0x17); a.clc(); a.adc8(0x0D);
+    for (let i = 0; i < 4; i++) a.lsr();
+    a.sta(0x1D);                    // column right
+    a.jsr('checkCorners');
+    a.branch(0xD0, 'moveBlocked');
+    a.ldaAbs(0x17); a.sta(0x10);
+    a.ldaAbs(0x18); a.sta(0x11);
+    a.lda8(0x01); a.sta(0x16);
+    a.ldaAbs(0x14); a.clc(); a.adc8(0x01); a.sta(0x14);
+    a.cmp8(0x08); a.branch(0x90, 'moveDone');
+    a.stz(0x14);
+    a.ldaAbs(0x13); a.clc(); a.adc8(0x01); a.and8(0x03); a.sta(0x13);
+    a.label('moveDone'); a.rts();
+    a.label('moveBlocked'); a.stz(0x13); a.stz(0x14); a.rts();
+    // checkCorners: returns A=1 if any of the four hitbox corners hits a solid block
+    a.label('checkCorners');
+    a.ldaAbs(0x1A); a.sta(0x1E); a.ldaAbs(0x1C); a.sta(0x1F); a.jsr('cellSolid');
+    a.branch(0xF0, 'cc1'); a.rts();
+    a.label('cc1');
+    a.ldaAbs(0x1A); a.sta(0x1E); a.ldaAbs(0x1D); a.sta(0x1F); a.jsr('cellSolid');
+    a.branch(0xF0, 'cc2'); a.rts();
+    a.label('cc2');
+    a.ldaAbs(0x1B); a.sta(0x1E); a.ldaAbs(0x1C); a.sta(0x1F); a.jsr('cellSolid');
+    a.branch(0xF0, 'cc3'); a.rts();
+    a.label('cc3');
+    a.ldaAbs(0x1B); a.sta(0x1E); a.ldaAbs(0x1D); a.sta(0x1F); a.jsr('cellSolid');
+    a.rts();
+    // cellSolid: look up the 12x16 collision map at $00:A040 using row $1E and column $1F
+    a.label('cellSolid');
+    a.ldaAbs(0x1E);
+    for (let i = 0; i < 4; i++) a.asl();
+    a.oraAbs(0x1F);
+    a.sta(0x20); a.stz(0x21);
+    a.ldxAbs(0x20);
+    a.ldaAbsX(0xA040);
+    a.rts();
+    // updateOam: place the four 8x8 hero sprites (2x2 grid) into the OAM shadow at WRAM $0200
+    a.label('updateOam');
+    a.ldaAbs(0x12);
+    for (let i = 0; i < 4; i++) a.asl();
+    a.sta(0x22);                    // direction * 16
+    a.ldaAbs(0x13); a.asl(); a.asl(); // frame * 4
+    a.oraAbs(0x22);
+    a.sta(0x23);                    // tile base
+    a.ldaAbs(0x11); a.clc(); a.adc8(0x1F); a.sta(0x24); // screen Y = HUD 32 + hero Y (sprite offset)
+    // sprite 0 (top-left)
+    a.ldaAbs(0x10); a.sta(0x0200);
+    a.ldaAbs(0x24); a.sta(0x0201);
+    a.ldaAbs(0x23); a.sta(0x0202);
+    a.lda8(0x30); a.sta(0x0203);
+    // sprite 1 (top-right)
+    a.ldaAbs(0x10); a.clc(); a.adc8(0x08); a.sta(0x0204);
+    a.ldaAbs(0x24); a.sta(0x0205);
+    a.ldaAbs(0x23); a.clc(); a.adc8(0x01); a.sta(0x0206);
+    a.lda8(0x30); a.sta(0x0207);
+    // sprite 2 (bottom-left)
+    a.ldaAbs(0x10); a.sta(0x0208);
+    a.ldaAbs(0x24); a.clc(); a.adc8(0x08); a.sta(0x0209);
+    a.ldaAbs(0x23); a.clc(); a.adc8(0x02); a.sta(0x020A);
+    a.lda8(0x30); a.sta(0x020B);
+    // sprite 3 (bottom-right)
+    a.ldaAbs(0x10); a.clc(); a.adc8(0x08); a.sta(0x020C);
+    a.ldaAbs(0x24); a.clc(); a.adc8(0x08); a.sta(0x020D);
+    a.ldaAbs(0x23); a.clc(); a.adc8(0x03); a.sta(0x020E);
+    a.lda8(0x30); a.sta(0x020F);
+    a.rts();
+    // oamDma: copy all 544 bytes of the OAM shadow (WRAM $7E:0200) to OAM
+    a.label('oamDma');
+    a.lda8(0x00); a.sta(0x2102); a.sta(0x2103);
+    a.lda8(0x02); a.sta(0x4300);
+    a.lda8(0x04); a.sta(0x4301);
+    a.lda8(0x00); a.sta(0x4302);
+    a.lda8(0x02); a.sta(0x4303);
+    a.lda8(0x7E); a.sta(0x4304);
+    a.lda8(0x20); a.sta(0x4305);
+    a.lda8(0x02); a.sta(0x4306);
+    a.lda8(0x01); a.sta(0x420B);
+    a.rts();
+    // waitVblank: wait for the current vblank to end, then for the next one to start
+    a.label('waitVblank');
+    a.label('waitVblankClear');
+    a.bitAbs(0x4212); a.branch(0x30, 'waitVblankClear');
+    a.label('waitVblankSet');
+    a.bitAbs(0x4212); a.branch(0x10, 'waitVblankSet');
+    a.rts();
+    a.label('irq_handler'); a.rti();
     return { code: a.resolve(), labels: a.labels, size: a.b.length };
   }
 
   /* ------------------------------------------------------------ ROM build */
   function buildRom(project) {
-    const scene = renderScene(project);
+    const scene = renderScene(project, { hideHero: true });
     const q = quantize(scene.imageData);
     const packed = packTiles(q);
     const tilesBytes = packed.tiles.length * 32;
     if (tilesBytes > 0x8000) throw new Error('Too many unique tiles for the preview cartridge (' + packed.tiles.length + ')');
-    const asm = buildCode(tilesBytes);
+    const hero = buildHeroSprite();
+    const heroTilesBytes = hero.tiles.length * 32;
+    // 16 x 12 collision map for the starting area (1 = solid/liquid, cannot walk)
+    const solid = new Uint8Array(192);
+    if (scene.sec && Array.isArray(scene.sec.tiles)) {
+      for (let r = 0; r < 12; r++) for (let c = 0; c < 16; c++) {
+        let def = null;
+        try { def = SGB.Tiles.getDef(scene.sec.tiles[r * 16 + c] || 'grass', project); } catch (err) { def = null; }
+        solid[r * 16 + c] = def && (def.solid || def.liquid) ? 1 : 0;
+      }
+    }
+    let startCol = scene.start ? (scene.start.x | 0) : 8;
+    let startRow = scene.start ? (scene.start.y | 0) : 6;
+    startCol = Math.max(0, Math.min(15, startCol));
+    startRow = Math.max(0, Math.min(11, startRow));
+    if (solid[startRow * 16 + startCol]) {
+      let found = false;
+      for (let d = 1; d < 16 && !found; d++) {
+        for (let dy = -d; dy <= d && !found; dy++) for (let dx = -d; dx <= d && !found; dx++) {
+          if (Math.abs(dx) !== d && Math.abs(dy) !== d) continue;
+          const cc = startCol + dx, rr = startRow + dy;
+          if (cc < 0 || cc > 15 || rr < 0 || rr > 11) continue;
+          if (!solid[rr * 16 + cc]) { startCol = cc; startRow = rr; found = true; }
+        }
+      }
+      if (!found) solid[startRow * 16 + startCol] = 0;
+    }
+    const asm = buildCode({
+      tilesBytes,
+      heroTilesBytes,
+      startX: startCol * 16,
+      startY: startRow * 16
+    });
     if (asm.size > 0x2000) throw new Error('ROM boot code grew too large');
 
     const ROM = new Uint8Array(128 * 1024);
-    // bank 0: boot code, palette ($A000), tilemap ($A100)
+    // bank 0: game code, palettes, collision map, tilemap, OAM template, hero tiles at $B000
     ROM.set(asm.code, 0x0000);
-    // palette (32 bytes) at $00:A000
+    // background palette (32 bytes) at $00:A000
     for (let i = 0; i < 16; i++) {
       const r = q.palette[i][0], g = q.palette[i][1], b = q.palette[i][2];
       const bgr = (((b >> 3) & 31) << 10) | (((g >> 3) & 31) << 5) | ((r >> 3) & 31);
       ROM[0x2000 + i * 2] = bgr & 255;
       ROM[0x2000 + i * 2 + 1] = (bgr >> 8) & 255;
     }
+    // sprite palette 0 ($00:A020) and collision map ($00:A040)
+    ROM.set(hero.palette, 0x2020);
+    ROM.set(solid, 0x2040);
+    // tilemap at $00:A100
     ROM.set(packed.tilemap, 0x2100);
-    // tiles in bank 1 at $8000
+    // 544-byte OAM template at $00:A900: all 128 sprites offscreen, high table zero
+    const oam = new Uint8Array(544);
+    for (let i = 0; i < 128; i++) { oam[i * 4] = 0; oam[i * 4 + 1] = 0xE0; oam[i * 4 + 2] = 0; oam[i * 4 + 3] = 0; }
+    ROM.set(oam, 0x2900);
+    // hero sprite tiles at $00:B000 (file 0x3000)
+    hero.tiles.forEach((t, i) => ROM.set(t, 0x3000 + i * 32));
+    // background tiles in bank 1 at $8000
     packed.tiles.forEach((t, i) => ROM.set(t, 0x8000 + i * 32));
     // optional embedded project JSON in banks 2-3 ($02:8000 = file 0x10000, up to 64 KB)
     let embedded = false;
@@ -468,7 +780,8 @@
         section: scene.secName,
         embedded,
         codeSize: asm.size,
-        checksum: sum
+        checksum: sum,
+        playable: true
       }
     };
   }
@@ -478,14 +791,18 @@
     return s || 'snes-adventure';
   }
 
+  let lastExportUrl = null;
   function exportProject(project) {
     const result = buildRom(project);
     const blob = new Blob([result.rom], { type: 'application/octet-stream' });
+    if (lastExportUrl) { try { URL.revokeObjectURL(lastExportUrl); } catch (err) { /* ignore */ } }
     const url = URL.createObjectURL(blob);
+    lastExportUrl = url;
     const a = document.createElement('a');
-    a.href = url; a.download = result.info.filename;
+    a.href = url; a.download = result.info.filename; a.rel = 'noopener';
     document.body.appendChild(a); a.click();
-    setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 1200);
+    setTimeout(() => { if (a.parentNode) a.parentNode.removeChild(a); }, 1200);
+    result.info.downloadUrl = url;
     return result.info;
   }
 
