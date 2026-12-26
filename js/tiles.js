@@ -1,4 +1,4 @@
-/* SNES Game Builder — built-in block library (70 blocks) + 32 custom block slots.
+/* SNES Game Builder — built-in block library (79 blocks) + 32 custom block slots.
    Every block is a 16x16 pixel tile rendered procedurally onto tiny canvases and cached. */
 (function () {
   'use strict';
@@ -416,6 +416,88 @@
     R(g, '#f0c24f', 6, 7, 4, 4); R(g, '#8a6a1c', 7, 8, 2, 2); R(g, '#3a2a0a', 6, 10, 4, 1);
     R(g, '#c8a13c', 7, 7, 1, 1);
   });
+
+  /* Coloured locked doors + their opened counterparts (used by the game once unlocked). */
+  const DOOR_PALETTES = {
+    red: { base: '#e0473f', light: '#ff9a8a', dark: '#7a1c1c' },
+    blue: { base: '#3f7ee8', light: '#9cc2ff', dark: '#1c3a82' },
+    green: { base: '#3fbf68', light: '#9af5b2', dark: '#1a6b36' },
+    yellow: { base: '#f0c43a', light: '#fff29a', dark: '#8a6512' }
+  };
+  function drawColoredDoor(g, color, open) {
+    const p = DOOR_PALETTES[color] || DOOR_PALETTES.yellow;
+    R(g, '#171a2a', 0, 0, 16, 16);
+    R(g, p.dark, 1, 1, 14, 14);
+    if (!open) {
+      R(g, p.base, 2, 2, 12, 12);
+      R(g, p.light, 2, 2, 12, 1);
+      R(g, p.dark, 4, 3, 1, 10); R(g, p.dark, 7, 3, 1, 10); R(g, p.dark, 10, 3, 1, 10);
+      R(g, p.light, 5, 4, 1, 2);
+      R(g, '#f6d36b', 6, 6, 4, 5); R(g, p.dark, 6, 10, 4, 1);
+      R(g, '#7c5a12', 7, 8, 2, 2); R(g, '#fff5c0', 7, 6, 1, 1);
+    } else {
+      R(g, p.base, 2, 2, 12, 1); R(g, p.base, 2, 2, 1, 12); R(g, p.base, 13, 2, 1, 12);
+      R(g, '#0b0918', 3, 3, 10, 11);
+      R(g, '#1a1436', 4, 4, 8, 10);
+      R(g, '#2b2350', 5, 6, 6, 8); R(g, '#3a3070', 6, 9, 4, 5);
+      R(g, p.dark, 2, 3, 2, 11); R(g, p.base, 2, 4, 1, 9); R(g, p.light, 2, 4, 1, 2);
+      R(g, p.light, 11, 4, 1, 1); R(g, p.light, 12, 6, 1, 1); R(g, '#ffe9a0', 6, 5, 2, 1);
+    }
+  }
+  ['red', 'blue', 'green', 'yellow'].forEach((color) => {
+    const name = color.charAt(0).toUpperCase() + color.slice(1) + ' Locked Door';
+    reg('door_' + color, name, 'structure', { solid: true, keyColor: color }, (g) => drawColoredDoor(g, color, false));
+  });
+  const openDoorCache = new Map();
+  function getOpenDoorImage(color) {
+    let c = openDoorCache.get(color);
+    if (!c) {
+      c = document.createElement('canvas'); c.width = 16; c.height = 16;
+      const g = c.getContext('2d'); g.imageSmoothingEnabled = false;
+      drawColoredDoor(g, color, true);
+      openDoorCache.set(color, c);
+    }
+    return c;
+  }
+
+  /* Coloured drawbridge gates: solid when their matching switch channel is off, walkable when on. */
+  function drawDrawbridge(g, color, open) {
+    const p = DOOR_PALETTES[color] || DOOR_PALETTES.yellow;
+    if (!open) {
+      R(g, '#1a1428', 0, 0, 16, 16);
+      R(g, '#5a3a22', 1, 2, 14, 12);
+      R(g, '#8a5a34', 2, 3, 12, 2); R(g, '#8a5a34', 2, 11, 12, 2);
+      R(g, '#3e2614', 2, 6, 12, 1); R(g, '#3e2614', 2, 9, 12, 1);
+      R(g, '#b0703a', 3, 4, 2, 2); R(g, '#b0703a', 11, 4, 2, 2); R(g, '#b0703a', 3, 10, 2, 2); R(g, '#b0703a', 11, 10, 2, 2);
+      R(g, p.dark, 1, 1, 14, 1); R(g, p.base, 2, 0, 12, 1); R(g, p.light, 3, 0, 5, 1);
+      R(g, p.base, 2, 7, 12, 2); R(g, p.light, 3, 7, 3, 1); R(g, p.dark, 2, 8, 12, 1);
+      R(g, '#ffcf4a', 7, 6, 2, 4); R(g, p.dark, 7, 8, 2, 1);
+    } else {
+      R(g, '#2b1c10', 0, 0, 16, 16);
+      R(g, '#8a5a34', 1, 0, 14, 16);
+      R(g, '#b0703a', 2, 0, 12, 16);
+      for (let y = 1; y < 16; y += 4) R(g, '#8a5a34', 2, y, 12, 1);
+      R(g, '#d49c64', 3, 0, 2, 16); R(g, '#6b421e', 11, 0, 2, 16);
+      R(g, p.dark, 0, 0, 16, 2); R(g, p.base, 0, 0, 16, 1); R(g, p.light, 1, 0, 5, 1);
+      R(g, p.dark, 0, 14, 16, 2); R(g, p.base, 0, 15, 16, 1); R(g, p.light, 10, 15, 4, 1);
+      R(g, p.base, 0, 0, 1, 16); R(g, p.base, 15, 0, 1, 16);
+    }
+  }
+  ['red', 'blue', 'green', 'yellow'].forEach((color) => {
+    const name = color.charAt(0).toUpperCase() + color.slice(1) + ' Drawbridge';
+    reg('drawbridge_' + color, name, 'structure', { solid: true, bridgeColor: color }, (g) => drawDrawbridge(g, color, false));
+  });
+  const openBridgeCache = new Map();
+  function getDrawbridgeOpenImage(color) {
+    let c = openBridgeCache.get(color);
+    if (!c) {
+      c = document.createElement('canvas'); c.width = 16; c.height = 16;
+      const g = c.getContext('2d'); g.imageSmoothingEnabled = false;
+      drawDrawbridge(g, color, true);
+      openBridgeCache.set(color, c);
+    }
+    return c;
+  }
   reg('window', 'Castle Window', 'structure', { solid: true }, (g) => {
     bricks(g, '#cfcabc', '#878172', '#f1eee2', '#a8a293', 8, 4);
     R(g, '#4a4436', 3, 2, 10, 12); R(g, '#8d7642', 4, 3, 8, 10);
@@ -487,6 +569,19 @@
     bricks(g, '#767d75', '#2c302c', '#a0a89c', '#525a52', 8, 4);
     C(g, '#3f7a4a', 2, 2, 4, 2); C(g, '#2e5e38', 4, 3, 3, 1); C(g, '#4a8f58', 10, 9, 4, 2); C(g, '#2e5e38', 9, 10, 2, 2);
     C(g, '#8f968c', 11, 5, 2, 1); C(g, '#2c302c', 5, 12, 1, 3); C(g, '#2c302c', 6, 13, 2, 1);
+  });
+  reg('cracked_wall', 'Cracked Wall', 'structure', { solid: true }, (g) => {
+    bricks(g, '#757c90', '#2c3040', '#a3abc0', '#525a70', 8, 4);
+    const crack = '#161926', edge = '#c6cde0';
+    // branching cracks across the masonry
+    R(g, crack, 7, 0, 1, 3); R(g, crack, 6, 3, 2, 1); R(g, crack, 5, 4, 1, 3); R(g, crack, 6, 7, 1, 2);
+    R(g, crack, 7, 9, 2, 1); R(g, crack, 9, 10, 1, 2); R(g, crack, 10, 12, 1, 2); R(g, crack, 11, 14, 2, 1);
+    R(g, crack, 8, 5, 3, 1); R(g, crack, 11, 6, 1, 2); R(g, crack, 12, 8, 2, 1);
+    R(g, crack, 4, 8, 1, 2); R(g, crack, 3, 10, 1, 2);
+    // chipped edges catch the light
+    R(g, edge, 8, 1, 1, 1); R(g, edge, 7, 3, 1, 1); R(g, edge, 6, 4, 1, 1); R(g, edge, 6, 9, 1, 1);
+    R(g, edge, 9, 5, 1, 1); R(g, edge, 11, 8, 1, 1); R(g, edge, 3, 12, 1, 1); R(g, edge, 13, 13, 1, 1);
+    R(g, '#4a5165', 2, 2, 2, 1); R(g, '#4a5165', 12, 3, 2, 1); R(g, '#4a5165', 2, 13, 2, 1);
   });
 
   /* =============================================================== OBJECTS */
@@ -796,6 +891,8 @@
     CATEGORIES,
     getDef,
     getImage,
+    getOpenDoorImage,
+    getDrawbridgeOpenImage,
     getMiniColor,
     drawTileShadows,
     paletteEntries,

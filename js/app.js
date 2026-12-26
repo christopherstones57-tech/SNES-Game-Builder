@@ -129,20 +129,73 @@
   function enemyOf(e) { return D.ENEMIES[e.kind] || null; }
   function bossOf(e) { return D.BOSSES[e.kind] || null; }
   function entityTypeClass(e) {
-    if (e.type === 'npc') return 'npc';
+    if (e.type === 'npc') return e.kind === 'shopkeeper' ? 'shop' : 'npc';
     if (e.type === 'boss') return 'boss';
+    if (e.type === 'key') return 'key';
+    if (e.type === 'rupee') return 'rupee';
+    if (e.type === 'shop') return 'shop';
+    if (e.type === 'fireball') return 'fireball';
+    if (e.type === 'potion') return 'potion';
+    if (e.type === 'wateringcan') return 'wateringcan';
+    if (e.type === 'spring') return 'spring';
+    if (e.type === 'sapling') return 'sapling';
+    if (e.type === 'bow') return 'bow';
+    if (e.type === 'boomerang') return 'boomerang';
+    if (e.type === 'axe') return 'axe';
+    if (e.type === 'pickaxe') return 'pickaxe';
+    if (e.type === 'bomb') return 'bomb';
+    if (e.type === 'switch') return 'switch';
+    if (e.type === 'heartpiece') return 'heartpiece';
     const d = enemyOf(e);
-    return d && d.category === 'shooter' ? 'shooter' : 'sword';
+    if (!d) return 'sword';
+    if (d.category === 'shooter') return 'shooter';
+    if (d.category === 'flyer') return 'bat';
+    if (d.frontShield) return 'knight';
+    return 'sword';
   }
   function entityTypeLabel(e) {
-    if (e.type === 'npc') return 'NPC';
+    if (e.type === 'npc') return e.kind === 'shopkeeper' ? 'Shop' : 'NPC';
     if (e.type === 'boss') return 'Boss';
+    if (e.type === 'key') return 'Key';
+    if (e.type === 'rupee') return 'Rupee';
+    if (e.type === 'shop') return 'Shop';
+    if (e.type === 'fireball') return 'Fireball';
+    if (e.type === 'potion') return 'Potion';
+    if (e.type === 'wateringcan') return 'Item';
+    if (e.type === 'spring') return 'Spring';
+    if (e.type === 'sapling') return 'Sapling';
+    if (e.type === 'bow') return 'Bow';
+    if (e.type === 'boomerang') return 'Boomerang';
+    if (e.type === 'axe') return 'Axe';
+    if (e.type === 'pickaxe') return 'Pickaxe';
+    if (e.type === 'bomb') return 'Bomb';
+    if (e.type === 'switch') return 'Switch';
+    if (e.type === 'heartpiece') return 'Heart';
     const d = enemyOf(e);
-    return d && d.category === 'shooter' ? 'Shot' : 'Sword';
+    if (!d) return 'Sword';
+    if (d.category === 'shooter') return 'Shot';
+    if (d.category === 'flyer') return 'Bat';
+    if (d.frontShield) return 'Knight';
+    return 'Sword';
   }
   function entityLabel(e) {
     if (e.type === 'npc') return e.name || 'Villager';
     if (e.type === 'boss') { const d = bossOf(e); return e.name || (d ? d.name : 'Boss'); }
+    if (e.type === 'key') { const k = D.KEYS[e.kind]; return k ? k.name : 'Key'; }
+    if (e.type === 'rupee') { const r = D.RUPEE_KINDS[e.kind] || D.RUPEE_KINDS.green; return r.name; }
+    if (e.type === 'shop') return 'Village Shop';
+    if (e.type === 'fireball') return 'Magic Fireball';
+    if (e.type === 'potion') return 'Mana Potion';
+    if (e.type === 'wateringcan') return 'Watering Can';
+    if (e.type === 'spring') return 'Water Spring';
+    if (e.type === 'sapling') return 'Apple Sapling';
+    if (e.type === 'bow') return 'Bow & Arrow';
+    if (e.type === 'boomerang') return 'Boomerang';
+    if (e.type === 'axe') return 'Axe';
+    if (e.type === 'pickaxe') return 'Pickaxe';
+    if (e.type === 'bomb') return 'Bomb';
+    if (e.type === 'switch') { const k = D.KEYS[e.kind]; return (k ? k.name.replace(/ Key$/, '') : 'Red') + ' Switch'; }
+    if (e.type === 'heartpiece') return 'Heart Piece';
     const d = enemyOf(e); return d ? d.name : 'Enemy';
   }
   function tileDef(id) { return T.getDef(id, App.project); }
@@ -155,7 +208,9 @@
   function enemyOptions(selected) {
     return Object.keys(D.ENEMIES).map((k) => {
       const d = D.ENEMIES[k];
-      return `<option value="${k}" ${k === selected ? 'selected' : ''}>${esc(d.name)} — ${d.category === 'sword' ? 'sword' : 'shots'}, ${d.hp} HP</option>`;
+      const style = d.category === 'sword' ? (d.frontShield ? 'shielded sword' : 'sword') : d.category === 'flyer' ? 'flying' : 'shots';
+      const hpText = d.hpRange ? `${d.hpRange[0]}–${d.hpRange[1]} HP` : `${d.hp} HP`;
+      return `<option value="${k}" ${k === selected ? 'selected' : ''}>${esc(d.name)} — ${style}, ${hpText}</option>`;
     }).join('');
   }
   function bossOptions(selected) {
@@ -203,8 +258,26 @@
   const ENTITY_HINTS = {
     start: 'Tap a walkable cell to set where the hero begins the adventure.',
     npc: 'Tap a cell to place a clue-giving NPC. Edit their dialogue in the inspector.',
+    shopkeeper: 'Tap a cell to place a shopkeeper NPC. Talking to them opens the village shop in Play Test.',
+    shop: 'Tap a cell to place a shop stall. Talk to it in Play Test to open the village shop.',
+    rupee: 'Tap a cell to place a rupee pickup. Choose green, blue or red in the inspector.',
+    key: 'Tap a cell to place a key pickup. Choose red, blue, green or yellow in the inspector.',
+    fireball: 'Tap a cell to place a Magic Fireball pickup. It grants the fireball spell and adds charges to the mana bar.',
+    potion: 'Tap a cell to place a Mana Potion pickup. It refills the mana bar to maximum.',
+    wateringcan: 'Tap a cell to place a Watering Can pickup. It fills an empty inventory slot when collected.',
+    spring: 'Tap a cell to place a water spring. Use a watering can on it to fill the can.',
+    sapling: 'Tap a cell to place an apple sapling. Water it with a full watering can to grow an apple tree.',
+    bow: 'Tap a cell to place a Bow & Arrow pickup. It occupies an inventory slot and fires arrows with the item action.',
+    boomerang: 'Tap a cell to place a Boomerang pickup. It occupies an inventory slot and is thrown with the item action.',
+    axe: 'Tap a cell to place an Axe pickup. Use it while facing a tree or pine tile to chop it down to grass.',
+    pickaxe: 'Tap a cell to place a Pickaxe pickup. Use it while facing a boulder tile to break it into ground.',
+    bomb: 'Tap a cell to place a Bomb pickup. It occupies an inventory slot and is set down with the item action to blast enemies, bosses, pots and cracked walls.',
+    switch: 'Tap a cell to place a switch. Choose its colour channel in the inspector; matching drawbridges open and close when it is hit.',
+    heartpiece: 'Tap a cell to place a Heart Piece. Collect four in Play Test to form a Heart Container and gain an extra heart.',
     sword: 'Tap a cell to place a sword enemy (Stalfos by default — switch to Moblin in the inspector).',
     shooter: 'Tap a cell to place a shooting enemy (Octorok by default — switch to Wizzrobe in the inspector).',
+    bat: 'Tap a cell to place a Cave Bat. It flies in erratic zig-zag patterns and ignores floor hazards.',
+    armoredknight: 'Tap a cell to place an Armored Knight. Its shield blocks sword hits from the front — strike from behind or use fireballs, arrows or the boomerang. Set 3 or 4 hits in the inspector.',
     boss: 'Tap a cell to place a boss. Set its type and hits to defeat in the inspector.'
   };
   function toolHintText() {
@@ -301,7 +374,7 @@
     }
     const ent = sec.entities.find((e) => e.id === App.selectedEntityId);
     if (ent) {
-      tag.textContent = ent.type === 'boss' ? 'Boss' : ent.type === 'npc' ? 'NPC' : 'Enemy';
+      tag.textContent = ent.type === 'enemy' ? 'Enemy' : entityTypeLabel(ent);
       renderEntityInspector(box, sec, ent);
     } else {
       tag.textContent = 'Section';
@@ -390,12 +463,59 @@
     if (ent.type === 'npc') {
       html += `<label class="field"><span>NPC name</span><input id="entName" type="text" maxlength="24" value="${esc(ent.name)}"></label>`;
       html += `<label class="field"><span>Sprite style</span><select id="entNpcKind">${D.NPC_STYLES.map((s) => `<option value="${s.id}" ${s.id === ent.kind ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>`;
-      html += `<label class="field"><span>Clue / dialogue</span><textarea id="entText" maxlength="600">${esc(ent.text)}</textarea></label>`;
-      html += `<div class="insp-note">A “Z Talk” prompt appears when the hero is next to this NPC. Pressing Z / A opens the dialogue box in-game. Use a blank line to split long clues into pages.</div>`;
+      if (ent.kind === 'shopkeeper') {
+        html += `<div class="insp-note">A <strong>Shopkeeper</strong> NPC. A “Z Talk” prompt appears when the hero is next to them; pressing Z / A opens the village shop instead of dialogue.</div>`;
+      } else {
+        html += `<label class="field"><span>Clue / dialogue</span><textarea id="entText" maxlength="600">${esc(ent.text)}</textarea></label>`;
+        html += `<div class="insp-note">A “Z Talk” prompt appears when the hero is next to this NPC. Pressing Z / A opens the dialogue box in-game. Use a blank line to split long clues into pages.</div>`;
+      }
+    } else if (ent.type === 'rupee') {
+      html += `<label class="field"><span>Rupee value</span><select id="entRupeeKind">${D.RUPEE_ORDER.map((k) => `<option value="${k}" ${k === ent.kind ? 'selected' : ''}>${esc(D.RUPEE_KINDS[k].name)} — ${D.RUPEE_KINDS[k].value} rupee${D.RUPEE_KINDS[k].value > 1 ? 's' : ''}</option>`).join('')}</select></label>`;
+      html += `<div class="insp-note">Collectible <strong>rupee</strong>. Walk over it in Play Test to add its value to the rupee purse shown in the HUD. Defeated enemies and broken pots scatter rupees too; spend them at shops.</div>`;
+    } else if (ent.type === 'shop') {
+      html += `<div class="insp-note"><strong>Village Shop</strong>. Talk to the shop stall in Play Test to open the shop panel and spend rupees on hearts, keys, potions and a map charm. Purchases and money reset on a new Play Test.</div>`;
+    } else if (ent.type === 'key') {
+      html += `<label class="field"><span>Key colour</span><select id="entKeyKind">${D.KEY_ORDER.map((k) => `<option value="${k}" ${k === ent.kind ? 'selected' : ''}>${esc(D.KEYS[k].name)}</option>`).join('')}</select></label>`;
+      html += `<div class="insp-note">Walk over this key in Play Test to add it to the hero's keyring. Walking into the matching coloured locked door unlocks it for the rest of the run; keys do not use inventory slots.</div>`;
+    } else if (ent.type === 'fireball') {
+      html += `<div class="insp-note">Collectible <strong>Magic Fireball</strong>. Walk over it in Play Test to learn the fireball spell and add ${D.FIREBALL_CHARGES} charges to the mana bar (maximum ${D.MANA_MAX}). Press <strong>F</strong>, gamepad <strong>Y</strong> or the <strong>FIRE</strong> button to cast in the direction the hero faces. Casting uses one charge and the fireball damages enemies and bosses until it hits a solid wall.</div>`;
+    } else if (ent.type === 'potion') {
+      html += `<div class="insp-note">Collectible <strong>Mana Potion</strong>. Walk over it in Play Test to refill the fireball mana bar to its maximum of ${D.MANA_MAX} charges.</div>`;
+    } else if (ent.type === 'wateringcan') {
+      html += `<div class="insp-note">Collectible <strong>Watering Can</strong>. It fills an empty slot in the hero's ${D.INV_SLOTS}-slot inventory. Select the slot, then use the item on a water spring to fill the can and on an apple sapling to grow an apple tree.</div>`;
+    } else if (ent.type === 'spring') {
+      html += `<div class="insp-note"><strong>Water Spring</strong>. Face it with an empty watering can selected and press the item button to fill the can.</div>`;
+    } else if (ent.type === 'sapling') {
+      html += `<div class="insp-note"><strong>Apple Sapling</strong>. Water it with a full watering can to grow an apple tree. Collect the apple from the grown tree to store it in an inventory slot; using the apple restores one heart.</div>`;
+    } else if (ent.type === 'bow') {
+      html += `<div class="insp-note">Collectible <strong>Bow &amp; Arrow</strong>. It fills an empty inventory slot. Select its slot and use the item to fire an arrow in the facing direction with a short cooldown; arrows damage enemies and bosses and stop at solid walls.</div>`;
+    } else if (ent.type === 'boomerang') {
+      html += `<div class="insp-note">Collectible <strong>Boomerang</strong>. It fills an empty inventory slot. Select its slot and use the item to throw it in the facing direction; it damages and briefly stuns enemies on the way out and back, then returns so it can be thrown again.</div>`;
+    } else if (ent.type === 'axe') {
+      html += `<div class="insp-note">Collectible <strong>Axe</strong>. It fills an empty inventory slot and is not consumed. Select its slot and use the item while facing a tree or pine tile to chop it down to grass, opening the way.</div>`;
+    } else if (ent.type === 'pickaxe') {
+      html += `<div class="insp-note">Collectible <strong>Pickaxe</strong>. It fills an empty inventory slot and is not consumed. Select its slot and use the item while facing a boulder tile to shatter it into ground, opening the way.</div>`;
+    } else if (ent.type === 'bomb') {
+      html += `<div class="insp-note">Collectible <strong>Bomb</strong>. It fills an empty inventory slot and is not consumed. Select its slot and use the item to set a bomb at the hero's feet: it flashes during a short fuse, then bursts with an expanding blast that damages enemies and bosses (including armored knights from any side), smashes pots and shatters <strong>Cracked Wall</strong> blocks into open ground. Broken walls stay open across rooms for the run. Bombs recharge on a short cooldown.</div>`;
+    } else if (ent.type === 'switch') {
+      html += `<label class="field"><span>Switch colour channel</span><select id="entSwitchColor">${D.KEY_ORDER.map((k) => `<option value="${k}" ${k === ent.kind ? 'selected' : ''}>${esc(D.KEYS[k].name.replace(/ Key$/, ''))}</option>`).join('')}</select></label>`;
+      html += `<div class="insp-note">Hit this switch with the <strong>sword</strong>, <strong>arrows</strong> or <strong>fireballs</strong> to toggle it and its click sound. It opens or closes every matching coloured <strong>Drawbridge</strong> block placed from the Structures palette; open bridges stay open across rooms for the run.</div>`;
+    } else if (ent.type === 'heartpiece') {
+      html += `<div class="insp-note">Collectible <strong>Heart Piece</strong>. Collect four of them in Play Test to combine them into a <strong>Heart Container</strong>, permanently adding one extra heart to the hero's maximum health for the run. Collected pieces stay collected across rooms and reset on a new Play Test.</div>`;
     } else if (ent.type === 'enemy') {
       const def = enemyOf(ent);
       html += `<label class="field"><span>Enemy type</span><select id="entKind">${enemyOptions(ent.kind)}</select></label>`;
-      html += `<div class="insp-note"><strong>${esc(def.name)}</strong><br>${esc(def.desc)}<br><br>Attack style: ${def.category === 'sword' ? 'sword swings' : 'projectile shots'} · No shield<br>Sword hits to defeat: ${def.hp} · Speed: ${def.speed}</div>`;
+      if (def && def.hpRange) {
+        const lo = def.hpRange[0], hi = def.hpRange[1];
+        const hpVal = Math.max(lo, Math.min(hi, ent.hp || def.hp));
+        const opts = [];
+        for (let n = lo; n <= hi; n++) opts.push(`<option value="${n}" ${n === hpVal ? 'selected' : ''}>${n} sword hits</option>`);
+        html += `<label class="field"><span>Armor health</span><select id="entEnemyHp">${opts.join('')}</select></label>`;
+      }
+      const style = def.category === 'flyer' ? 'erratic flying zig-zag' : def.category === 'sword' ? (def.frontShield ? 'sword swings with a front shield' : 'sword swings') : 'projectile shots';
+      const defence = def.frontShield ? 'Shield blocks sword hits from the front — flank it or use fireballs, arrows or the boomerang' : (def.ignoresHazards ? 'Ignores floor hazards' : 'No shield');
+      const hpText = def.hpRange ? `${def.hpRange[0]}–${def.hpRange[1]} sword hits` : `${def.hp} sword hits`;
+      html += `<div class="insp-note"><strong>${esc(def.name)}</strong><br>${esc(def.desc)}<br><br>Attack style: ${style} · ${defence}<br>Health: ${hpText} · Speed: ${def.speed}</div>`;
     } else {
       const def = bossOf(ent);
       html += `<label class="field"><span>Boss type</span><select id="entKind">${bossOptions(ent.kind)}</select></label>`;
@@ -417,10 +537,33 @@
 
     if (ent.type === 'npc') {
       $('entName').addEventListener('input', (e) => { ent.name = e.target.value || 'Villager'; markDirty(); syncListLabel(); });
-      $('entNpcKind').addEventListener('change', (e) => { ent.kind = e.target.value; markDirty(); drawEditorCanvas(); });
-      $('entText').addEventListener('input', (e) => { ent.text = e.target.value; markDirty(); });
+      $('entNpcKind').addEventListener('change', (e) => { ent.kind = e.target.value; markDirty(); renderInspector(); drawEditorCanvas(); });
+      const textEl = $('entText');
+      if (textEl) textEl.addEventListener('input', (e) => { ent.text = e.target.value; markDirty(); });
+    } else if (ent.type === 'rupee') {
+      $('entRupeeKind').addEventListener('change', (e) => { ent.kind = e.target.value; markDirty(); renderInspector(); drawEditorCanvas(); });
+    } else if (ent.type === 'shop') {
+      /* Shop stall has no editable fields; behaviour is described above. */
+    } else if (ent.type === 'key') {
+      $('entKeyKind').addEventListener('change', (e) => { ent.kind = e.target.value; markDirty(); renderInspector(); drawEditorCanvas(); });
+    } else if (ent.type === 'switch') {
+      $('entSwitchColor').addEventListener('change', (e) => { ent.kind = e.target.value; markDirty(); renderInspector(); drawEditorCanvas(); });
+    } else if (ent.type === 'fireball' || ent.type === 'potion' || ent.type === 'wateringcan' || ent.type === 'spring' || ent.type === 'sapling' || ent.type === 'bow' || ent.type === 'boomerang' || ent.type === 'axe' || ent.type === 'pickaxe' || ent.type === 'bomb' || ent.type === 'heartpiece') {
+      /* Object has no editable fields; behaviour is described above. */
     } else if (ent.type === 'enemy') {
-      $('entKind').addEventListener('change', (e) => { ent.kind = e.target.value; markDirty(); renderInspector(); drawEditorCanvas(); });
+      $('entKind').addEventListener('change', (e) => {
+        ent.kind = e.target.value;
+        const nd = D.ENEMIES[ent.kind];
+        if (nd && nd.hpRange) ent.hp = Math.max(nd.hpRange[0], Math.min(nd.hpRange[1], ent.hp || nd.hp));
+        else delete ent.hp;
+        markDirty(); renderInspector(); drawEditorCanvas();
+      });
+      const hpSel = $('entEnemyHp');
+      if (hpSel) hpSel.addEventListener('change', (e) => {
+        const nd = D.ENEMIES[ent.kind];
+        if (nd && nd.hpRange) ent.hp = Math.max(nd.hpRange[0], Math.min(nd.hpRange[1], parseInt(e.target.value, 10) || nd.hp));
+        markDirty(); drawEditorCanvas();
+      });
     } else {
       $('entKind').addEventListener('change', (e) => {
         const oldName = (bossOf(ent) || {}).name;
@@ -483,6 +626,13 @@
     let img;
     try {
       if (e.type === 'npc') img = Sp.getFrame('npc:' + e.kind, frame % 2);
+      else if (e.type === 'key') img = Sp.getFrame('key:' + e.kind, frame % 2);
+      else if (e.type === 'rupee') img = Sp.getFrame('rupee:' + e.kind, frame % 2);
+      else if (e.type === 'shop') img = Sp.getFrame('shop', frame % 2);
+      else if (e.type === 'fireball' || e.type === 'potion') img = Sp.getFrame(e.type, frame % 2);
+      else if (e.type === 'wateringcan' || e.type === 'spring' || e.type === 'sapling' || e.type === 'bow' || e.type === 'boomerang' || e.type === 'axe' || e.type === 'pickaxe' || e.type === 'bomb') img = Sp.getFrame(e.type, frame % 4);
+      else if (e.type === 'switch') img = Sp.getFrame('switch:' + e.kind, 0);
+      else if (e.type === 'heartpiece') img = Sp.getFrame('heartpiece', frame % 2);
       else img = Sp.getFrame(e.kind, frame, { scale: 1 });
     } catch (err) { return; }
     g.drawImage(img, e.x * 16, e.y * 16);
@@ -626,12 +776,48 @@
     }
     const cleared = ensureWalkableForEntity(sec, c, r, 'grass');
     let ent;
-    if (type === 'npc') {
+    if (type === 'key') {
+      ent = { id: uid('e'), type: 'key', x: c, y: r, kind: 'red' };
+    } else if (type === 'rupee') {
+      ent = { id: uid('e'), type: 'rupee', x: c, y: r, kind: 'green' };
+    } else if (type === 'shop') {
+      ent = { id: uid('e'), type: 'shop', x: c, y: r };
+    } else if (type === 'shopkeeper') {
+      ent = { id: uid('e'), type: 'npc', x: c, y: r, kind: 'shopkeeper', name: 'Shopkeeper', text: 'Welcome to my shop!' };
+    } else if (type === 'fireball') {
+      ent = { id: uid('e'), type: 'fireball', x: c, y: r };
+    } else if (type === 'potion') {
+      ent = { id: uid('e'), type: 'potion', x: c, y: r };
+    } else if (type === 'wateringcan') {
+      ent = { id: uid('e'), type: 'wateringcan', x: c, y: r };
+    } else if (type === 'spring') {
+      ent = { id: uid('e'), type: 'spring', x: c, y: r };
+    } else if (type === 'sapling') {
+      ent = { id: uid('e'), type: 'sapling', x: c, y: r };
+    } else if (type === 'bow') {
+      ent = { id: uid('e'), type: 'bow', x: c, y: r };
+    } else if (type === 'boomerang') {
+      ent = { id: uid('e'), type: 'boomerang', x: c, y: r };
+    } else if (type === 'axe') {
+      ent = { id: uid('e'), type: 'axe', x: c, y: r };
+    } else if (type === 'pickaxe') {
+      ent = { id: uid('e'), type: 'pickaxe', x: c, y: r };
+    } else if (type === 'bomb') {
+      ent = { id: uid('e'), type: 'bomb', x: c, y: r };
+    } else if (type === 'switch') {
+      ent = { id: uid('e'), type: 'switch', x: c, y: r, kind: 'red' };
+    } else if (type === 'heartpiece') {
+      ent = { id: uid('e'), type: 'heartpiece', x: c, y: r };
+    } else if (type === 'npc') {
       ent = { id: uid('e'), type: 'npc', x: c, y: r, kind: 'elder', name: 'Villager', text: 'Share a clue with the hero here!' };
     } else if (type === 'sword') {
       ent = { id: uid('e'), type: 'enemy', x: c, y: r, kind: 'stalfos' };
     } else if (type === 'shooter') {
       ent = { id: uid('e'), type: 'enemy', x: c, y: r, kind: 'octorok' };
+    } else if (type === 'bat') {
+      ent = { id: uid('e'), type: 'enemy', x: c, y: r, kind: 'bat' };
+    } else if (type === 'armoredknight') {
+      ent = { id: uid('e'), type: 'enemy', x: c, y: r, kind: 'armoredknight', hp: 3 };
     } else {
       const def = D.BOSSES.ironknight;
       ent = { id: uid('e'), type: 'boss', x: c, y: r, kind: 'ironknight', name: def.name, hp: def.hp };
@@ -894,7 +1080,8 @@
     $('saveBtn').addEventListener('click', saveManual);
     $('playBtn').addEventListener('click', () => {
       if (SGB.Studio && SGB.Studio.stopTunePlayback) SGB.Studio.stopTunePlayback();
-      SGB.Game.open(App.project, { onClose: () => { renderAll(); } });
+      const selected = App.currentSection && App.project.sections[App.currentSection] ? App.currentSection : null;
+      SGB.Game.open(App.project, { startSection: selected, onClose: () => { renderAll(); } });
     });
     $('romBtn').addEventListener('click', () => {
       try {

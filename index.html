@@ -86,8 +86,26 @@
               <span class="tool-label">Place:</span>
               <button class="tool-btn entity-tool" data-entity="start" title="Set hero starting point">⭐ Start</button>
               <button class="tool-btn entity-tool" data-entity="npc" title="Place a clue-giving NPC">💬 NPC</button>
+              <button class="tool-btn entity-tool" data-entity="shopkeeper" title="Place a shopkeeper NPC">🧑‍🌾 Shopkeeper</button>
+              <button class="tool-btn entity-tool" data-entity="shop" title="Place a shop stall">🛒 Shop</button>
+              <button class="tool-btn entity-tool" data-entity="key" title="Place a coloured key pickup">🔑 Key</button>
+              <button class="tool-btn entity-tool" data-entity="rupee" title="Place a rupee pickup">💎 Rupee</button>
+              <button class="tool-btn entity-tool" data-entity="fireball" title="Place a Magic Fireball pickup">🔥 Fireball</button>
+              <button class="tool-btn entity-tool" data-entity="potion" title="Place a Mana Potion pickup">🧪 Potion</button>
+              <button class="tool-btn entity-tool" data-entity="wateringcan" title="Place a Watering Can pickup">🚿 Water Can</button>
+              <button class="tool-btn entity-tool" data-entity="spring" title="Place a water spring">⛲ Spring</button>
+              <button class="tool-btn entity-tool" data-entity="sapling" title="Place an apple sapling">🌱 Sapling</button>
+              <button class="tool-btn entity-tool" data-entity="bow" title="Place a Bow &amp; Arrow pickup">🏹 Bow</button>
+              <button class="tool-btn entity-tool" data-entity="boomerang" title="Place a Boomerang pickup">🪃 Boomerang</button>
+              <button class="tool-btn entity-tool" data-entity="axe" title="Place an Axe pickup">🪓 Axe</button>
+              <button class="tool-btn entity-tool" data-entity="pickaxe" title="Place a Pickaxe pickup">⛏️ Pickaxe</button>
+              <button class="tool-btn entity-tool" data-entity="bomb" title="Place a Bomb pickup">💣 Bomb</button>
+              <button class="tool-btn entity-tool" data-entity="switch" title="Place a colour-channel switch">🎚️ Switch</button>
+              <button class="tool-btn entity-tool" data-entity="heartpiece" title="Place a Heart Piece pickup">❤️ Heart Piece</button>
               <button class="tool-btn entity-tool" data-entity="sword" title="Place a sword enemy">🗡️ Sword Foe</button>
               <button class="tool-btn entity-tool" data-entity="shooter" title="Place a shooting enemy">🏹 Shooter</button>
+              <button class="tool-btn entity-tool" data-entity="bat" title="Place a cave bat">🦇 Bat</button>
+              <button class="tool-btn entity-tool" data-entity="armoredknight" title="Place an armored knight">🛡️ Armored Knight</button>
               <button class="tool-btn entity-tool" data-entity="boss" title="Place a boss">👹 Boss</button>
             </div>
             <label class="check grid-toggle"><input type="checkbox" id="gridToggle" checked> Grid</label>
@@ -214,7 +232,7 @@
           <h2>Sound Effect Studio</h2>
           <p>Every action in your game calls a sound effect. Tweak the waveform, pitch sweep, length and volume, then press <strong>Test</strong> to hear it. Effects are saved with your project.</p>
         </div>
-        <div class="intro-pill">15 built-in effects</div>
+        <div class="intro-pill">32 built-in effects</div>
       </div>
       <div id="sfxList" class="sfx-list"></div>
     </section>
@@ -285,8 +303,10 @@
 <!-- ================= PLAY OVERLAY ================= -->
 <div id="gameOverlay" class="game-overlay hidden" aria-hidden="true">
   <div class="game-topbar">
-    <div class="game-title"><span class="badge">PLAY TEST</span> <span id="gameTitleLabel">Adventure</span> <span id="gamePadStatus" class="pad-status hidden" aria-live="polite"></span></div>
+    <div class="game-title"><span class="badge">PLAY TEST</span> <span id="gameTitleLabel">Adventure</span> <span id="gameTestRoom" class="test-room-pill hidden" aria-live="polite"></span> <span id="gameSaveBadge" class="save-pill hidden" aria-live="polite" title="Progress saved on this device">💾 Saved</span> <span id="gamePadStatus" class="pad-status hidden" aria-live="polite"></span></div>
     <div class="game-top-actions">
+      <button id="gameMiniMapBtn" class="btn btn-small" title="Mini-map: Small. Tap to change size." aria-label="Mini-map: Small. Change size">🗺️ Map: Small</button>
+      <button id="gameJournalBtn" class="btn btn-small">📖 Journal</button>
       <button id="gameRestartBtn" class="btn btn-small">↻ Restart</button>
       <button id="gameMuteBtn" class="btn btn-small">🔊 Sound On</button>
       <button id="gameCloseBtn" class="btn btn-small btn-play">Back to Builder</button>
@@ -295,6 +315,7 @@
   <div class="game-stage">
     <div class="game-frame">
       <canvas id="gameCanvas" width="256" height="224" aria-label="Game play test"></canvas>
+      <div id="gameInventory" class="game-inventory" role="group" aria-label="Inventory"></div>
       <button type="button" id="gameTalkPrompt" class="game-talk-prompt hidden" aria-live="polite"></button>
       <div id="gameDialogue" class="game-dialogue hidden" role="dialog" aria-live="polite" aria-label="Dialogue">
         <div class="game-dialogue-head">
@@ -315,6 +336,90 @@
           <button id="gameMsgSecondary" class="btn">Back to Builder</button>
         </div>
       </div>
+      <div id="gameJournal" class="game-journal hidden" role="dialog" aria-modal="true" aria-label="Quest journal">
+        <div class="journal-book">
+          <span class="journal-corner tl"></span><span class="journal-corner tr"></span><span class="journal-corner bl"></span><span class="journal-corner br"></span>
+          <div class="journal-top">
+            <div class="journal-title">Adventure Journal</div>
+            <button type="button" id="journalCloseBtn" class="journal-close">Close</button>
+          </div>
+          <div class="journal-tabs" role="tablist" aria-label="Journal sections">
+            <button type="button" class="journal-tab active" data-jtab="quests" role="tab" aria-selected="true">Quests</button>
+            <button type="button" class="journal-tab" data-jtab="clues" role="tab" aria-selected="false">Clues</button>
+            <button type="button" class="journal-tab" data-jtab="items" role="tab" aria-selected="false">Items</button>
+          </div>
+          <div class="journal-page">
+            <div id="journalList" class="journal-list" role="listbox" aria-label="Journal entries"></div>
+            <div id="journalDetail" class="journal-detail"></div>
+          </div>
+        </div>
+      </div>
+      <div id="gameShop" class="game-shop hidden" role="dialog" aria-modal="true" aria-labelledby="shopTitle">
+        <div class="shop-panel">
+          <div class="shop-head">
+            <div>
+              <div class="shop-eyebrow">VILLAGE SHOP</div>
+              <h3 id="shopTitle" class="shop-title">Wares for the Road</h3>
+            </div>
+            <div class="shop-purse" aria-label="Rupees">
+              <canvas id="shopPurseIcon" width="16" height="16" aria-hidden="true"></canvas>
+              <span id="shopPurseTotal">0</span>
+            </div>
+          </div>
+          <div id="shopList" class="shop-list" role="listbox" aria-label="Shop wares"></div>
+          <div id="shopDetail" class="shop-detail"></div>
+          <div class="shop-actions">
+            <button type="button" id="shopBuyBtn" class="shop-btn shop-btn-buy">Buy</button>
+            <button type="button" id="shopLeaveBtn" class="shop-btn shop-btn-leave">Leave</button>
+          </div>
+          <div class="shop-hints" aria-label="Shop controls hint">
+            <span><kbd>↑</kbd><kbd>↓</kbd> Select</span>
+            <span><kbd>Enter</kbd> Buy</span>
+            <span><kbd>Esc</kbd> Leave</span>
+            <span>🎮 D-pad + A · B</span>
+          </div>
+        </div>
+      </div>
+      <div id="gameTitle" class="game-title-screen hidden" role="dialog" aria-modal="true" aria-labelledby="gameTitleHeading">
+        <div class="title-panel">
+          <canvas id="gameTitleCrest" class="title-crest" width="64" height="64" aria-hidden="true"></canvas>
+          <h2 id="gameTitleHeading" class="title-heading">Adventure</h2>
+          <div class="title-menu" role="group" aria-label="Title menu">
+            <button type="button" id="titleNewBtn" class="title-btn title-btn-primary">New Adventure</button>
+            <button type="button" id="titleContinueBtn" class="title-btn" disabled aria-disabled="true">Continue</button>
+            <button type="button" id="titleBackBtn" class="title-btn">Back to Builder</button>
+          </div>
+          <div class="title-hints" aria-label="Controls hint">
+            <span><kbd>↑</kbd><kbd>↓</kbd> Select</span>
+            <span><kbd>Enter</kbd> Start</span>
+            <span><kbd>Esc</kbd> Back</span>
+            <span>🎮 D-pad + A</span>
+          </div>
+        </div>
+      </div>
+      <div id="gameEnding" class="game-ending hidden" role="dialog" aria-modal="true" aria-labelledby="endingTitle">
+        <div class="ending-panel">
+          <div class="ending-eyebrow">QUEST COMPLETE</div>
+          <canvas id="endingCrest" class="ending-crest" width="96" height="96" aria-hidden="true"></canvas>
+          <h2 id="endingTitle" class="ending-title">Adventure</h2>
+          <div class="ending-stats" role="group" aria-label="Run statistics">
+            <div class="ending-stat"><span class="ending-stat-value" id="endStatAreas">0</span><span class="ending-stat-label">Areas visited</span></div>
+            <div class="ending-stat"><span class="ending-stat-value" id="endStatBosses">0/0</span><span class="ending-stat-label">Bosses defeated</span></div>
+            <div class="ending-stat"><span class="ending-stat-value" id="endStatPieces">0</span><span class="ending-stat-label">Heart pieces</span></div>
+            <div class="ending-stat"><span class="ending-stat-value" id="endStatItems">0</span><span class="ending-stat-label">Items found</span></div>
+          </div>
+          <div class="ending-menu" role="group" aria-label="Ending menu">
+            <button type="button" id="endingPlayAgainBtn" class="title-btn ending-btn title-btn-primary">Play Again</button>
+            <button type="button" id="endingBackBtn" class="title-btn ending-btn">Back to Builder</button>
+          </div>
+          <div class="ending-hints" aria-label="Controls hint">
+            <span><kbd>↑</kbd><kbd>↓</kbd> Select</span>
+            <span><kbd>Enter</kbd> Start</span>
+            <span><kbd>Esc</kbd> Back</span>
+            <span>🎮 D-pad + A · B</span>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
   <div class="game-controls">
@@ -327,13 +432,15 @@
       <div class="dpad-knob" id="dpadKnob"></div>
     </div>
     <div class="game-legend">
-      <div><kbd>WASD</kbd> / <kbd>Arrows</kbd> move · <kbd>Z</kbd> / <kbd>J</kbd> sword &amp; talk · <kbd>X</kbd> / <kbd>K</kbd> hold shield · <kbd>M</kbd> map</div>
-      <div><kbd>🎮 Gamepad</kbd> Stick or D-pad move · A sword/talk · B shield/cancel · Y / Select / Start map</div>
-      <div>Talk to NPCs for clues · hold the shield to block attacks from the front</div>
+      <div><kbd>WASD</kbd> / <kbd>Arrows</kbd> move · <kbd>Z</kbd> / <kbd>Space</kbd> sword &amp; talk · <kbd>X</kbd> / <kbd>K</kbd> hold shield · <kbd>F</kbd> fireball · <kbd>M</kbd> map · <kbd>J</kbd> journal</div>
+      <div><kbd>1</kbd>–<kbd>4</kbd> / <kbd>Q</kbd> <kbd>E</kbd> pick item · <kbd>C</kbd> use item · 🎮 A sword · B shield · X item · LB/RB slots · Y fireball · Start map · Select journal</div>
+      <div>Talk to NPCs for clues · use the watering can on a spring, then on a sapling</div>
     </div>
     <div class="action-buttons">
       <button id="btnMap" class="round-btn map-btn" aria-label="World map">M<span>Map</span></button>
       <button id="btnShield" class="round-btn shield-btn" aria-label="Hold shield">B<span>Shield</span></button>
+      <button id="btnFire" class="round-btn fire-btn unavailable" aria-label="Cast fireball">F<span>Fire</span></button>
+      <button id="btnItem" class="round-btn item-btn unavailable" aria-label="Use selected item">C<span>Item</span></button>
       <button id="btnAttack" class="round-btn attack-btn" aria-label="Sword or talk">A<span>Sword</span></button>
     </div>
   </div>

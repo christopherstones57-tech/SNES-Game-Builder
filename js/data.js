@@ -37,6 +37,16 @@
       id: 'wizzrobe', name: 'Wizzrobe Adept', category: 'shooter', hp: 2, speed: 0.4, damage: 1,
       shootCooldown: 1.5, shotSpeed: 1.8, keepDist: 86, aggro: 195, windup: 0.3,
       desc: 'Floating mage that fires fast magic orbs. No shield — strike between casts.'
+    },
+    bat: {
+      id: 'bat', name: 'Cave Bat', category: 'flyer', hp: 2, speed: 0.84, damage: 1, aggro: 240,
+      ignoresHazards: true,
+      desc: 'Cave bat. Flies in erratic zig-zag patterns, ignores floor hazards and dives at the hero.'
+    },
+    armoredknight: {
+      id: 'armoredknight', name: 'Armored Knight', category: 'sword', hp: 3, hpRange: [3, 4], speed: 0.46, damage: 1,
+      attackRange: 22, windup: 0.4, active: 0.16, cooldown: 1.15, aggro: 195, frontShield: true,
+      desc: 'Shield-bearing knight. Blocks sword hits from the front — attack from behind, or use fireballs, arrows or the boomerang. Armor takes 3–4 hits.'
     }
   };
 
@@ -57,8 +67,28 @@
     { id: 'elder', name: 'Village Elder' },
     { id: 'child', name: 'Curious Kid' },
     { id: 'scholar', name: 'Royal Scholar' },
-    { id: 'guard', name: 'Shrine Guard' }
+    { id: 'guard', name: 'Shrine Guard' },
+    { id: 'shopkeeper', name: 'Shopkeeper' }
   ];
+
+  /* Coloured keys and their matching locked doors */
+  const KEYS = {
+    red: { id: 'red', name: 'Red Key', color: '#e0473f', light: '#ff9a8a', dark: '#7a1c1c', door: 'door_red' },
+    blue: { id: 'blue', name: 'Blue Key', color: '#3f7ee8', light: '#9cc2ff', dark: '#1c3a82', door: 'door_blue' },
+    green: { id: 'green', name: 'Green Key', color: '#3fbf68', light: '#9af5b2', dark: '#1a6b36', door: 'door_green' },
+    yellow: { id: 'yellow', name: 'Yellow Key', color: '#f0c43a', light: '#fff29a', dark: '#8a6512', door: 'door_yellow' }
+  };
+  const KEY_ORDER = ['red', 'blue', 'green', 'yellow'];
+  /* Collectible rupee denominations */
+  const RUPEE_KINDS = {
+    green: { id: 'green', name: 'Green Rupee', value: 1, color: '#3fbf68', light: '#b8ffd0', dark: '#1a6b36' },
+    blue: { id: 'blue', name: 'Blue Rupee', value: 5, color: '#3f7ee8', light: '#aad4ff', dark: '#1c3a82' },
+    red: { id: 'red', name: 'Red Rupee', value: 20, color: '#e0473f', light: '#ffb0a6', dark: '#7a1c1c' }
+  };
+  const RUPEE_ORDER = ['green', 'blue', 'red'];
+  const MANA_MAX = 6;
+  const FIREBALL_CHARGES = 3;
+  const INV_SLOTS = 4;
 
   /* --------------------------------------------------------------- sound */
   const SFX_DEFAULTS = [
@@ -76,7 +106,24 @@
     { id: 'pickup', name: 'Heart Pickup', wave: 'square', f1: 880, f2: 1320, dur: 140, vol: 0.3 },
     { id: 'map_open', name: 'Map Open', wave: 'triangle', f1: 500, f2: 920, dur: 150, vol: 0.26 },
     { id: 'menu', name: 'Menu Click', wave: 'square', f1: 420, f2: 520, dur: 50, vol: 0.18 },
-    { id: 'locked', name: 'Locked / Denied', wave: 'square', f1: 180, f2: 120, dur: 150, vol: 0.32 }
+    { id: 'locked', name: 'Locked / Denied', wave: 'square', f1: 180, f2: 120, dur: 150, vol: 0.32 },
+    { id: 'fireball_cast', name: 'Fireball Cast', wave: 'sawtooth', f1: 260, f2: 920, dur: 190, vol: 0.34 },
+    { id: 'fireball_hit', name: 'Fireball Hit', wave: 'noise', f1: 1300, f2: 220, dur: 170, vol: 0.44 },
+    { id: 'mana_refill', name: 'Mana Refill', wave: 'triangle', f1: 620, f2: 1320, dur: 230, vol: 0.34 },
+    { id: 'bow_shoot', name: 'Bow Shot', wave: 'sawtooth', f1: 940, f2: 320, dur: 95, vol: 0.32 },
+    { id: 'arrow_hit', name: 'Arrow Hit', wave: 'noise', f1: 1500, f2: 420, dur: 85, vol: 0.36 },
+    { id: 'boomerang_throw', name: 'Boomerang Throw', wave: 'triangle', f1: 420, f2: 880, dur: 170, vol: 0.3 },
+    { id: 'boomerang_hit', name: 'Boomerang Hit', wave: 'square', f1: 720, f2: 280, dur: 110, vol: 0.34 },
+    { id: 'chop', name: 'Axe Chop', wave: 'sawtooth', f1: 460, f2: 110, dur: 150, vol: 0.4 },
+    { id: 'rock_break', name: 'Pickaxe Break', wave: 'noise', f1: 1100, f2: 180, dur: 190, vol: 0.44 },
+    { id: 'switch_click', name: 'Switch Click', wave: 'square', f1: 640, f2: 300, dur: 90, vol: 0.34 },
+    { id: 'rupee', name: 'Rupee Pickup', wave: 'square', f1: 1040, f2: 1560, dur: 120, vol: 0.28 },
+    { id: 'pot_break', name: 'Pot Smash', wave: 'noise', f1: 900, f2: 220, dur: 160, vol: 0.4 },
+    { id: 'buy', name: 'Shop Buy', wave: 'triangle', f1: 620, f2: 1180, dur: 180, vol: 0.34 },
+    { id: 'armor_block', name: 'Armor Shield Clang', wave: 'triangle', f1: 1180, f2: 420, dur: 110, vol: 0.36 },
+    { id: 'bat_die', name: 'Bat Screech', wave: 'sawtooth', f1: 1300, f2: 380, dur: 230, vol: 0.32 },
+    { id: 'knight_die', name: 'Knight Armor Break', wave: 'noise', f1: 760, f2: 140, dur: 360, vol: 0.45 },
+    { id: 'bomb_boom', name: 'Bomb Blast', wave: 'noise', f1: 260, f2: 42, dur: 470, vol: 0.52 }
   ];
 
   /* ---------------------------------------------------------------- music */
@@ -178,7 +225,10 @@
         npc(6, 5, 'elder', 'Elder Rowan', 'Welcome, traveler! The Sun Shrine lies east, past the river.\n\nThe Iron Knight guards it. Hold X to raise your shield, and strike with Z when his guard drops.'),
         npc(9, 5, 'child', 'Pip', 'Press M to open your world map — it remembers every area you have explored!\n\nI heard the Ember Warlock hides in Ember Keep, north of Ember Ridge.'),
         npc(12, 8, 'scholar', 'Scholar Mira', 'Bosses are tough! The Iron Knight takes five clean sword hits and the Ember Warlock takes six. Watch their health bar and keep your shield raised.'),
-        npc(5, 8, 'guard', 'Gate Watch', 'The road east crosses the river and reaches the Sun Shrine Gate. Speak to everyone — clues are how heroes find their way.')
+        npc(5, 8, 'guard', 'Gate Watch', 'The road east crosses the river and reaches the Sun Shrine Gate. Speak to everyone — clues are how heroes find their way.'),
+        npc(10, 8, 'shopkeeper', 'Shopkeeper', 'Welcome to my shop!'),
+        newEntity('shop', 7, 8),
+        newEntity('rupee', 8, 8, { kind: 'blue' })
       ]);
     }
 
@@ -490,10 +540,31 @@
             ents.push({ id, type: 'npc', x, y, kind: SGB.Sprites.hasNpc(re.kind) ? re.kind : 'elder', name: String(re.name || 'Villager').slice(0, 24), text: String(re.text || 'Hello, hero!').slice(0, 600) });
           } else if (re.type === 'enemy') {
             if (!ENEMIES[re.kind]) return;
-            ents.push({ id, type: 'enemy', x, y, kind: re.kind });
+            const def = ENEMIES[re.kind];
+            const ent = { id, type: 'enemy', x, y, kind: re.kind };
+            if (def.hpRange) {
+              ent.hp = clamp((re.hp | 0) || def.hp, def.hpRange[0], def.hpRange[1]);
+            }
+            ents.push(ent);
           } else if (re.type === 'boss') {
             if (!BOSSES[re.kind]) return;
             ents.push({ id, type: 'boss', x, y, kind: re.kind, hp: clamp((re.hp | 0) || BOSSES[re.kind].hp, 3, 9), name: String(re.name || BOSSES[re.kind].name).slice(0, 28) });
+          } else if (re.type === 'key') {
+            if (!KEYS[re.kind]) return;
+            ents.push({ id, type: 'key', x, y, kind: re.kind });
+          } else if (re.type === 'fireball' || re.type === 'potion') {
+            ents.push({ id, type: re.type, x, y });
+          } else if (re.type === 'wateringcan' || re.type === 'spring' || re.type === 'sapling' || re.type === 'bow' || re.type === 'boomerang' || re.type === 'axe' || re.type === 'pickaxe' || re.type === 'bomb') {
+            ents.push({ id, type: re.type, x, y });
+          } else if (re.type === 'switch') {
+            if (!KEYS[re.kind]) return;
+            ents.push({ id, type: 'switch', x, y, kind: re.kind });
+          } else if (re.type === 'heartpiece') {
+            ents.push({ id, type: 'heartpiece', x, y });
+          } else if (re.type === 'rupee') {
+            ents.push({ id, type: 'rupee', x, y, kind: RUPEE_KINDS[re.kind] ? re.kind : 'green' });
+          } else if (re.type === 'shop') {
+            ents.push({ id, type: 'shop', x, y });
           }
         });
       }
@@ -505,7 +576,7 @@
   }
 
   SGB.Data = {
-    ENEMIES, BOSSES, NPC_STYLES, SFX_DEFAULTS, SFX_WAVES, TUNE_WAVES,
+    ENEMIES, BOSSES, NPC_STYLES, KEYS, KEY_ORDER, RUPEE_KINDS, RUPEE_ORDER, MANA_MAX, FIREBALL_CHARGES, INV_SLOTS, SFX_DEFAULTS, SFX_WAVES, TUNE_WAVES,
     secKey, coordLabel, clamp, defaultSfx, defaultTunes,
     defaultDemoProject, makeStarterProject, starterSection, normalizeProject,
     blankTiles, tileCount: TILE_COUNT

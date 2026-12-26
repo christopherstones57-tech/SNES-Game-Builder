@@ -464,7 +464,8 @@
   }
   function framesHtml(kind, scale, labels) {
     let html = '<div class="frames-row">';
-    for (let i = 0; i < 4; i++) {
+    const count = labels ? labels.length : 4;
+    for (let i = 0; i < count; i++) {
       const label = labels ? labels[i] : 'FRAME ' + (i + 1);
       html += `<div class="frame-cell"><canvas width="${16 * scale}" height="${16 * scale}" data-static-sprite="${esc(kind)}" data-frame="${i}" data-scale="${scale}"></canvas>${esc(label)}</div>`;
     }
@@ -494,14 +495,20 @@
     Object.keys(D.ENEMIES).forEach((kind) => {
       const d = D.ENEMIES[kind];
       const sword = d.category === 'sword';
+      const flyer = d.category === 'flyer';
+      const shielded = !!d.frontShield;
+      const role = flyer ? 'FLYING ENEMY · NO SHIELD' : shielded ? 'SWORD ENEMY · RAISED SHIELD' : sword ? 'SWORD ENEMY · NO SHIELD' : 'SHOOTING ENEMY · NO SHIELD';
+      const sub = flyer ? 'Darts in erratic zig-zags and ignores hazards' : shielded ? 'Blocks sword hits from the front' : sword ? 'Attacks with sword swings' : 'Attacks with projectiles';
+      const hpText = d.hpRange ? d.hpRange[0] + '–' + d.hpRange[1] + ' sword hits' : d.hp + ' sword hit' + (d.hp > 1 ? 's' : '');
+      const behaviourStat = flyer ? 'Erratic flight' : shielded ? 'Weak from behind' : sword ? 'Melee range ' + d.attackRange : 'Keeps distance ' + d.keepDist;
       html += `<div class="sprite-card">
         <div class="sprite-top">${animHtml(kind, 1)}
-          <div class="sprite-title"><div class="sprite-role">${sword ? 'SWORD ENEMY' : 'SHOOTING ENEMY'} · NO SHIELD</div><h3>${esc(d.name)}</h3><div class="sprite-sub">${sword ? 'Attacks with sword swings' : 'Attacks with projectiles'}</div></div>
+          <div class="sprite-title"><div class="sprite-role">${role}</div><h3>${esc(d.name)}</h3><div class="sprite-sub">${sub}</div></div>
         </div>
         <p class="sprite-desc">${esc(d.desc)}</p>
-        ${statsHtml(['4 animation frames', '16×16 grid', sword ? 'Sword' : 'Shots', 'No shield', d.hp + ' sword hit' + (d.hp > 1 ? 's' : ''), sword ? 'Melee range ' + d.attackRange : 'Keeps distance ' + d.keepDist])}
+        ${statsHtml(['4 animation frames', '16×16 grid', flyer ? 'Flight' : sword ? 'Sword' : 'Shots', shielded ? 'Shield' : 'No shield', hpText, behaviourStat])}
         ${framesHtml(kind, 1)}
-        <div class="sprite-footer"><span class="muted small">4-frame cycle: ready · wind-up · strike · recover</span></div>
+        <div class="sprite-footer"><span class="muted small">${shielded ? '4-frame cycle: ready · wind-up · strike · recover. The raised shield turns with the knight.' : flyer ? '4-frame cycle: wing beats as it darts toward the hero.' : '4-frame cycle: ready · wind-up · strike · recover'}</span></div>
       </div>`;
     });
     // Bosses
@@ -523,10 +530,10 @@
       <div class="sprite-top">${animHtml('npc:elder', 1)}
         <div class="sprite-title"><div class="sprite-role">NPC · CLUE GIVERS · 16×16 PIXEL GRID</div><h3>Villagers & Clue-Givers</h3><div class="sprite-sub">Talk with Z / A to read their clues</div></div>
       </div>
-      <p class="sprite-desc">Four villager styles — elder, kid, scholar and guard. Place them in any area, write their clue or hint dialogue in the Inspector, and the hero can talk to them with the sword/talk button. A “Z Talk” prompt appears whenever the hero is close.</p>
-      ${statsHtml(['Dialogue clues', '4 villager styles', '16×16 grid', 'Talk prompt', 'No shield'])}
-      ${framesHtml('npc:elder', 1, ['ELDER', 'KID', 'SCHOLAR', 'GUARD'])}
-      <div class="sprite-footer"><span class="muted small">The four cells above show each villager style. NPCs bob gently while talking.</span></div>
+      <p class="sprite-desc">Five villager styles — elder, kid, scholar, guard and shopkeeper. Place them in any area, write their clue or hint dialogue in the Inspector, and the hero can talk to them with the sword/talk button. A “Z Talk” prompt appears whenever the hero is close. Shopkeepers open the village shop when talked to.</p>
+      ${statsHtml(['Dialogue clues', '5 villager styles', '16×16 grid', 'Talk prompt', 'Shopkeeper', 'No shield'])}
+      ${framesHtml('npc:elder', 1, ['ELDER', 'KID', 'SCHOLAR', 'GUARD', 'SHOPKEEPER'])}
+      <div class="sprite-footer"><span class="muted small">The five cells above show each villager style. NPCs bob gently while talking.</span></div>
     </div>`;
     wrap.innerHTML = html;
 
@@ -543,7 +550,7 @@
     const npcCard = wrap.querySelector('.npc-card');
     if (npcCard) {
       const cells = npcCard.querySelectorAll('.frame-cell');
-      const npcKinds = ['npc:elder', 'npc:child', 'npc:scholar', 'npc:guard'];
+      const npcKinds = ['npc:elder', 'npc:child', 'npc:scholar', 'npc:guard', 'npc:shopkeeper'];
       cells.forEach((cell, i) => {
         const cv = cell.querySelector('canvas');
         cv.dataset.staticSprite = npcKinds[i];

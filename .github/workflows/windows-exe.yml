@@ -167,12 +167,23 @@ jobs:
       - name: Publish the GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.2.0
-          name: SNES Game Builder v1.2.0
+          tag_name: v1.3.0
+          name: SNES Game Builder v1.3.0
           body: |
-            SNES Game Builder — a Zelda-style adventure game maker with a block editor, custom block studio, 16×16 4-frame pixel sprites, clue-giving NPCs, sword and shooter enemies, multi-hit bosses, SFX studio, multi-tune tracker, visited-areas map and .sfc ROM export.
+            SNES Game Builder — a Zelda-style adventure game maker with a block editor, custom block studio, 16×16 4-frame pixel sprites, clue-giving NPCs, sword/shooter/cave-bat/armored-knight enemies, multi-hit bosses, SFX studio, multi-tune tracker, full adventure Play Test and .sfc ROM export.
 
-            **New in v1.2.0:** The world is now four times bigger — a 16×8 world map with **128 buildable areas** labelled A1–P8, with a wider, legible area grid in the editor. Graphics got a big upgrade across the board: beveled walls, roofs, mountains and custom blocks, cast tile shadows onto walkable ground, soft elliptical shadows under every hero/enemy/NPC, a warm lighting wash and vignette, drifting ambient motes, pickup halos, a polished HUD with area coordinates and segmented boss health bars, and a redesigned 128-area in-game world map with averaged map thumbnails and clearer markers.
+            **New in v1.3.0:**
+            - Title screen with **New Adventure / Continue**, and adventure progress that autosaves to this device and restores across reloads.
+            - **Rupees and a village shop** selling hearts, keys, mana potions and a map charm.
+            - A **quest journal** (Quests / Clues / Items), a quest-complete **ending screen**, and a HUD **mini-map** that cycles small / large / off.
+            - **Coloured keys and locked doors**, colour-channel **switches and drawbridges**, and four **Heart Pieces** that combine into a Heart Container.
+            - **Magic Fireball** spell with a HUD mana bar and Mana Potion refills.
+            - Four-slot **inventory** with a watering-can/apple puzzle, Bow & Arrow, Boomerang, Axe, Pickaxe and **Bomb** items; bombs damage enemies and bosses, smash pots and shatter the new **Cracked Wall** block.
+            - **Cave Bat** and **Armored Knight** enemies with hand-made sprites, defeat effects and sounds; the knight blocks frontal sword hits with a raised shield.
+            - **Play Test from the selected room**, crisp bitmap HUD and map text, and more polish across the editor and gameplay.
+            - 79 built-in blocks, 32 editable sound effects, six enemy types and two bosses.
+
+            **v1.2.0:** The world is now four times bigger — a 16×8 world map with **128 buildable areas** labelled A1–P8, with a wider, legible area grid in the editor. Graphics got a big upgrade across the board: beveled walls, roofs, mountains and custom blocks, cast tile shadows onto walkable ground, soft elliptical shadows under every hero/enemy/NPC, a warm lighting wash and vignette, drifting ambient motes, pickup halos, a polished HUD with area coordinates and segmented boss health bars, and a redesigned 128-area in-game world map with averaged map thumbnails and clearer markers.
 
             **v1.1.1:** NPC clues and talk prompts are now shown in a crisp high-resolution dialogue panel with large, easy-to-read text, page numbers and tappable Next/Close buttons (keyboard, touch and gamepad all still work). Includes the golden shield-and-sword app icon.
 

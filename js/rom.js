@@ -31,10 +31,79 @@
     ',': '00000,00000,00000,00000,01100,01100,11000', ':': '00000,01100,01100,00000,01100,01100,00000',
     '-': '00000,00000,00000,11111,00000,00000,00000', '!': '00100,00100,00100,00100,00100,00000,00100',
     '?': '01110,10001,00001,00010,00100,00000,00100', "'": '00100,00100,01000,00000,00000,00000,00000',
-    '/': '00001,00010,00010,00100,01000,01000,10000', '+': '00000,00100,00100,11111,00100,00100,00000'
+    '/': '00001,00010,00010,00100,01000,01000,10000', '+': '00000,00100,00100,11111,00100,00100,00000',
+    '·': '00000,00000,00000,01110,01110,00000,00000', '×': '00000,10001,01010,00100,01010,10001,00000'
   };
   const glyphRows = {};
   Object.keys(FONT).forEach((k) => { glyphRows[k] = FONT[k].split(','); });
+
+  /* Shared crisp 5x7 bitmap text for the in-game HUD and maps. Text is cached as
+     pixel-exact canvases so it stays sharp when the 256x224 game canvas is scaled. */
+  const pfCache = new Map();
+  function pfNormalize(s) {
+    return String(s == null ? '' : s).toUpperCase()
+      .replace(/[’`]/g, "'")
+      .replace(/[—–]/g, '-')
+      .replace(/[^A-Z0-9 .,:!?'/+\-·×]/g, ' ')
+      .replace(/\s+/g, ' ').trim();
+  }
+  function pfEntry(text, color, shadow, scale, shadowOffset) {
+    const raw = pfNormalize(text);
+    if (!raw) return null;
+    scale = scale || 1;
+    const off = shadow ? (shadowOffset == null ? Math.max(1, scale) : shadowOffset) : 0;
+    const key = raw + '|' + color + '|' + (shadow || '') + '|' + scale + '|' + off;
+    let entry = pfCache.get(key);
+    if (entry) return entry;
+    const w = raw.length * 6 * scale - scale;
+    const h = 7 * scale;
+    const cv = document.createElement('canvas');
+    cv.width = Math.max(1, w + off);
+    cv.height = Math.max(1, h + off);
+    const cg = cv.getContext('2d');
+    const paint = (ox, oy, col) => {
+      cg.fillStyle = col;
+      let cx = ox;
+      for (let i = 0; i < raw.length; i++) {
+        const rows = glyphRows[raw.charAt(i)] || glyphRows[' '];
+        for (let r = 0; r < 7; r++) for (let c = 0; c < 5; c++) {
+          if (rows[r].charAt(c) === '1') cg.fillRect(cx + c * scale, oy + r * scale, scale, scale);
+        }
+        cx += 6 * scale;
+      }
+    };
+    if (shadow) paint(off, off, shadow);
+    paint(0, 0, color || '#ffffff');
+    entry = { cv, w, h };
+    if (pfCache.size > 600) pfCache.clear();
+    pfCache.set(key, entry);
+    return entry;
+  }
+  function pfDraw(g, text, x, y, opts) {
+    opts = opts || {};
+    const scale = opts.scale || 1;
+    const entry = pfEntry(text, opts.color || '#ffffff', opts.shadow || null, scale, opts.shadowOffset);
+    if (!entry) return 0;
+    let dx = x;
+    if (opts.align === 'center') dx = x - entry.w / 2;
+    else if (opts.align === 'right') dx = x - entry.w;
+    g.drawImage(entry.cv, Math.round(dx), Math.round(y));
+    return entry.w;
+  }
+  function pfWidth(text, scale) {
+    const raw = pfNormalize(text);
+    scale = scale || 1;
+    return raw ? raw.length * 6 * scale - scale : 0;
+  }
+  function pfFit(text, maxW, scale) {
+    scale = scale || 1;
+    const raw = pfNormalize(text);
+    const maxChars = Math.max(1, Math.floor((maxW + scale) / (6 * scale)));
+    if (raw.length <= maxChars) return raw;
+    if (maxChars <= 2) return raw.slice(0, maxChars);
+    return raw.slice(0, maxChars - 2) + '..';
+  }
+  SGB.PixelFont = { draw: pfDraw, width: pfWidth, fit: pfFit, normalize: pfNormalize };
 
   function cleanText(s, maxLen) {
     const out = String(s || '').toUpperCase().replace(/[^A-Z0-9 .,:!?'/+\-]/g, ' ').replace(/\s+/g, ' ').trim();
