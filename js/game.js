@@ -470,6 +470,8 @@
       contactCooldown: 0, phase: 1, teleportTimer: 3.8, strafeDir: Math.random() < 0.5 ? 1 : -1, strafeTimer: 1.2,
       facing: def.frontShield ? 'down' : null, turnTimer: 0, shieldFlash: 0,
       zigTimer: 0, zigDir: Math.random() < 0.5 ? -1 : 1, zigBias: 0.7,
+      aimX: 0, aimY: 1, aimTimer: Math.random() * 0.35, slideDir: Math.random() < 0.5 ? 1 : -1,
+      roamX: 0, roamY: 0, roamTimer: Math.random() * 0.5, shotAng: null,
       bossName: boss ? (e.name || def.name) : def.name
     };
   }
@@ -973,13 +975,17 @@
   /* ------------------------------------------------------------ projectiles */
   function enemyFire(en) {
     const c = enemyCenter(en);
-    const tx = G.player.x + 8, ty = G.player.y + 8;
-    let nx = tx - c.x, ny = ty - c.y; const dist = Math.hypot(nx, ny) || 1; nx /= dist; ny /= dist;
     const def = en.def;
     const phase2 = en.phase >= 2;
     let count = 1, step = 0;
     if (en.boss) { count = phase2 ? 5 : (def.fan || 3); step = 0.25; }
-    const baseAng = Math.atan2(ny, nx);
+    let baseAng;
+    if (typeof en.shotAng === 'number') {
+      baseAng = en.shotAng; // aim picked at the start of the wind-up, with a little scatter
+    } else {
+      const tx = G.player.x + 8, ty = G.player.y + 8;
+      baseAng = Math.atan2(ty - c.y, tx - c.x);
+    }
     const isFire = en.kind === 'emberwarlock';
     for (let i = 0; i < count; i++) {
       const ang = baseAng + (i - (count - 1) / 2) * step;
@@ -1074,7 +1080,14 @@
           en.zigDir = Math.random() < 0.5 ? -1 : 1;
           en.zigBias = 0.55 + Math.random() * 0.55;
         }
-        const baseAng = Math.atan2(ny, nx);
+        // stale, slightly off-course dive heading instead of a perfect lock-on
+        en.aimTimer -= dt;
+        if (en.aimTimer <= 0) {
+          en.aimTimer = 0.32 + Math.random() * 0.42;
+          const diveAng = Math.atan2(ny, nx) + (Math.random() * 2 - 1) * 0.55;
+          en.aimX = Math.cos(diveAng); en.aimY = Math.sin(diveAng);
+        }
+        const baseAng = Math.atan2(en.aimY, en.aimX);
         const wobble = Math.sin(en.anim * 2.4 + en.seed) * 0.35;
         const ang = baseAng + en.zigDir * en.zigBias + wobble;
         const sp = def.speed * k;
@@ -1083,7 +1096,7 @@
           en.zigDir *= -1;
           const ang2 = baseAng + en.zigDir * en.zigBias - wobble;
           moved = moveEnemy(en, Math.cos(ang2) * sp, Math.sin(ang2) * sp);
-          if (!moved) moveEnemy(en, nx * sp * 0.6, ny * sp * 0.6);
+          if (!moved) moveEnemy(en, en.aimX * sp * 0.6, en.aimY * sp * 0.6);
         }
         const c2 = enemyCenter(en);
         if (Math.abs(pcx - c2.x) < 12 && Math.abs(pcy - c2.y) < 11 && en.contactCooldown <= 0) {
@@ -1137,27 +1150,52 @@
           continue;
         }
         // move state
-        if (en.cooldown <= 0 && dist <= def.attackRange) {
-          en.state = 'windup';
-          en.stateTimer = def.windup * (en.phase >= 2 ? 0.78 : 1);
-          en.attackDirX = nx; en.attackDirY = ny;
-          continue;
-        }
-        if (en.boss && en.phase >= 2 && en.chargeTimer <= 0 && dist > 58 && dist < 260) {
-          en.charging = 0.55;
-          en.chargeX = nx; en.chargeY = ny;
-          en.chargeTimer = (def.dashCooldown || 3.2) * (0.62 + Math.random() * 0.25);
-          sfx('boss_roar');
-          continue;
-        }
-        const sp = def.speed * (en.phase >= 2 ? 1.24 : 1) * k;
-        let mx = 0, my = 0;
-        if (dist > def.attackRange * 0.72) { mx = nx * sp; my = ny * sp; }
-        const moved = moveEnemy(en, mx, my);
-        if (!moved && (mx || my)) {
-          // slide around obstacles: try horizontal or vertical only
-          const sideX = -ny, sideY = nx;
-          moveEnemy(en, sideX * sp * 0.9, sideY * sp * 0.9);
+        const aggroR = def.aggro || 170;
+        const inAggro = en.boss || dist <= aggroR;
+        if (!inAggro) {
+          // wander slowly until the hero comes within notice range
+          en.roamTimer -= dt;
+          if (en.roamTimer <= 0 || (!en.roamX && !en.roamY)) {
+            en.roamTimer = 1.1 + Math.random() * 1.6;
+            const ra = Math.random() * Math.PI * 2;
+            en.roamX = Math.cos(ra); en.roamY = Math.sin(ra);
+          }
+          const rsp = def.speed * 0.5 * k;
+          if (!moveEnemy(en, en.roamX * rsp, en.roamY * rsp)) {
+            en.roamTimer = 0; en.roamX = 0; en.roamY = 0;
+          }
+        } else {
+          // Imprecise pursuit: commit to a rough heading and only re-aim now and then.
+          en.aimTimer -= dt;
+          if (en.aimTimer <= 0) {
+            en.aimTimer = (en.boss ? 0.34 : 0.55) + Math.random() * (en.boss ? 0.3 : 0.55);
+            const spread = dist < 34 ? 0.2 : (en.boss ? 0.28 : 0.6);
+            const aimAng = Math.atan2(ny, nx) + (Math.random() * 2 - 1) * spread;
+            en.aimX = Math.cos(aimAng); en.aimY = Math.sin(aimAng);
+            en.slideDir = Math.random() < 0.5 ? 1 : -1;
+          }
+          if (en.cooldown <= 0 && dist <= def.attackRange) {
+            en.state = 'windup';
+            en.stateTimer = def.windup * (en.phase >= 2 ? 0.78 : 1);
+            en.attackDirX = nx; en.attackDirY = ny;
+            continue;
+          }
+          if (en.boss && en.phase >= 2 && en.chargeTimer <= 0 && dist > 58 && dist < 260) {
+            en.charging = 0.55;
+            en.chargeX = nx; en.chargeY = ny;
+            en.chargeTimer = (def.dashCooldown || 3.2) * (0.62 + Math.random() * 0.25);
+            sfx('boss_roar');
+            continue;
+          }
+          const sp = def.speed * (en.phase >= 2 ? 1.24 : 1) * k;
+          let mx = 0, my = 0;
+          if (dist > def.attackRange * 0.72) { mx = en.aimX * sp; my = en.aimY * sp; }
+          const moved = moveEnemy(en, mx, my);
+          if (!moved && (mx || my)) {
+            // slide around obstacles on a randomly chosen side
+            const sideX = -en.aimY * en.slideDir, sideY = en.aimX * en.slideDir;
+            if (!moveEnemy(en, sideX * sp * 0.9, sideY * sp * 0.9)) en.slideDir *= -1;
+          }
         }
         // contact damage when very close
         if (Math.abs(pcx - c.x) < en.size * 0.45 + 6 && Math.abs(pcy - c.y) < en.size * 0.45 + 5 && en.contactCooldown <= 0) {
@@ -1189,6 +1227,8 @@
           en.state = 'cast';
           en.stateTimer = def.windup * (en.phase >= 2 ? 0.74 : 1);
           en.shootTimer = def.shootCooldown * (en.phase >= 2 ? 0.66 : 1) * (0.88 + Math.random() * 0.24);
+          // aim when the wind-up starts, with scatter, so the shot can miss a moving hero
+          en.shotAng = Math.atan2(ny, nx) + (Math.random() * 2 - 1) * (en.boss ? 0.09 : 0.17);
           continue;
         }
         // movement: keep distance and strafe

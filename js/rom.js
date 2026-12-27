@@ -4111,6 +4111,10 @@
     a.incAbs(Z.entityCount);
     a.ldaAbs(Z.entityCount); a.cmp8(32); a.bcc('lsEntLoop');
     a.label('lsEntDone');
+    // clear per-entity pursuit state (0x0600..0x07FF: aim timer + committed heading)
+    a.ldx16(0); a.lda8(0);
+    a.label('lsAiClear');
+    a.staAbsX(0x0600); a.inx(); a.cpx16(0x0200); a.bne('lsAiClear');
     a.ldx16(0);
     a.label('lsProjLoop');
     a.lda8(0x00); a.staAbsX(0x0A00);
@@ -4865,18 +4869,7 @@
     a.phx(); a.jsr('hurtHero'); a.plx();
     a.label('ueNoTouch');
     a.ldaAbsX(0x0805); a.and8(0x01); a.bne('ueShooter');
-    a.ldaAbs(0x52); a.cmpAbs(0x54); a.bcs('ueMoveX');
-    a.jsr('checkStepY'); a.bne('ueNext');
-    a.ldaAbs(0x55); a.bmi('ueMoveUp');
-    a.ldaAbsX(0x0803); a.clc(); a.adcAbsX(0x080A); a.staAbsX(0x0803); a.bra('ueNext');
-    a.label('ueMoveUp');
-    a.ldaAbsX(0x0803); a.sec(); a.sbcAbsX(0x080A); a.staAbsX(0x0803); a.bra('ueNext');
-    a.label('ueMoveX');
-    a.jsr('checkStepX'); a.bne('ueNext');
-    a.ldaAbs(0x53); a.bmi('ueMoveLeft');
-    a.ldaAbsX(0x0802); a.clc(); a.adcAbsX(0x080A); a.staAbsX(0x0802); a.bra('ueNext');
-    a.label('ueMoveLeft');
-    a.ldaAbsX(0x0802); a.sec(); a.sbcAbsX(0x080A); a.staAbsX(0x0802);
+    a.jsr('chaseMove');
     a.bra('ueNext');
     a.label('ueBoss');
     a.ldaAbsX(0x0804); a.beq('ueNext');
@@ -4907,18 +4900,7 @@
     a.phx(); a.jsr('hurtHero'); a.plx();
     a.label('ueNoTouchB');
     a.ldaAbsX(0x0805); a.and8(0x01); a.bne('ueShooter');
-    a.ldaAbs(0x52); a.cmpAbs(0x54); a.bcs('ubMoveX');
-    a.jsr('checkStepY'); a.bne('ueNext');
-    a.ldaAbs(0x55); a.bmi('ubMoveUp');
-    a.ldaAbsX(0x0803); a.clc(); a.adcAbsX(0x080A); a.staAbsX(0x0803); a.bra('ueNext');
-    a.label('ubMoveUp');
-    a.ldaAbsX(0x0803); a.sec(); a.sbcAbsX(0x080A); a.staAbsX(0x0803); a.bra('ueNext');
-    a.label('ubMoveX');
-    a.jsr('checkStepX'); a.bne('ueNext');
-    a.ldaAbs(0x53); a.bmi('ubMoveLeft');
-    a.ldaAbsX(0x0802); a.clc(); a.adcAbsX(0x080A); a.staAbsX(0x0802); a.bra('ueNext');
-    a.label('ubMoveLeft');
-    a.ldaAbsX(0x0802); a.sec(); a.sbcAbsX(0x080A); a.staAbsX(0x0802);
+    a.jsr('chaseMove');
     a.bra('ueNext');
     a.label('ueShooter');
     a.ldaAbsX(0x080D); a.beq('ueShootIdle');
@@ -5290,6 +5272,49 @@
     for (let i = 0; i < 16; i++) a.inx();
     a.cpx16(0x0080); a.bne('ubLoop');
     a.rts();
+
+    // chaseMove: sloppy pursuit. Enemies pick a heading toward the hero and hold
+    // it for a while before re-aiming, and sometimes pause, so they can be dodged.
+    a.label('chaseMove');
+    a.ldaAbsX(0x0600); a.bne('cmTick');
+    a.txa(); a.eorAbs(Z.frameCounter); a.and8(0x1F); a.sta(0x56);
+    a.ldaAbsX(0x0800); a.cmp8(3); a.beq('cmBossTimer');
+    a.ldaAbs(0x56); a.and8(0x1F); a.clc(); a.adc8(10); a.staAbsX(0x0600); a.bra('cmPick');
+    a.label('cmBossTimer');
+    a.ldaAbs(0x56); a.and8(0x07); a.clc(); a.adc8(5); a.staAbsX(0x0600);
+    a.label('cmPick');
+    // regular enemies sometimes hesitate instead of stepping
+    a.ldaAbs(0x56); a.and8(0x03); a.bne('cmPickDir');
+    a.ldaAbsX(0x0800); a.cmp8(3); a.beq('cmPickDir');
+    a.lda8(4); a.staAbsX(0x0601); a.bra('cmAct');
+    a.label('cmPickDir');
+    a.ldaAbs(0x52); a.cmpAbs(0x54); a.bcs('cmPickX');
+    a.ldaAbs(0x55); a.bmi('cmPickUp');
+    a.lda8(1); a.staAbsX(0x0601); a.bra('cmAct');
+    a.label('cmPickUp'); a.lda8(0); a.staAbsX(0x0601); a.bra('cmAct');
+    a.label('cmPickX');
+    a.ldaAbs(0x53); a.bmi('cmPickLeft');
+    a.lda8(3); a.staAbsX(0x0601); a.bra('cmAct');
+    a.label('cmPickLeft'); a.lda8(2); a.staAbsX(0x0601);
+    a.bra('cmAct');
+    a.label('cmTick'); a.decAbsX(0x0600);
+    a.label('cmAct');
+    a.ldaAbsX(0x0601); a.cmp8(4); a.beq('cmDone');
+    a.cmp8(0); a.beq('cmUp');
+    a.cmp8(1); a.beq('cmDown');
+    a.cmp8(2); a.beq('cmLeft');
+    a.jsr('checkStepX'); a.bne('cmDone');
+    a.ldaAbsX(0x0802); a.clc(); a.adcAbsX(0x080A); a.staAbsX(0x0802); a.rts();
+    a.label('cmLeft');
+    a.jsr('checkStepX'); a.bne('cmDone');
+    a.ldaAbsX(0x0802); a.sec(); a.sbcAbsX(0x080A); a.staAbsX(0x0802); a.rts();
+    a.label('cmUp');
+    a.jsr('checkStepY'); a.bne('cmDone');
+    a.ldaAbsX(0x0803); a.sec(); a.sbcAbsX(0x080A); a.staAbsX(0x0803); a.rts();
+    a.label('cmDown');
+    a.jsr('checkStepY'); a.bne('cmDone');
+    a.ldaAbsX(0x0803); a.clc(); a.adcAbsX(0x080A); a.staAbsX(0x0803);
+    a.label('cmDone'); a.rts();
   }
 
   function emitPromptFinal(c) {
