@@ -5923,7 +5923,7 @@
     a.lda8(sfxCmdFor('menu')); a.jsr('playSfx');
     a.rts();
 
-    // addItemToInv: A = item code (1-6, 0x0B apple), 0x5B = stack count.
+    // addItemToInv: 0x57 = item code (1-6, 0x0B apple), 0x5B = stack count.
     // Holds one of each item; apples stack; returns A = slot (0-3) or 0xFF when full.
     a.label('pickupBitPrep');
     a.ldaAbs(0x50); a.asl(); a.asl(); a.sta(0x52);
@@ -5950,7 +5950,6 @@
     a.rts();
 
     a.label('addItemToInv');
-    a.sta(0x57);
     a.ldaAbs(0x57); a.cmp8(0x0B); a.beq('aivApple');
     a.lda8(1); a.sta(0x5B);
     a.ldx16(0);

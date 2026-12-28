@@ -167,10 +167,13 @@ jobs:
       - name: Publish the GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.4.17
-          name: SNES Game Builder v1.4.17
+          tag_name: v1.4.18
+          name: SNES Game Builder v1.4.18
           body: |
             SNES Game Builder — a Zelda-style adventure game maker with a block editor, custom block studio, 16×16 4-frame pixel sprites, clue-giving NPCs, sword/shooter/cave-bat/armored-knight enemies, multi-hit bosses, SFX studio, multi-tune composer, full adventure Play Test and .sfc ROM export.
+
+            **New in v1.4.18:**
+            - **Apples show up in exported ROM inventory** — watering an apple sapling with the full watering can grows the apple tree, and walking up to it now puts the apple into the inventory belt and stacks with extra apples. Inventory pickups in exported ROMs also store the correct item type instead of overwriting the item code with the pickup count.
 
             **New in v1.4.17:**
             - **Solid, pushable Stone Blocks in exported ROMs** — Stone Blocks now block the hero instead of being walk-through sprites, and walking into one pushes it a tile at a time when the space beyond is clear. Pushed positions are remembered for the rest of the run, including when revisiting an area.
