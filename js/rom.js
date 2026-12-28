@@ -5916,12 +5916,12 @@
     a.jsr('edropRand');
     a.sta(0x0D2C);
     a.ldaAbs(0x0D2B); a.bne('edropRupeeBoss');
-    a.ldaAbs(0x0D2C); a.cmp8(68); a.bcc('edropRupeeGreen');
-    a.cmp8(94); a.bcc('edropRupeeBlue');
+    a.ldaAbs(0x0D2C); a.cmp8(174); a.bcc('edropRupeeGreen');
+    a.cmp8(240); a.bcc('edropRupeeBlue');
     a.bra('edropRupeeRed');
     a.label('edropRupeeBoss');
-    a.ldaAbs(0x0D2C); a.cmp8(30); a.bcc('edropRupeeGreen');
-    a.cmp8(75); a.bcc('edropRupeeBlue');
+    a.ldaAbs(0x0D2C); a.cmp8(76); a.bcc('edropRupeeGreen');
+    a.cmp8(192); a.bcc('edropRupeeBlue');
     a.bra('edropRupeeRed');
     a.label('edropRupeeGreen');
     a.lda8(rupeeGreenKind); a.sta(0x0D26);
