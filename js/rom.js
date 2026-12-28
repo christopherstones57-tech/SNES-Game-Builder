@@ -2183,6 +2183,7 @@
     a.stz(Z.attackTimer); a.stz(Z.attackCooldown); a.stz(Z.shieldFlag);
     a.stz(Z.shieldHold); a.stz(Z.shieldHoldHi); a.stz(Z.shieldCd);
     a.stz(Z.dialogueActive); a.stz(Z.deathFlag); a.stz(Z.frame); a.stz(Z.walkTimer);
+    a.stz(0x0D12); a.stz(0x0D17); a.stz(0x0D0C); a.stz(0x0D16); a.stz(0x0D0B);
     a.jsr('loadSection');
     a.rts();
   }
@@ -2482,8 +2483,7 @@
     a.ldx16(0);
     a.label('upLoop');
     a.ldaAbsX(0x0A00); a.beq('upNext');
-    a.cmp8(2); a.beq('upNext');
-    a.cmp8(3); a.beq('upNext');
+    a.cmp8(2); a.bcs('upNext');
     a.ldaAbsX(0x0A01); a.sta(0x40);
     a.ldaAbsX(0x0A02); a.sta(0x41);
     // move by vx/vy ($0A03/$0A04 signed)
@@ -2830,7 +2830,9 @@
     'sword_swing', 'sword_hit', 'sword_beam', 'shield_block',
     'hurt', 'enemy_hit', 'enemy_shot', 'enemy_die',
     'boss_hit', 'boss_die', 'talk', 'pickup', 'rupee', 'menu', 'locked', 'warp',
-    'mana_refill', 'fireball_cast', 'fireball_hit'
+    'mana_refill', 'fireball_cast', 'fireball_hit',
+    'bow_shoot', 'arrow_hit', 'boomerang_throw', 'boomerang_hit',
+    'chop', 'rock_break', 'bomb_boom'
   ];
   const sfxCmdFor = (id) => 0x80 + Math.max(0, SFX_SLOTS.indexOf(id));
   const NOISE_CLOCKS = [
@@ -3451,6 +3453,20 @@
       g.fillStyle = '#ffffff'; g.fillRect(3, 2, 2, 12); g.fillRect(2, 4, 4, 8);
       g.fillStyle = '#ffe27a'; g.fillRect(2, 0, 4, 2);
     }));
+    const arrowHKind = ensureKind('arrow_h', 8, 8, 1, () => customCanvasFrame(8, 8, (g) => {
+      g.fillStyle = '#3b2a1a'; g.fillRect(0, 3, 5, 2);
+      g.fillStyle = '#d9b26f'; g.fillRect(1, 3, 4, 1);
+      g.fillStyle = '#e8edf5'; g.fillRect(5, 1, 3, 6); g.fillRect(6, 2, 2, 4);
+      g.fillStyle = '#ffd0d8'; g.fillRect(5, 3, 2, 2);
+      g.fillStyle = '#ff6d6d'; g.fillRect(0, 2, 1, 4);
+    }));
+    const arrowVKind = ensureKind('arrow_v', 8, 8, 1, () => customCanvasFrame(8, 8, (g) => {
+      g.fillStyle = '#3b2a1a'; g.fillRect(3, 0, 2, 5);
+      g.fillStyle = '#d9b26f'; g.fillRect(3, 1, 1, 4);
+      g.fillStyle = '#e8edf5'; g.fillRect(1, 5, 6, 3); g.fillRect(2, 6, 4, 2);
+      g.fillStyle = '#ffd0d8'; g.fillRect(3, 5, 2, 2);
+      g.fillStyle = '#ff6d6d'; g.fillRect(2, 0, 4, 1);
+    }));
     const heartFullKind = ensureKind('heart_full', 8, 8, 1, () => customCanvasFrame(8, 8, (g) => drawHeartFrame(g, true)));
     const heartEmptyKind = ensureKind('heart_empty', 8, 8, 1, () => customCanvasFrame(8, 8, (g) => drawHeartFrame(g, false)));
     const paintMask = (g, rows, color, ox, oy) => {
@@ -3505,7 +3521,20 @@
         }
       }
     }));
-    const slotFrameKind = ensureKind('slot_frame', 16, 16, 1, () => customCanvasFrame(16, 16, (g) => {
+    const slotFrameKind = ensureKind('slot_frame', 16, 16, 2, (f) => customCanvasFrame(16, 16, (g) => {
+      if (f) {
+        // highlighted selected slot: bright cyan double frame with white corners
+        g.fillStyle = '#0d1b2a';
+        g.fillRect(1, 0, 14, 1); g.fillRect(1, 15, 14, 1);
+        g.fillRect(0, 1, 1, 14); g.fillRect(15, 1, 1, 14);
+        g.fillStyle = '#7ff3ff';
+        g.fillRect(1, 1, 14, 1); g.fillRect(1, 14, 14, 1);
+        g.fillRect(1, 1, 1, 14); g.fillRect(14, 1, 1, 14);
+        g.fillStyle = '#ffffff';
+        g.fillRect(1, 1, 2, 2); g.fillRect(13, 1, 2, 2);
+        g.fillRect(1, 13, 2, 2); g.fillRect(13, 13, 2, 2);
+        return;
+      }
       g.fillStyle = '#ffcf4a';
       g.fillRect(1, 0, 14, 1); g.fillRect(1, 15, 14, 1);
       g.fillRect(0, 1, 1, 14); g.fillRect(15, 1, 1, 14);
@@ -3524,6 +3553,10 @@
     }));
     const itemKindIds = ['wateringcan', 'bow', 'boomerang', 'axe', 'pickaxe', 'bomb'].map((sk) =>
       ensureKind('static:' + sk, 16, 16, 1, () => getFrameImageData(sk, 0)));
+    const hasSapling = ordered.some((k) => (sections[k].entities || []).some((e) => e && e.type === 'sapling'));
+    const appletreeKind = hasSapling
+      ? ensureKind('static:appletree', 16, 16, 1, () => getFrameImageData('appletree', 0))
+      : 0;
 
     const allFrames = [];
     kindList.forEach((kind) => {
@@ -3622,7 +3655,10 @@
         const id = sec.tiles[i] || 'grass';
         let def = null;
         try { def = SGB.Tiles.getDef(id, project); } catch (err) { def = null; }
-        coll[i] = def && (def.solid || def.liquid) ? 1 : 0;
+        coll[i] = (def && (def.solid || def.liquid) ? 1 : 0)
+          | (def && def.liquid ? 2 : 0)
+          | ((id === 'tree' || id === 'pine') ? 4 : 0)
+          | (id === 'rock' ? 8 : 0);
       }
       const cb = alloc.alloc(192, 4);
       cb.place(coll);
@@ -3699,6 +3735,8 @@
         rec[3] = Math.max(0, Math.min(11, e.y | 0)) * 16;
         rec[4] = 0;
         rec[5] = (e.type === 'heartpiece' ? 1 : 0) | (e.type === 'rupee' ? 2 : 0);
+        if (e.type === 'spring') rec[6] = 1;
+        else if (e.type === 'sapling') rec[6] = 2;
         let pcode = 0;
         if (ITEM_PICKUP_CODE[e.type]) pcode = ITEM_PICKUP_CODE[e.type];
         else if (EFFECT_PICKUP_CODE[e.type]) pcode = EFFECT_PICKUP_CODE[e.type];
@@ -3746,7 +3784,8 @@
       bgTileBank: 1, bgTileLen: atlas.tiles.length * 32,
       spriteTileBank: 2, spriteTileLen: spriteAtlas.tiles.length * 32,
       heroKind, shieldKind, slashKind, shotKind, beamHKind, beamVKind, heartFullKind, heartEmptyKind,
-      fireballKind, hudFlameKind, manaPipKind, hudRupeeKind, hudDigitKind, slotFrameKind, talkIconKind
+      fireballKind, hudFlameKind, manaPipKind, hudRupeeKind, hudDigitKind, slotFrameKind, talkIconKind,
+      arrowHKind, arrowVKind, itemKindIds, appletreeKind
     };
     const built = buildPlayableCodeFinal(assets);
     if (built.size > 0x4000) throw new Error('ROM game code grew too large (' + built.size + ' bytes)');
@@ -3774,6 +3813,14 @@
     rom[0x4722] = startRow;
     itemKindIds.forEach((id, i) => { rom[0x4730 + i] = id & 255; });
     rom.set(makeTextRow('', ui.fontMap, ui.uiDark), 0x4740);
+    // grass tile patch (2×2 BG tiles) for chopping trees and breaking boulders
+    const grassEntries = world.entryMap.get('grass') || [0, 0, 0, 0];
+    const grassPatch = new Uint8Array(8);
+    for (let i = 0; i < 4; i++) {
+      grassPatch[i * 2] = grassEntries[i] & 255;
+      grassPatch[i * 2 + 1] = (grassEntries[i] >> 8) & 255;
+    }
+    rom.set(grassPatch, 0x4780);
     rom.set(new Uint8Array(frameData), 0x5000);
     rom.set(kindDescBytes, 0x6000);
     // bank 1 BG tiles
@@ -3901,7 +3948,7 @@
     a.lda8(0x00); a.staAbsX(0x0400); a.inx(); a.cpx16(0x0020); a.bne('bootHiClear');
     a.ldx16(0x0000);
     a.label('bootStateClear');
-    a.lda8(0x00); a.staAbsX(0x0D00); a.inx(); a.cpx16(0x000A); a.bne('bootStateClear');
+    a.lda8(0x00); a.staAbsX(0x0D00); a.inx(); a.cpx16(0x0020); a.bne('bootStateClear');
     a.lda8(0x00);
     [Z.dir, Z.frame, Z.walkTimer, Z.pad, Z.padExtra, Z.prevSword, Z.attackTimer, Z.attackCooldown,
       Z.attackDir, Z.shieldFlag, Z.invuln, Z.frameCounter, Z.sectionHi, Z.dialogueActive,
@@ -3934,6 +3981,9 @@
     const fireballKind = assets.fireballKind, hudFlameKind = assets.hudFlameKind, manaPipKind = assets.manaPipKind;
     const hudRupeeKind = assets.hudRupeeKind, hudDigitKind = assets.hudDigitKind, slotFrameKind = assets.slotFrameKind;
     const talkIconKind = assets.talkIconKind;
+    const arrowHKind = assets.arrowHKind, arrowVKind = assets.arrowVKind;
+    const boomerangKind = (assets.itemKindIds || [])[2];
+    const bombKind = (assets.itemKindIds || [])[5];
 
     a.label('mainLoop');
     a.jsr('readPad');
@@ -3947,7 +3997,6 @@
     a.ldaAbs(Z.pad); a.and8(0xC0); a.sta(0x30);
     a.ldaAbs(Z.prevSword); a.eor8(0xFF); a.andAbs(0x30); a.sta(0x31);
     a.ldaAbs(0x30); a.sta(Z.prevSword);
-    a.ldaAbs(Z.padExtra); a.and8(0x0F); a.sta(0x32);
     a.ldaAbs(Z.dialogueActive); a.bne('mainDialogue');
     a.ldaAbs(0x31); a.beq('noAction');
     a.jsr('tryTalkOrAttack');
@@ -3956,6 +4005,21 @@
     a.ldaAbs(0x35); a.beq('noCast');
     a.jsr('tryCastFireball');
     a.label('noCast');
+    // padExtra edges: X uses the highlighted item, L / R cycle the inventory belt
+    a.ldaAbs(Z.padExtra); a.and8(0x07); a.sta(0x33);
+    a.ldaAbs(0x0D0B); a.eor8(0xFF); a.andAbs(0x33); a.sta(0x34);
+    a.ldaAbs(0x33); a.sta(0x0D0B);
+    a.ldaAbs(0x34); a.and8(0x01); a.beq('noInvNext');
+    a.jsr('cycleInvNext');
+    a.label('noInvNext');
+    a.ldaAbs(0x34); a.and8(0x02); a.beq('noInvPrev');
+    a.jsr('cycleInvPrev');
+    a.label('noInvPrev');
+    a.ldaAbs(0x34); a.and8(0x04); a.beq('noInvUse');
+    a.jsr('tryUseItem');
+    a.label('noInvUse');
+    // shield button: A only (X is the item action)
+    a.ldaAbs(Z.padExtra); a.and8(0x08); a.sta(0x32);
     a.stz(Z.shieldFlag);
     a.ldaAbs(Z.shieldCd); a.beq('shieldCdZero'); a.decAbs(Z.shieldCd);
     a.label('shieldCdZero');
@@ -3983,6 +4047,16 @@
     a.label('shZero');
     a.ldaAbs(0x0D09); a.beq('castCdZero'); a.decAbs(0x0D09);
     a.label('castCdZero');
+    a.ldaAbs(0x0D0C); a.beq('bowCdZero'); a.decAbs(0x0D0C);
+    a.label('bowCdZero');
+    a.ldaAbs(0x0D16); a.beq('bombCdZero'); a.decAbs(0x0D16);
+    a.label('bombCdZero');
+    a.ldaAbs(0x0D17); a.beq('blastZero'); a.decAbs(0x0D17);
+    a.label('blastZero');
+    a.ldaAbs(0x0D12); a.beq('bombTickDone');
+    a.decAbs(0x0D15); a.bne('bombTickDone');
+    a.jsr('explodeBomb');
+    a.label('bombTickDone');
     a.jsr('updateHero');
     a.jsr('updateEntities');
     a.jsr('updateProjectiles');
@@ -4034,6 +4108,7 @@
     a.cmp8(0x03); a.beq('pdRestore');
     a.cmp8(0x04); a.beq('pdPrompt');
     a.cmp8(0x05); a.beq('pdControls');
+    a.cmp8(0x06); a.beq('pdCell');
     a.label('pdDone');
     a.stz(Z.dmaMode); a.rts();
     a.label('pdPrompt');
@@ -4050,6 +4125,20 @@
     a.lda8(0x01); a.sta(0x4300); a.lda8(0x18); a.sta(0x4301);
     a.lda8(0x40); a.sta(0x4302); a.lda8(0xC7); a.sta(0x4303); a.lda8(0x00); a.sta(0x4304);
     a.lda8(0x40); a.sta(0x4305); a.lda8(0x00); a.sta(0x4306);
+    a.lda8(0x01); a.sta(0x420B);
+    a.stz(Z.dmaMode); a.rts();
+    a.label('pdCell');
+    // redraw one 16×16 map cell with the grass tile patch (two 4-byte row DMAs)
+    a.lda8(0x80); a.sta(0x2115);
+    a.ldaAbs(0x0D10); a.sta(0x2116);
+    a.ldaAbs(0x0D11); a.sta(0x2117);
+    a.lda8(0x01); a.sta(0x4300); a.lda8(0x18); a.sta(0x4301);
+    a.lda8(0x80); a.sta(0x4302); a.lda8(0xC7); a.sta(0x4303); a.lda8(0x00); a.sta(0x4304);
+    a.lda8(0x04); a.sta(0x4305); a.lda8(0x00); a.sta(0x4306);
+    a.lda8(0x01); a.sta(0x420B);
+    a.ldaAbs(0x0D10); a.clc(); a.adc8(0x20); a.sta(0x2116);
+    a.ldaAbs(0x0D11); a.adc8(0x00); a.sta(0x2117);
+    a.lda8(0x84); a.sta(0x4302);
     a.lda8(0x01); a.sta(0x420B);
     a.stz(Z.dmaMode); a.rts();
     a.label('pdFull');
@@ -4228,7 +4317,11 @@
     a.clc(); a.adcAbs(0x31); a.clc(); a.adc8(4); a.sta(0x40);
     a.lda8(0x0F); a.sta(0x41);
     a.lda8(slotFrameKind); a.sta(0x42);
-    a.stz(0x43); a.stz(0x44);
+    a.ldaAbs(0x30); a.cmpAbs(0x0D0A); a.bne('boSlotFrameNorm');
+    a.lda8(1); a.bra('boSlotFrameSel');
+    a.label('boSlotFrameNorm'); a.lda8(0);
+    a.label('boSlotFrameSel'); a.sta(0x43);
+    a.stz(0x44);
     a.jsr('drawSprite');
     a.incAbs(0x30);
     a.ldaAbs(0x30); a.cmp8(4); a.bne('boSlotFrameLoop');
@@ -4244,6 +4337,17 @@
     a.lda8(0x0F); a.sta(0x41);
     a.ldaAbs(0x57); a.decA(); a.tay8(); a.ldaAbsY(0xC730); a.sta(0x42);
     a.stz(0x43); a.stz(0x44);
+    a.phx(); a.jsr('drawSprite'); a.plx();
+    // full watering can shows a blue water-drop pip on its slot
+    a.ldaAbs(0x57); a.cmp8(1); a.bne('boSlotItemNext');
+    a.ldaAbs(0x0D0D); a.beq('boSlotItemNext');
+    a.ldaAbs(0x30); a.asl(); a.sta(0x31);
+    a.ldaAbs(0x30); a.asl(); a.asl(); a.asl(); a.asl();
+    a.clc(); a.adcAbs(0x31); a.clc(); a.adc8(13); a.sta(0x40);
+    a.lda8(0x17); a.sta(0x41);
+    a.lda8(manaPipKind); a.sta(0x42);
+    a.lda8(1); a.sta(0x43);
+    a.stz(0x44);
     a.phx(); a.jsr('drawSprite'); a.plx();
     a.label('boSlotItemNext');
     a.inx(); a.cpx16(4); a.bne('boSlotItemLoop');
@@ -4313,12 +4417,40 @@
     for (let i = 0; i < 16; i++) a.inx();
     a.decAbs(0x30); a.bne('boEntLoop');
     a.label('boNoEnt');
+    // bomb placed at the hero's feet (blinks quickly while the fuse burns)
+    a.ldaAbs(0x0D12); a.beq('boNoBomb');
+    a.ldaAbs(0x0D15); a.cmp8(16); a.bcs('boBombDraw');
+    a.ldaAbs(Z.frameCounter); a.and8(0x02); a.beq('boNoBomb');
+    a.label('boBombDraw');
+    a.ldaAbs(0x0D13); a.sta(0x40);
+    a.ldaAbs(0x0D14); a.clc(); a.adc8(0x1F); a.sta(0x41);
+    a.lda8(bombKind); a.sta(0x42);
+    a.stz(0x43); a.stz(0x44);
+    a.jsr('drawSprite');
+    a.label('boNoBomb');
+    // bomb blast flash
+    a.ldaAbs(0x0D17); a.beq('boNoBlast');
+    a.ldaAbs(0x0D18); a.sta(0x40);
+    a.ldaAbs(0x0D19); a.clc(); a.adc8(0x1F); a.sta(0x41);
+    a.lda8(fireballKind); a.sta(0x42);
+    a.stz(0x43); a.stz(0x44);
+    a.jsr('drawSprite');
+    a.ldaAbs(0x40); a.clc(); a.adc8(8); a.sta(0x40);
+    a.jsr('drawSprite');
+    a.ldaAbs(0x40); a.sec(); a.sbc8(8); a.sta(0x40);
+    a.ldaAbs(0x41); a.clc(); a.adc8(8); a.sta(0x41);
+    a.jsr('drawSprite');
+    a.ldaAbs(0x40); a.clc(); a.adc8(8); a.sta(0x40);
+    a.jsr('drawSprite');
+    a.label('boNoBlast');
     // projectiles
     a.ldx16(0);
     a.label('boProjLoop');
     a.ldaAbsX(0x0A00); a.beq('boProjNext');
     a.cmp8(2); a.beq('boBeam');
     a.cmp8(3); a.beq('boFireball');
+    a.cmp8(4); a.beq('boArrow');
+    a.cmp8(5); a.beq('boBoomerang');
     a.ldaAbsX(0x0A01); a.sta(0x40);
     a.ldaAbsX(0x0A02); a.clc(); a.adc8(0x1F); a.sta(0x41);
     a.lda8(shotKind); a.sta(0x42);
@@ -4331,6 +4463,35 @@
     a.lda8(fireballKind); a.sta(0x42);
     a.ldaAbs(Z.frameCounter); a.lsr(); a.lsr(); a.and8(0x01); a.sta(0x43);
     a.stz(0x44);
+    a.phx(); a.jsr('drawSprite'); a.plx();
+    a.bra('boProjNext');
+    a.label('boArrow');
+    a.ldaAbsX(0x0A01); a.sta(0x40);
+    a.ldaAbsX(0x0A02); a.clc(); a.adc8(0x1F); a.sta(0x41);
+    a.ldaAbsX(0x0A03); a.beq('boArrowVert');
+    a.lda8(arrowHKind); a.sta(0x42);
+    a.ldaAbsX(0x0A03); a.bmi('boArrowLeft');
+    a.lda8(0); a.bra('boArrowFlipSet');
+    a.label('boArrowLeft'); a.lda8(1);
+    a.label('boArrowFlipSet'); a.sta(0x44);
+    a.stz(0x43);
+    a.phx(); a.jsr('drawSprite'); a.plx();
+    a.bra('boProjNext');
+    a.label('boArrowVert');
+    a.lda8(arrowVKind); a.sta(0x42);
+    a.ldaAbsX(0x0A04); a.bmi('boArrowUp');
+    a.lda8(0); a.bra('boArrowVFlipSet');
+    a.label('boArrowUp'); a.lda8(2);
+    a.label('boArrowVFlipSet'); a.sta(0x44);
+    a.stz(0x43);
+    a.phx(); a.jsr('drawSprite'); a.plx();
+    a.bra('boProjNext');
+    a.label('boBoomerang');
+    a.ldaAbsX(0x0A01); a.sec(); a.sbc8(4); a.sta(0x40);
+    a.ldaAbsX(0x0A02); a.sec(); a.sbc8(4); a.clc(); a.adc8(0x1F); a.sta(0x41);
+    a.lda8(boomerangKind); a.sta(0x42);
+    a.stz(0x43);
+    a.ldaAbs(Z.frameCounter); a.lsr(); a.lsr(); a.and8(3); a.sta(0x44);
     a.phx(); a.jsr('drawSprite'); a.plx();
     a.bra('boProjNext');
     a.label('boBeam');
@@ -4715,6 +4876,7 @@
     a.stz(Z.attackTimer); a.stz(Z.attackCooldown); a.stz(Z.shieldFlag);
     a.stz(Z.shieldHold); a.stz(Z.shieldHoldHi); a.stz(Z.shieldCd);
     a.stz(Z.dialogueActive); a.stz(Z.deathFlag); a.stz(Z.frame); a.stz(Z.walkTimer);
+    a.stz(0x0D12); a.stz(0x0D17); a.stz(0x0D0C); a.stz(0x0D16); a.stz(0x0D0B);
     a.jsr('loadSection');
     a.rts();
   }
@@ -4985,8 +5147,7 @@
     a.ldx16(0);
     a.label('upLoop');
     a.ldaAbsX(0x0A00); a.beq('upNext');
-    a.cmp8(2); a.beq('upNext');
-    a.cmp8(3); a.beq('upNext');
+    a.cmp8(2); a.bcs('upNext');
     a.ldaAbsX(0x0A01); a.sta(0x40);
     a.ldaAbsX(0x0A02); a.sta(0x41);
     a.ldaAbs(0x40); a.clc(); a.adcAbsX(0x0A03); a.sta(0x40);
@@ -5171,8 +5332,8 @@
     a.label('updateBeams');
     a.ldx16(0);
     a.label('ubLoop');
-    a.ldaAbsX(0x0A00); a.cmp8(2); a.beq('ubActive');
-    a.cmp8(3); a.bne('ubNext');
+    a.ldaAbsX(0x0A00); a.cmp8(2); a.bcc('ubNext');
+    a.cmp8(6); a.bcs('ubNext');
     a.label('ubActive');
     a.sta(0x5A);
     a.ldaAbsX(0x0A03); a.beq('ubDirVert');
@@ -5190,7 +5351,31 @@
     a.ldaAbs(0x41); a.clc(); a.adcAbsX(0x0A04); a.sta(0x41);
     a.ldaAbs(0x40); a.staAbsX(0x0A01);
     a.ldaAbs(0x41); a.staAbsX(0x0A02);
+    a.ldaAbs(0x5A); a.cmp8(5); a.beq('ubBoomTimer');
     a.decAbsX(0x0A06); a.beq('ubKill');
+    a.bra('ubAfterTimer');
+    a.label('ubBoomTimer');
+    a.decAbsX(0x0A06); a.bne('ubBoomLive');
+    a.ldaAbsX(0x0A07); a.bne('ubKill');
+    a.lda8(1); a.staAbsX(0x0A07);
+    a.ldaAbsX(0x0A03); a.eor8(0xFF); a.incA(); a.staAbsX(0x0A03);
+    a.ldaAbsX(0x0A04); a.eor8(0xFF); a.incA(); a.staAbsX(0x0A04);
+    a.lda8(24); a.staAbsX(0x0A06);
+    a.label('ubBoomLive');
+    a.ldaAbsX(0x0A07); a.beq('ubAfterTimer');
+    a.ldaAbs(Z.heroX); a.clc(); a.adc8(8); a.sta(0x50);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(8); a.sta(0x51);
+    a.ldaAbs(0x40); a.cmpAbs(0x50); a.bcc('ubBmDxNeg');
+    a.sec(); a.sbcAbs(0x50); a.sta(0x52); a.bra('ubBmDxOk');
+    a.label('ubBmDxNeg'); a.ldaAbs(0x50); a.sec(); a.sbcAbs(0x40); a.sta(0x52);
+    a.label('ubBmDxOk'); a.ldaAbs(0x52); a.cmp8(12); a.bcs('ubAfterTimer');
+    a.ldaAbs(0x41); a.cmpAbs(0x51); a.bcc('ubBmDyNeg');
+    a.sec(); a.sbcAbs(0x51); a.sta(0x54); a.bra('ubBmDyOk');
+    a.label('ubBmDyNeg'); a.ldaAbs(0x51); a.sec(); a.sbcAbs(0x41); a.sta(0x54);
+    a.label('ubBmDyOk'); a.ldaAbs(0x54); a.cmp8(12); a.bcs('ubAfterTimer');
+    a.lda8(0); a.staAbsX(0x0A00);
+    a.bra('ubNext');
+    a.label('ubAfterTimer');
     a.ldaAbs(0x40); a.cmp8(4); a.bcc('ubKill');
     a.cmp8(0xFC); a.bcs('ubKill');
     a.ldaAbs(0x41); a.cmp8(4); a.bcc('ubKill');
@@ -5210,6 +5395,9 @@
     a.cmp8(3); a.bne('ubEntNext');
     a.label('ubEntCheck');
     a.ldaAbsX(0x0804); a.beq('ubEntNext');
+    a.ldaAbs(0x5A); a.cmp8(5); a.bne('ubNoStunSkip');
+    a.ldaAbsX(0x080E); a.bne('ubEntNext');
+    a.label('ubNoStunSkip');
     a.ldaAbsX(0x0800); a.cmp8(3); a.beq('ubBossOff');
     a.lda8(8); a.bra('ubOffSet');
     a.label('ubBossOff'); a.lda8(16);
@@ -5255,6 +5443,7 @@
     a.label('ubRemove');
     a.lda8(0); a.staAbsX(0x0800);
     a.label('ubHitDone');
+    a.ldaAbs(0x5A); a.cmp8(5); a.beq('ubEntNext');
     a.plx();
     a.lda8(0); a.staAbsX(0x0A00);
     a.bra('ubNext');
@@ -5264,8 +5453,14 @@
     a.plx();
     a.bra('ubNext');
     a.label('ubKill');
-    a.ldaAbs(0x5A); a.cmp8(3); a.bne('ubKillSilent');
+    a.ldaAbs(0x5A); a.cmp8(3); a.beq('ubKillFire');
+    a.cmp8(4); a.beq('ubKillArrow');
+    a.bra('ubKillSilent');
+    a.label('ubKillFire');
     a.lda8(sfxCmdFor('fireball_hit')); a.jsr('playSfx');
+    a.bra('ubKillSilent');
+    a.label('ubKillArrow');
+    a.lda8(sfxCmdFor('arrow_hit')); a.jsr('playSfx');
     a.label('ubKillSilent');
     a.lda8(0); a.staAbsX(0x0A00);
     a.label('ubNext');
@@ -5315,6 +5510,270 @@
     a.jsr('checkStepY'); a.bne('cmDone');
     a.ldaAbsX(0x0803); a.clc(); a.adcAbsX(0x080A); a.staAbsX(0x0803);
     a.label('cmDone'); a.rts();
+  }
+
+  /* ---------------------------------------- inventory belt & item actions (pad X / L / R) */
+  function emitItemsFinal(c) {
+    const a = c.a, Z = c.Z, assets = c.assets || {};
+    const appleKind = assets.appletreeKind || 0;
+
+    a.label('cycleInvNext');
+    a.ldaAbs(0x0D0A); a.incA(); a.and8(0x03); a.sta(0x0D0A);
+    a.lda8(sfxCmdFor('menu')); a.jsr('playSfx');
+    a.rts();
+
+    a.label('cycleInvPrev');
+    a.ldaAbs(0x0D0A); a.decA(); a.and8(0x03); a.sta(0x0D0A);
+    a.lda8(sfxCmdFor('menu')); a.jsr('playSfx');
+    a.rts();
+
+    a.label('tryUseItem');
+    a.ldaAbs(0x0D0A); a.tay8();
+    a.ldaAbsY(0x0D04);
+    a.beq('iuiEmpty');
+    a.cmp8(1); a.beq('iuiWater');
+    a.cmp8(2); a.beq('iuiBow');
+    a.cmp8(3); a.beq('iuiBoom');
+    a.cmp8(4); a.beq('iuiAxe');
+    a.cmp8(5); a.beq('iuiPick');
+    a.cmp8(6); a.beq('iuiBomb');
+    a.rts();
+    a.label('iuiEmpty');
+    a.lda8(sfxCmdFor('locked')); a.jsr('playSfx'); a.rts();
+    a.label('iuiWater'); a.jsr('useWateringCan'); a.rts();
+    a.label('iuiBow'); a.jsr('useBow'); a.rts();
+    a.label('iuiBoom'); a.jsr('useBoomerang'); a.rts();
+    a.label('iuiAxe'); a.jsr('useAxe'); a.rts();
+    a.label('iuiPick'); a.jsr('usePickaxe'); a.rts();
+    a.label('iuiBomb'); a.jsr('useBomb'); a.rts();
+
+    // spawnHeroShot: put a projectile in the first free slot in front of the hero.
+    // 0x30 = type (4 arrow, 5 boomerang), 0x31 = speed, 0x32 = life.
+    a.label('spawnHeroShot');
+    a.phx();
+    a.ldx16(0);
+    a.label('shsFind');
+    a.ldaAbsX(0x0A00); a.beq('shsFound');
+    for (let i = 0; i < 16; i++) a.inx();
+    a.cpx16(0x0080); a.bne('shsFind');
+    a.plx(); a.rts();
+    a.label('shsFound');
+    a.ldaAbs(0x30); a.staAbsX(0x0A00);
+    a.ldaAbs(0x32); a.staAbsX(0x0A06);
+    a.stzAbsX(0x0A07);
+    a.ldaAbs(Z.dir); a.staAbsX(0x0A05);
+    a.ldaAbs(Z.dir); a.beq('shsDown');
+    a.cmp8(1); a.beq('shsUp');
+    a.cmp8(2); a.beq('shsLeft');
+    a.ldaAbs(Z.heroX); a.clc(); a.adc8(12); a.staAbsX(0x0A01);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(6); a.staAbsX(0x0A02);
+    a.ldaAbs(0x31); a.staAbsX(0x0A03);
+    a.lda8(0); a.staAbsX(0x0A04);
+    a.bra('shsDone');
+    a.label('shsLeft');
+    a.ldaAbs(Z.heroX); a.clc(); a.adc8(4); a.staAbsX(0x0A01);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(6); a.staAbsX(0x0A02);
+    a.lda8(0); a.sec(); a.sbcAbs(0x31); a.staAbsX(0x0A03);
+    a.lda8(0); a.staAbsX(0x0A04);
+    a.bra('shsDone');
+    a.label('shsDown');
+    a.ldaAbs(Z.heroX); a.clc(); a.adc8(6); a.staAbsX(0x0A01);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(12); a.staAbsX(0x0A02);
+    a.lda8(0); a.staAbsX(0x0A03);
+    a.ldaAbs(0x31); a.staAbsX(0x0A04);
+    a.bra('shsDone');
+    a.label('shsUp');
+    a.ldaAbs(Z.heroX); a.clc(); a.adc8(6); a.staAbsX(0x0A01);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(2); a.staAbsX(0x0A02);
+    a.lda8(0); a.staAbsX(0x0A03);
+    a.lda8(0); a.sec(); a.sbcAbs(0x31); a.staAbsX(0x0A04);
+    a.label('shsDone');
+    a.plx(); a.rts();
+
+    a.label('useBow');
+    a.ldaAbs(0x0D0C); a.bne('useBowDone');
+    a.lda8(4); a.sta(0x30);
+    a.lda8(4); a.sta(0x31);
+    a.lda8(42); a.sta(0x32);
+    a.jsr('spawnHeroShot');
+    a.lda8(20); a.sta(0x0D0C);
+    a.lda8(sfxCmdFor('bow_shoot')); a.jsr('playSfx');
+    a.label('useBowDone'); a.rts();
+
+    a.label('useBoomerang');
+    a.phx();
+    a.ldx16(0);
+    a.label('bmScan');
+    a.ldaAbsX(0x0A00); a.cmp8(5); a.beq('bmBusy');
+    for (let i = 0; i < 16; i++) a.inx();
+    a.cpx16(0x0080); a.bne('bmScan');
+    a.plx();
+    a.lda8(5); a.sta(0x30);
+    a.lda8(3); a.sta(0x31);
+    a.lda8(18); a.sta(0x32);
+    a.jsr('spawnHeroShot');
+    a.lda8(sfxCmdFor('boomerang_throw')); a.jsr('playSfx');
+    a.rts();
+    a.label('bmBusy'); a.plx(); a.rts();
+
+    a.label('useBomb');
+    a.ldaAbs(0x0D12); a.bne('bombUseDone');
+    a.ldaAbs(0x0D16); a.bne('bombUseDone');
+    a.lda8(1); a.sta(0x0D12);
+    a.ldaAbs(Z.heroX); a.sta(0x0D13);
+    a.ldaAbs(Z.heroY); a.sta(0x0D14);
+    a.lda8(45); a.sta(0x0D15);
+    a.lda8(90); a.sta(0x0D16);
+    a.label('bombUseDone'); a.rts();
+
+    a.label('explodeBomb');
+    a.stz(0x0D12);
+    a.lda8(sfxCmdFor('bomb_boom')); a.jsr('playSfx');
+    a.lda8(8); a.sta(0x0D17);
+    a.ldaAbs(0x0D13); a.sta(0x0D18);
+    a.ldaAbs(0x0D14); a.sta(0x0D19);
+    a.phx();
+    a.ldaAbs(Z.entityCount); a.beq('exbDone');
+    a.sta(0x30);
+    a.ldx16(0);
+    a.label('exbLoop');
+    a.ldaAbsX(0x0800); a.cmp8(2); a.beq('exbTarget');
+    a.cmp8(3); a.bne('exbNext');
+    a.label('exbTarget');
+    a.ldaAbsX(0x0804); a.beq('exbNext');
+    a.ldaAbsX(0x0800); a.cmp8(3); a.beq('exbBoss');
+    a.ldaAbsX(0x0802); a.clc(); a.adc8(8); a.sta(0x5B);
+    a.ldaAbsX(0x0803); a.clc(); a.adc8(8); a.sta(0x5C);
+    a.bra('exbCenter');
+    a.label('exbBoss');
+    a.ldaAbsX(0x0802); a.clc(); a.adc8(16); a.sta(0x5B);
+    a.ldaAbsX(0x0803); a.clc(); a.adc8(16); a.sta(0x5C);
+    a.label('exbCenter');
+    a.ldaAbs(0x0D13); a.clc(); a.adc8(8); a.sta(0x50);
+    a.ldaAbs(0x0D14); a.clc(); a.adc8(8); a.sta(0x51);
+    a.ldaAbs(0x5B); a.cmpAbs(0x50); a.bcc('exbDxNeg');
+    a.sec(); a.sbcAbs(0x50); a.sta(0x52); a.bra('exbDxOk');
+    a.label('exbDxNeg');
+    a.ldaAbs(0x50); a.sec(); a.sbcAbs(0x5B); a.sta(0x52);
+    a.label('exbDxOk');
+    a.ldaAbs(0x52); a.cmp8(28); a.bcs('exbNext');
+    a.ldaAbs(0x5C); a.cmpAbs(0x51); a.bcc('exbDyNeg');
+    a.sec(); a.sbcAbs(0x51); a.sta(0x54); a.bra('exbDyOk');
+    a.label('exbDyNeg');
+    a.ldaAbs(0x51); a.sec(); a.sbcAbs(0x5C); a.sta(0x54);
+    a.label('exbDyOk');
+    a.ldaAbs(0x54); a.cmp8(28); a.bcs('exbNext');
+    a.lda8(0); a.staAbsX(0x080C);
+    a.lda8(8); a.staAbsX(0x080E);
+    a.ldaAbsX(0x0804); a.cmp8(2); a.bcc('exbZero');
+    a.sec(); a.sbc8(2); a.staAbsX(0x0804); a.bra('exbCheck');
+    a.label('exbZero');
+    a.lda8(0); a.staAbsX(0x0804);
+    a.label('exbCheck');
+    a.ldaAbsX(0x0804); a.beq('exbKilled');
+    a.ldaAbsX(0x0800); a.cmp8(3); a.beq('exbHitBoss');
+    a.lda8(sfxCmdFor('enemy_hit')); a.jsr('playSfx'); a.bra('exbNext');
+    a.label('exbHitBoss');
+    a.lda8(sfxCmdFor('boss_hit')); a.jsr('playSfx'); a.bra('exbNext');
+    a.label('exbKilled');
+    a.ldaAbsX(0x0800); a.cmp8(3); a.beq('exbKillBoss');
+    a.lda8(sfxCmdFor('enemy_die')); a.jsr('playSfx'); a.bra('exbRemove');
+    a.label('exbKillBoss');
+    a.lda8(sfxCmdFor('boss_die')); a.jsr('playSfx');
+    a.label('exbRemove');
+    a.lda8(0); a.staAbsX(0x0800);
+    a.label('exbNext');
+    for (let i = 0; i < 16; i++) a.inx();
+    a.decAbs(0x30); a.bne('exbLoop');
+    a.label('exbDone');
+    a.plx(); a.rts();
+
+    a.label('useAxe');
+    a.lda8(0x04); a.sta(0x30);
+    a.lda8(sfxCmdFor('chop')); a.sta(0x31);
+    a.bra('useTool');
+    a.label('usePickaxe');
+    a.lda8(0x08); a.sta(0x30);
+    a.lda8(sfxCmdFor('rock_break')); a.sta(0x31);
+    a.label('useTool');
+    a.ldaAbs(Z.heroX); a.clc(); a.adc8(8); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x50);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(8); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x51);
+    a.ldaAbs(Z.dir); a.beq('toolDown');
+    a.cmp8(1); a.beq('toolUp');
+    a.cmp8(2); a.beq('toolLeft');
+    a.incAbs(0x50); a.bra('toolBounds');
+    a.label('toolLeft'); a.decAbs(0x50); a.bra('toolBounds');
+    a.label('toolUp'); a.decAbs(0x51); a.bra('toolBounds');
+    a.label('toolDown'); a.incAbs(0x51);
+    a.label('toolBounds');
+    a.ldaAbs(0x50); a.cmp8(16); a.bcs('toolFail');
+    a.ldaAbs(0x51); a.cmp8(12); a.bcs('toolFail');
+    a.ldaAbs(0x51); a.asl(); a.asl(); a.asl(); a.asl(); a.clc(); a.adcAbs(0x50); a.sta(0x53); a.tay8();
+    a.ldaAbsY(0x0500); a.andAbs(0x30); a.beq('toolFail');
+    a.lda8(0); a.staAbsY(0x0500);
+    a.stz(0x0D11);
+    a.ldaAbs(0x51); a.sta(0x0D10);
+    a.lda8(6); a.sta(0x54);
+    a.label('toolShift');
+    a.aslAbs(0x0D10); a.rolAbs(0x0D11); a.decAbs(0x54); a.bne('toolShift');
+    a.ldaAbs(0x50); a.asl(); a.clc(); a.adcAbs(0x0D10); a.sta(0x0D10);
+    a.ldaAbs(0x0D11); a.adc8(0); a.sta(0x0D11);
+    a.ldaAbs(0x0D10); a.clc(); a.adc8(0x80); a.sta(0x0D10);
+    a.ldaAbs(0x0D11); a.adc8(0x7C); a.sta(0x0D11);
+    a.lda8(6); a.sta(Z.dmaMode);
+    a.ldaAbs(0x31); a.jsr('playSfx');
+    a.rts();
+    a.label('toolFail');
+    a.lda8(sfxCmdFor('locked')); a.jsr('playSfx');
+    a.rts();
+
+    a.label('findNearSpecial');
+    a.stz(0x55); a.stz(0x56);
+    a.ldaAbs(Z.entityCount); a.beq('fnsDone');
+    a.sta(0x57);
+    a.phx();
+    a.ldx16(0);
+    a.label('fnsLoop');
+    a.ldaAbsX(0x0800); a.cmp8(5); a.bne('fnsNext');
+    a.ldaAbsX(0x0806); a.cmpAbs(0x30); a.bne('fnsNext');
+    a.ldaAbsX(0x0802); a.cmpAbs(Z.heroX); a.bcc('fnsDxNeg');
+    a.sec(); a.sbcAbs(Z.heroX); a.sta(0x50); a.bra('fnsDxOk');
+    a.label('fnsDxNeg'); a.ldaAbs(Z.heroX); a.sec(); a.sbcAbsX(0x0802); a.sta(0x50);
+    a.label('fnsDxOk'); a.ldaAbs(0x50); a.cmp8(24); a.bcs('fnsNext');
+    a.ldaAbsX(0x0803); a.cmpAbs(Z.heroY); a.bcc('fnsDyNeg');
+    a.sec(); a.sbcAbs(Z.heroY); a.sta(0x52); a.bra('fnsDyOk');
+    a.label('fnsDyNeg'); a.ldaAbs(Z.heroY); a.sec(); a.sbcAbsX(0x0803); a.sta(0x52);
+    a.label('fnsDyOk'); a.ldaAbs(0x52); a.cmp8(24); a.bcs('fnsNext');
+    a.txa(); a.sta(0x56);
+    a.lda8(1); a.sta(0x55);
+    a.plx(); a.rts();
+    a.label('fnsNext');
+    for (let i = 0; i < 16; i++) a.inx();
+    a.decAbs(0x57); a.bne('fnsLoop');
+    a.plx();
+    a.label('fnsDone'); a.rts();
+
+    a.label('useWateringCan');
+    a.ldaAbs(0x0D0D); a.bne('wcFull');
+    a.lda8(1); a.sta(0x30);
+    a.jsr('findNearSpecial');
+    a.ldaAbs(0x55); a.beq('wcLocked');
+    a.lda8(1); a.sta(0x0D0D);
+    a.lda8(sfxCmdFor('mana_refill')); a.jsr('playSfx');
+    a.rts();
+    a.label('wcFull');
+    a.lda8(2); a.sta(0x30);
+    a.jsr('findNearSpecial');
+    a.ldaAbs(0x55); a.beq('wcLocked');
+    a.ldaAbs(0x56); a.tax8();
+    a.lda8(appleKind); a.staAbsX(0x0801);
+    a.lda8(3); a.staAbsX(0x0806);
+    a.stz(0x0D0D);
+    a.lda8(sfxCmdFor('pickup')); a.jsr('playSfx');
+    a.rts();
+    a.label('wcLocked');
+    a.lda8(sfxCmdFor('locked')); a.jsr('playSfx');
+    a.rts();
   }
 
   function emitPromptFinal(c) {
@@ -5477,6 +5936,7 @@
     emitDialogueFinal(c);
     emitEntitiesFinal(c);
     emitBeamsFinal(c);
+    emitItemsFinal(c);
     emitPromptFinal(c);
     emitAudioFinal(c);
     const a = c.a;

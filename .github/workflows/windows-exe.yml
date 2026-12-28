@@ -167,10 +167,13 @@ jobs:
       - name: Publish the GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.4.12
-          name: SNES Game Builder v1.4.12
+          tag_name: v1.4.13
+          name: SNES Game Builder v1.4.13
           body: |
             SNES Game Builder — a Zelda-style adventure game maker with a block editor, custom block studio, 16×16 4-frame pixel sprites, clue-giving NPCs, sword/shooter/cave-bat/armored-knight enemies, multi-hit bosses, SFX studio, multi-tune composer, full adventure Play Test and .sfc ROM export.
+
+            **New in v1.4.13:**
+            - **Full joypad control in exported ROMs** — the SNES joypad now drives every action: D-pad moves, B/Y swings the sword and talks, A holds the shield, Select/Start casts a fireball, L/R cycles the inventory belt with the selected slot highlighted in cyan, and X uses the highlighted inventory item. The bow fires arrows, the boomerang flies out and returns, the axe chops tree and pine tiles to grass, the pickaxe breaks boulders, bombs blast nearby enemies and bosses, and the watering can fills at springs and grows apple saplings. Exported ROMs also play the new bow, arrow, boomerang, chop, rock-break and bomb sound effects.
 
             **New in v1.4.12:**
             - **Sloppier enemy pursuit** — enemies no longer track the hero with pinpoint accuracy. In Play Test they notice the hero only within their aggro range (wandering slowly outside it), commit to a rough, slightly off-course heading that is only refreshed now and then, and slide around obstacles on a random side; bats dive off-course and shooters aim with scatter at the start of their wind-up. In exported ROMs, chasers pick a heading toward the hero and hold it for a short burst (with occasional hesitation) instead of re-aiming every frame, so the game is easier and dodgeable.
