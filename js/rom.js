@@ -2860,15 +2860,6 @@
     const tm = new Uint16Array(1024);
     tm.fill(uiDark);
     for (let c = 0; c < 32; c++) { tm[c] = uiTop; tm[3 * 32 + c] = uiBottom; }
-    const putRow = (row, col, str, max) => {
-      const s = cleanUpper(str, max);
-      for (let i = 0; i < max && i < s.length; i++) {
-        const code = s.charCodeAt(i);
-        tm[row * 32 + col + i] = (code >= 32 && code < 127 && fontMap[code]) ? fontMap[code] : uiDark;
-      }
-    };
-    const areaText = cleanUpper(sec && sec.name ? sec.name : 'UNKNOWN', 15);
-    putRow(1, 32 - areaText.length, areaText, areaText.length);
     for (let r = 0; r < 12; r++) {
       for (let c = 0; c < 16; c++) {
         const id = (sec && Array.isArray(sec.tiles) ? sec.tiles[r * 16 + c] : null) || 'grass';
@@ -3643,6 +3634,9 @@
     const appletreeKind = hasSapling
       ? ensureKind('static:appletree', 16, 16, 1, () => getFrameImageData('appletree', 0))
       : 0;
+    const dropRupeeGreenKind = ensureKind('static:rupee:green', 16, 16, 1, () => getFrameImageData('rupee:green', 0));
+    const dropRupeeBlueKind = ensureKind('static:rupee:blue', 16, 16, 1, () => getFrameImageData('rupee:blue', 0));
+    const dropRupeeRedKind = ensureKind('static:rupee:red', 16, 16, 1, () => getFrameImageData('rupee:red', 0));
 
     const allFrames = [];
     kindList.forEach((kind) => {
@@ -3728,7 +3722,7 @@
         const nsec = sections[nk];
         let text = '';
         if (nsec && areaByKey.hasOwnProperty(nk) && areaByKey[nk] !== areaIdx) {
-          text = 'EXIT: ' + cleanUpper(nsec.name || 'AREA', 16);
+          text = 'EXIT ' + label;
         }
         exitBytes.set(makeTextRow(text, ui.fontMap, ui.uiDark, 10), dir * 64);
       });
@@ -3871,7 +3865,8 @@
       spriteTileBank: 2, spriteTileLen: spriteAtlas.tiles.length * 32,
       heroKind, shieldKind, slashKind, shotKind, beamHKind, beamVKind, heartFullKind, heartEmptyKind,
       fireballKind, hudFlameKind, manaPipKind, hudRupeeKind, hudDigitKind, slotFrameKind, talkIconKind,
-      arrowHKind, arrowVKind, itemKindIds, appletreeKind
+      arrowHKind, arrowVKind, itemKindIds, appletreeKind,
+      dropRupeeGreenKind, dropRupeeBlueKind, dropRupeeRedKind
     };
     const built = buildPlayableCodeFinal(assets);
     if (built.size > 0x4000) throw new Error('ROM game code grew too large (' + built.size + ' bytes)');
@@ -4038,6 +4033,7 @@
     a.ldx16(0x0000);
     a.label('bootTakenClear');
     a.lda8(0x00); a.staAbsX(0x0E00); a.inx(); a.cpx16(0x0080); a.bne('bootTakenClear');
+    a.lda8(0x5A); a.sta(0x0D23);
     a.lda8(0x00);
     [Z.dir, Z.frame, Z.walkTimer, Z.pad, Z.padExtra, Z.prevSword, Z.attackTimer, Z.attackCooldown,
       Z.attackDir, Z.shieldFlag, Z.invuln, Z.frameCounter, Z.sectionHi, Z.dialogueActive,
@@ -4969,6 +4965,7 @@
     a.lda8(sfxCmdFor('boss_hit')); a.jsr('playSfx');
     a.bra('dshNext');
     a.label('dshKilled');
+    a.jsr('enemyDrop');
     a.ldaAbsX(0x0800); a.cmp8(0x03); a.beq('dshKillBoss');
     a.lda8(sfxCmdFor('enemy_die')); a.jsr('playSfx');
     a.bra('dshRemove');
@@ -5659,6 +5656,7 @@
     a.label('ubHitBoss');
     a.lda8(sfxCmdFor('boss_hit')); a.jsr('playSfx'); a.bra('ubHitDone');
     a.label('ubEntKilled');
+    a.jsr('enemyDrop');
     a.ldaAbsX(0x0800); a.cmp8(3); a.beq('ubKillBoss');
     a.lda8(sfxCmdFor('enemy_die')); a.jsr('playSfx'); a.bra('ubRemove');
     a.label('ubKillBoss');
@@ -5739,6 +5737,10 @@
   function emitItemsFinal(c) {
     const a = c.a, Z = c.Z, assets = c.assets || {};
     const appleKind = assets.appletreeKind || 0;
+    const heartDropKind = assets.heartFullKind || 0;
+    const rupeeGreenKind = assets.dropRupeeGreenKind || 0;
+    const rupeeBlueKind = assets.dropRupeeBlueKind || 0;
+    const rupeeRedKind = assets.dropRupeeRedKind || 0;
 
     a.label('cycleInvNext');
     a.ldaAbs(0x0D0A); a.incA(); a.and8(0x03); a.sta(0x0D0A);
@@ -5852,6 +5854,109 @@
     a.incAbs(Z.entityCount);
     a.label('sgDone');
     a.plx();
+    a.rts();
+
+    // edropRand: 8-bit LFSR for drop counts and kinds.
+    a.label('edropRand');
+    a.ldaAbs(0x0D23);
+    a.asl();
+    a.bcc('edropRandOk');
+    a.eor8(0x1D);
+    a.label('edropRandOk');
+    a.bne('edropRandStore');
+    a.lda8(0x5A);
+    a.label('edropRandStore');
+    a.sta(0x0D23);
+    a.rts();
+
+    // enemyDrop: X points at the defeated enemy or boss record (0x0800 + index * 16).
+    // Scatters rupees and, when the hero is hurt, sometimes a heart (like Play Test).
+    a.label('enemyDrop');
+    a.phx(); a.phy(); a.pha();
+    a.ldaAbsX(0x0802); a.sta(0x0D24);
+    a.ldaAbsX(0x0803); a.sta(0x0D25);
+    a.stz(0x0D2B);
+    a.ldaAbsX(0x0800); a.cmp8(0x03); a.bne('edropNormal');
+    a.lda8(0x01); a.sta(0x0D2B);
+    a.ldaAbs(0x0D24); a.clc(); a.adc8(0x08); a.sta(0x0D24);
+    a.ldaAbs(0x0D25); a.clc(); a.adc8(0x08); a.sta(0x0D25);
+    a.jsr('edropRand');
+    a.and8(0x03);
+    a.cmp8(0x03);
+    a.bcc('edropBossCnt');
+    a.lda8(0x00);
+    a.label('edropBossCnt');
+    a.clc(); a.adc8(0x03); a.sta(0x0D29);
+    a.bra('edropRupeeLoop');
+    a.label('edropNormal');
+    a.jsr('edropRand');
+    a.and8(0x01);
+    a.clc(); a.adc8(0x01); a.sta(0x0D29);
+    a.label('edropRupeeLoop');
+    a.ldaAbs(0x0D29); a.beq('edropRupeeDone');
+    a.jsr('edropPickRupee');
+    a.jsr('edropSpawn');
+    a.decAbs(0x0D29);
+    a.bra('edropRupeeLoop');
+    a.label('edropRupeeDone');
+    a.ldaAbs(0x0D2B); a.bne('edropEnd');
+    a.ldaAbs(Z.hp); a.cmpAbs(Z.maxHp); a.bcs('edropEnd');
+    a.jsr('edropRand');
+    a.cmp8(36); a.bcs('edropEnd');
+    a.lda8(heartDropKind); a.sta(0x0D26);
+    a.lda8(0x01); a.sta(0x0D27);
+    a.stz(0x0D28);
+    a.jsr('edropSpawn');
+    a.label('edropEnd');
+    a.pla(); a.ply(); a.plx();
+    a.rts();
+
+    a.label('edropPickRupee');
+    a.lda8(0x02); a.sta(0x0D27);
+    a.jsr('edropRand');
+    a.sta(0x0D2C);
+    a.ldaAbs(0x0D2B); a.bne('edropRupeeBoss');
+    a.ldaAbs(0x0D2C); a.cmp8(68); a.bcc('edropRupeeGreen');
+    a.cmp8(94); a.bcc('edropRupeeBlue');
+    a.bra('edropRupeeRed');
+    a.label('edropRupeeBoss');
+    a.ldaAbs(0x0D2C); a.cmp8(30); a.bcc('edropRupeeGreen');
+    a.cmp8(75); a.bcc('edropRupeeBlue');
+    a.bra('edropRupeeRed');
+    a.label('edropRupeeGreen');
+    a.lda8(rupeeGreenKind); a.sta(0x0D26);
+    a.lda8(0x01); a.sta(0x0D28);
+    a.rts();
+    a.label('edropRupeeBlue');
+    a.lda8(rupeeBlueKind); a.sta(0x0D26);
+    a.lda8(0x05); a.sta(0x0D28);
+    a.rts();
+    a.label('edropRupeeRed');
+    a.lda8(rupeeRedKind); a.sta(0x0D26);
+    a.lda8(0x20); a.sta(0x0D28);
+    a.rts();
+
+    // edropSpawn: append a pickup entity using 0x0D24 x, 0x0D25 y, 0x0D26 sprite kind,
+    // 0x0D27 flags (1 heart, 2 rupee) and 0x0D28 rupee BCD value.
+    a.label('edropSpawn');
+    a.phx(); a.phy(); a.pha();
+    a.ldaAbs(Z.entityCount); a.cmp8(32); a.bcs('edropSpawnDone');
+    a.sta(0x0D2D); a.stz(0x0D2E);
+    for (let i = 0; i < 4; i++) { a.aslAbs(0x0D2D); a.rolAbs(0x0D2E); }
+    a.ldxAbs(0x0D2D);
+    a.lda8(0x00);
+    for (let i = 0; i < 16; i++) { a.staAbsX(0x0800); a.inx(); }
+    a.ldxAbs(0x0D2D);
+    a.lda8(0x04); a.staAbsX(0x0800);
+    a.ldaAbs(0x0D26); a.staAbsX(0x0801);
+    a.ldaAbs(0x0D24); a.staAbsX(0x0802);
+    a.ldaAbs(0x0D25); a.staAbsX(0x0803);
+    a.ldaAbs(0x0D27); a.staAbsX(0x0805);
+    a.ldaAbs(0x0D28); a.staAbsX(0x0809);
+    a.lda8(0x00); a.staAbsX(0x080A); a.staAbsX(0x080B);
+    a.incAbs(Z.entityCount);
+    a.label('edropSpawnDone');
+    a.pla(); a.ply(); a.plx();
     a.rts();
 
     a.label('tryUseItem');
@@ -6019,6 +6124,7 @@
     a.label('exbHitBoss');
     a.lda8(sfxCmdFor('boss_hit')); a.jsr('playSfx'); a.bra('exbNext');
     a.label('exbKilled');
+    a.jsr('enemyDrop');
     a.ldaAbsX(0x0800); a.cmp8(3); a.beq('exbKillBoss');
     a.lda8(sfxCmdFor('enemy_die')); a.jsr('playSfx'); a.bra('exbRemove');
     a.label('exbKillBoss');

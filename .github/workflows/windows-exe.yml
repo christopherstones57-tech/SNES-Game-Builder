@@ -167,10 +167,14 @@ jobs:
       - name: Publish the GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.4.14
-          name: SNES Game Builder v1.4.14
+          tag_name: v1.4.15
+          name: SNES Game Builder v1.4.15
           body: |
             SNES Game Builder — a Zelda-style adventure game maker with a block editor, custom block studio, 16×16 4-frame pixel sprites, clue-giving NPCs, sword/shooter/cave-bat/armored-knight enemies, multi-hit bosses, SFX studio, multi-tune composer, full adventure Play Test and .sfc ROM export.
+
+            **New in v1.4.15:**
+            - **Enemy drops in exported ROMs** — defeated enemies now scatter rupees like Play Test, and a hurt hero has a chance to get a heart back from them; bosses burst into a shower of rupees. Drops work whether the enemy falls to the sword, sword beam, fireball, arrow, boomerang or a bomb.
+            - **Cleaner exported ROM HUD** — the room name/number is no longer drawn in the HUD of exported ROMs, and edge prompts now just say EXIT with the direction.
 
             **New in v1.4.14:**
             - **Inventory picks, stacks and full-belt swaps** — picked-up inventory items are removed from the map and stay collected when re-entering areas in exported ROMs. The four-slot belt holds one of each item, and apples stack into a single slot with the amount owned shown on the slot in Play Test and the ROM. Collecting a fifth item while the belt is full drops only the first-collected item at that spot — the new item replaces it in the belt and the dropped item replaces the pickup on the ground.
