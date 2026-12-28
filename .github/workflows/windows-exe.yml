@@ -167,10 +167,14 @@ jobs:
       - name: Publish the GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.4.16
-          name: SNES Game Builder v1.4.16
+          tag_name: v1.4.17
+          name: SNES Game Builder v1.4.17
           body: |
             SNES Game Builder — a Zelda-style adventure game maker with a block editor, custom block studio, 16×16 4-frame pixel sprites, clue-giving NPCs, sword/shooter/cave-bat/armored-knight enemies, multi-hit bosses, SFX studio, multi-tune composer, full adventure Play Test and .sfc ROM export.
+
+            **New in v1.4.17:**
+            - **Solid, pushable Stone Blocks in exported ROMs** — Stone Blocks now block the hero instead of being walk-through sprites, and walking into one pushes it a tile at a time when the space beyond is clear. Pushed positions are remembered for the rest of the run, including when revisiting an area.
+            - **Solid Treasure Chests in exported ROMs** — Treasure Chests now block movement so the hero can no longer walk straight through them.
 
             **New in v1.4.16:**
             - **Walkable bogs and swamp hazards** — Poison Bog and Murk Swamp now let the hero wade onto them in Play Test, and standing in Poison Bog costs a heart with the hurt knockback and sound. Custom liquid blocks are no longer forced solid, so Liquid + Hazard blocks work as walkable hazards too, and the editor labels them clearly.
