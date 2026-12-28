@@ -479,11 +479,68 @@
     return { palettes: paletteBytes, paletteIdx, colorIdx, W, H, backdrop: { r: br, g: bg, b: bb } };
   }
 
-  function quantizeSpriteFrames(frameList) {
+  function packTile8bpp(pixels) {
+    const b = new Uint8Array(64);
+    for (let y = 0; y < 8; y++) {
+      let p0 = 0, p1 = 0, p2 = 0, p3 = 0, p4 = 0, p5 = 0, p6 = 0, p7 = 0;
+      for (let x = 0; x < 8; x++) {
+        const c = pixels[y * 8 + x] | 0;
+        const bit = 1 << (7 - x);
+        if (c & 1) p0 |= bit;
+        if (c & 2) p1 |= bit;
+        if (c & 4) p2 |= bit;
+        if (c & 8) p3 |= bit;
+        if (c & 16) p4 |= bit;
+        if (c & 32) p5 |= bit;
+        if (c & 64) p6 |= bit;
+        if (c & 128) p7 |= bit;
+      }
+      b[y * 2] = p0; b[y * 2 + 1] = p1;
+      b[16 + y * 2] = p2; b[16 + y * 2 + 1] = p3;
+      b[32 + y * 2] = p4; b[32 + y * 2 + 1] = p5;
+      b[48 + y * 2] = p6; b[48 + y * 2 + 1] = p7;
+    }
+    return b;
+  }
+
+  function rgbToBgr15(r, g, b) {
+    return (((b >> 3) & 31) << 10) | (((g >> 3) & 31) << 5) | ((r >> 3) & 31);
+  }
+  function bgr15DistSq(a, b) {
+    const dr = (a & 31) - (b & 31);
+    const dg = ((a >> 5) & 31) - ((b >> 5) & 31);
+    const db = ((a >> 10) & 31) - ((b >> 10) & 31);
+    return dr * dr * 0.3 + dg * dg * 0.59 + db * db * 0.11;
+  }
+  function parseHexColor15(hexStr) {
+    const h = hexStr.charAt(0) === '#' ? hexStr.slice(1) : hexStr;
+    return rgbToBgr15(parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16));
+  }
+  /* Fixed UI / weather palette sits at CGRAM 112..127 (BG2 weather uses palette 7). */
+  const UI_CGRAM_BASE = 112;
+  const UI_PAL_HEX = [
+    null,
+    '#ffffff', '#12102a', '#ffcf4a', '#8fe0ff', '#ff4d6d', '#3fbf68', '#7880a0', '#ffa040',
+    '#12102a', '#12102a', '#12102a', '#12102a', '#12102a', '#12102a', '#12102a'
+  ];
+
+  function spriteKindImportance(key) {
+    if (key === 'hero') return 5;
+    if (key.indexOf('boss:') === 0) return 6;
+    if (key.indexOf('enemy:') === 0) return 4.5;
+    if (key.indexOf('npc:') === 0) return 3.5;
+    if (key.indexOf('static:') === 0) return 1.5;
+    return 2.5;
+  }
+
+  function quantizeSpriteFrames(frameList, frameKeys) {
     const NP = 8, MAXC = 15;
     const frameMetas = [];
-    const blocks = [];
-    for (const f of frameList) {
+    const allBlocks = [];
+    const kindBlocks = new Map();
+    for (let fi = 0; fi < frameList.length; fi++) {
+      const f = frameList[fi];
+      const kindKey = (frameKeys && frameKeys[fi]) || 'misc';
       const bw = Math.ceil(f.width / 8), bh = Math.ceil(f.height / 8);
       const blkList = [];
       for (let by = 0; by < bh; by++) {
@@ -498,58 +555,226 @@
               if (sx >= f.width) continue;
               const o = (sy * f.width + sx) * 4;
               if (f.data[o + 3] < 128) continue;
-              const key = (f.data[o] << 16) | (f.data[o + 1] << 8) | f.data[o + 2];
-              colors.set(key, (colors.get(key) || 0) + 1);
+              const c15 = rgbToBgr15(f.data[o], f.data[o + 1], f.data[o + 2]);
+              colors.set(c15, (colors.get(c15) || 0) + 1);
               weight++;
             }
           }
-          const blk = { colors, weight, p: 0 };
-          blocks.push(blk);
+          if (!weight) { blkList.push(null); continue; }
+          const blk = { kindKey, colors, weight };
           blkList.push(blk);
+          allBlocks.push(blk);
+          if (!kindBlocks.has(kindKey)) kindBlocks.set(kindKey, []);
+          kindBlocks.get(kindKey).push(blk);
         }
       }
       frameMetas.push({ f, bw, bh, blocks: blkList });
     }
-    const palSets = buildTilePalettes(blocks, NP, MAXC);
-    const palettes = palSets.map((set) => {
-      const arr = Array.from(set).slice(0, MAXC);
-      while (arr.length < MAXC) arr.push(0);
-      return arr;
-    });
-    const allKeys = new Set();
-    for (const b of blocks) for (const k of b.colors.keys()) allKeys.add(k);
-    const keyList = Array.from(allKeys);
-    const palMaps = palettes.map((pal) => {
+    /* Per-kind colour histograms normalised to the kind's importance, then partition
+       kinds into the 8 sprite palettes so each sprite's colours stay together. */
+    const kindHist = new Map();
+    const kindTotals = new Map();
+    for (const [key, blocks] of kindBlocks) {
+      const hist = new Map();
+      let total = 0;
+      for (const b of blocks) for (const [c, n] of b.colors) { hist.set(c, (hist.get(c) || 0) + n); total += n; }
+      const scale = total > 0 ? spriteKindImportance(key) / total : 0;
+      const scaled = new Map();
+      for (const [c, n] of hist) scaled.set(c, n * scale);
+      kindHist.set(key, scaled);
+      kindTotals.set(key, total);
+    }
+    const kindNames = Array.from(kindHist.keys());
+    function mergeHist(kinds) {
+      const h = new Map();
+      for (const k of kinds) {
+        const kh = kindHist.get(k);
+        for (const [c, w] of kh) h.set(c, (h.get(c) || 0) + w);
+      }
+      return h;
+    }
+    function pickPalette(hist) {
+      const entries = Array.from(hist.entries());
+      if (!entries.length) return { pal: [], cost: 0 };
+      let first = 0;
+      for (let i = 1; i < entries.length; i++) if (entries[i][1] > entries[first][1]) first = i;
+      const pal = [entries[first][0]];
+      const cur = entries.map((e) => bgr15DistSq(e[0], pal[0]));
+      while (pal.length < MAXC) {
+        let bestGain = 0, bestIdx = -1;
+        for (let i = 0; i < entries.length; i++) {
+          const c = entries[i][0];
+          if (pal.indexOf(c) >= 0) continue;
+          let gain = 0;
+          for (let j = 0; j < entries.length; j++) {
+            if (cur[j] === 0) continue;
+            const d = bgr15DistSq(entries[j][0], c);
+            if (d < cur[j]) gain += entries[j][1] * (cur[j] - d);
+          }
+          if (gain > bestGain) { bestGain = gain; bestIdx = i; }
+        }
+        if (bestIdx < 0 || bestGain <= 0) break;
+        const best = entries[bestIdx][0];
+        pal.push(best);
+        for (let j = 0; j < entries.length; j++) { const d = bgr15DistSq(entries[j][0], best); if (d < cur[j]) cur[j] = d; }
+      }
+      let cost = 0;
+      for (let j = 0; j < entries.length; j++) cost += entries[j][1] * cur[j];
+      return { pal, cost };
+    }
+    const palettesWords = [];
+    // The hero is always on screen: two dedicated palettes keep every hero pixel exact.
+    let clusterNames = kindNames;
+    if (kindHist.has('hero')) {
+      const heroBlocks = kindBlocks.get('hero') || [];
+      const heroFreq = new Map();
+      for (const b of heroBlocks) for (const [c, n] of b.colors) heroFreq.set(c, (heroFreq.get(c) || 0) + n);
+      const heroColors = Array.from(heroFreq.keys()).sort((a, b) => heroFreq.get(b) - heroFreq.get(a));
+      let palA = heroColors.slice(0, MAXC);
+      let palB = heroColors.slice(Math.max(0, heroColors.length - MAXC));
+      while (palA.length < MAXC) palA.push(-1);
+      while (palB.length < MAXC) palB.push(-1);
+      if (palB[0] < 0) palB = palA.slice();
+      const blockCost = (b, pal) => {
+        let e = 0;
+        for (const [c, n] of b.colors) {
+          let bd = Infinity;
+          for (const p of pal) { if (p < 0) continue; const d = bgr15DistSq(c, p); if (d < bd) bd = d; }
+          e += n * bd;
+        }
+        return e;
+      };
+      const cost2 = (p0, p1) => {
+        let tot = 0;
+        for (const b of heroBlocks) {
+          const e0 = blockCost(b, p0);
+          const e1 = blockCost(b, p1);
+          tot += e0 < e1 ? e0 : e1;
+        }
+        return tot;
+      };
+      let seed = 0x5eed1234 >>> 0;
+      const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+      let bestCost = cost2(palA, palB);
+      for (let iter = 0; iter < 1600 && heroColors.length > MAXC; iter++) {
+        const pi = iter & 1;
+        const src = pi ? palB : palA;
+        const cand = src.slice();
+        const slot = Math.floor(rnd() * MAXC);
+        const col = heroColors[Math.floor(rnd() * heroColors.length)];
+        if (cand.indexOf(col) >= 0) continue;
+        cand[slot] = col;
+        const c = pi ? cost2(palA, cand) : cost2(cand, palB);
+        if (c < bestCost - 1e-9) {
+          bestCost = c;
+          if (pi) palB = cand; else palA = cand;
+        }
+      }
+      palettesWords.push(palA, palB);
+      clusterNames = kindNames.filter((k) => k !== 'hero');
+    }
+    const NP_KINDS = NP - palettesWords.length;
+    const groups = [];
+    for (let g = 0; g < NP_KINDS; g++) groups.push({ kinds: [], hist: new Map(), pal: [], cost: 0 });
+    const order = clusterNames.slice().sort((a, b) => (kindTotals.get(b) * kindHist.get(b).size) - (kindTotals.get(a) * kindHist.get(a).size));
+    for (const k of order) {
+      let bestG = 0, bestInc = Infinity, bestH = null, bestR = null;
+      for (let g = 0; g < NP_KINDS; g++) {
+        const h = mergeHist(groups[g].kinds.concat(k));
+        const r = pickPalette(h);
+        const inc = r.cost - groups[g].cost;
+        if (inc < bestInc) { bestInc = inc; bestG = g; bestH = h; bestR = r; }
+      }
+      groups[bestG].kinds.push(k);
+      groups[bestG].hist = bestH;
+      groups[bestG].pal = bestR.pal;
+      groups[bestG].cost = bestR.cost;
+    }
+    const groupCache = new Map();
+    function cachedOpt(kinds) {
+      const sig = kinds.slice().sort().join('|');
+      let r = groupCache.get(sig);
+      if (!r) {
+        const h = mergeHist(kinds);
+        r = { hist: h, res: pickPalette(h) };
+        groupCache.set(sig, r);
+      }
+      return r;
+    }
+    for (let iter = 0; iter < 6; iter++) {
+      let improved = false;
+      for (const k of clusterNames) {
+        let fromG = -1;
+        for (let g = 0; g < NP_KINDS; g++) if (groups[g].kinds.indexOf(k) >= 0) { fromG = g; break; }
+        if (fromG < 0 || groups[fromG].kinds.length <= 1) continue;
+        const without = groups[fromG].kinds.filter((x) => x !== k);
+        const fromOpt = cachedOpt(without);
+        const baseDelta = fromOpt.res.cost - groups[fromG].cost;
+        let bestMove = null, bestDelta = 0;
+        for (let g = 0; g < NP_KINDS; g++) {
+          if (g === fromG) continue;
+          const toOpt = cachedOpt(groups[g].kinds.concat(k));
+          const delta = baseDelta + (toOpt.res.cost - groups[g].cost);
+          if (delta < bestDelta - 1e-6) { bestDelta = delta; bestMove = { to: g, opt: toOpt }; }
+        }
+        if (bestMove) {
+          groups[fromG].kinds = without;
+          groups[fromG].hist = fromOpt.hist;
+          groups[fromG].pal = fromOpt.res.pal;
+          groups[fromG].cost = fromOpt.res.cost;
+          groups[bestMove.to].kinds.push(k);
+          groups[bestMove.to].hist = bestMove.opt.hist;
+          groups[bestMove.to].pal = bestMove.opt.res.pal;
+          groups[bestMove.to].cost = bestMove.opt.res.cost;
+          improved = true;
+        }
+      }
+      if (!improved) break;
+    }
+    for (const g of groups) {
+      if (!g.kinds.length || !g.pal.length) continue;
+      const pal = g.pal.slice(0, MAXC);
+      while (pal.length < MAXC) pal.push(-1);
+      palettesWords.push(pal);
+    }
+    while (palettesWords.length < NP) palettesWords.push(new Array(MAXC).fill(-1));
+    palettesWords.length = NP;
+    const allColorSet = new Set();
+    for (const b of allBlocks) for (const c of b.colors.keys()) allColorSet.add(c);
+    const allColors = Array.from(allColorSet);
+    const palMaps = palettesWords.map((pal) => {
       const m = new Map();
-      for (const key of keyList) {
+      for (const c of allColors) {
         let bestQ = 1, bd = Infinity;
         for (let q = 1; q <= MAXC; q++) {
-          const d = colorDistSq(key, pal[q - 1]);
-          if (d < bd) { bd = d; bestQ = q; }
+          if (pal[q - 1] < 0) continue;
+          const d = bgr15DistSq(c, pal[q - 1]);
+          if (d < bd) { bd = d; bestQ = q; if (bd === 0) break; }
         }
-        m.set(key, [bestQ, bd]);
+        m.set(c, bestQ);
       }
       return m;
     });
-    for (const blk of blocks) {
+    // Each 8x8 block picks whichever palette reproduces its colours best
+    // (hero blocks only use the two dedicated hero palettes).
+    for (const b of allBlocks) {
       let bestP = 0, bestErr = Infinity;
-      for (let p = 0; p < NP; p++) {
+      const heroOnly = b.kindKey === 'hero' && palettesWords.length >= 2 && palettesWords[1][0] >= 0;
+      const limit = heroOnly ? 2 : NP;
+      for (let p = 0; p < limit; p++) {
+        const pal = palettesWords[p];
+        if (pal[0] < 0) continue;
         const map = palMaps[p];
         let err = 0;
-        for (const [k, w] of blk.colors) { err += w * map.get(k)[1]; if (err >= bestErr) break; }
+        for (const [c, cnt] of b.colors) {
+          const q = map.get(c) || 1;
+          const pw = pal[q - 1];
+          if (pw < 0) { err += cnt * 100000; continue; }
+          err += cnt * bgr15DistSq(c, pw);
+        }
         if (err < bestErr) { bestErr = err; bestP = p; }
       }
-      blk.p = bestP;
-    }
-    const paletteBytes = new Uint8Array(NP * 32);
-    for (let p = 0; p < NP; p++) {
-      for (let q = 1; q < 16; q++) {
-        const key = palettes[p][q - 1];
-        const bgr = toBgr16([(key >> 16) & 255, (key >> 8) & 255, key & 255]);
-        const at = (p * 16 + q) * 2;
-        paletteBytes[at] = bgr & 255;
-        paletteBytes[at + 1] = (bgr >> 8) & 255;
-      }
+      b.p = bestP;
     }
     const tiles = [];
     const tileIndex = new Map();
@@ -571,7 +796,7 @@
       for (let by = 0; by < bh; by++) {
         for (let bx = 0; bx < bw; bx++) {
           const blk = fm.blocks[by * bw + bx];
-          const p = blk.p;
+          const p = blk ? (blk.p || 0) : 0;
           const pmap = palMaps[p];
           const pixels = new Uint8Array(64);
           for (let y = 0; y < 8; y++) {
@@ -582,8 +807,8 @@
               if (sx < f.width && sy < f.height) {
                 const o = (sy * f.width + sx) * 4;
                 if (f.data[o + 3] >= 128) {
-                  const key = (f.data[o] << 16) | (f.data[o + 1] << 8) | f.data[o + 2];
-                  q = pmap.get(key)[0];
+                  const c15 = rgbToBgr15(f.data[o], f.data[o + 1], f.data[o + 2]);
+                  q = pmap.get(c15) || 0;
                 }
               }
               pixels[y * 8 + x] = q;
@@ -595,7 +820,23 @@
       }
       frameEntries.push(entries);
     }
-    return { palettes: paletteBytes, tiles, frameEntries };
+    const palEntries = [];
+    const freeSlots = [];
+    const paletteBytes = new Uint8Array(NP * 32);
+    for (let p = 0; p < NP; p++) {
+      const arr = new Array(16).fill(-1);
+      const pal = palettesWords[p];
+      for (let q = 0; q < MAXC; q++) { if (pal[q] >= 0) arr[q + 1] = pal[q]; }
+      palEntries.push(arr);
+      freeSlots.push(128 + p * 16);
+      for (let q = 1; q < 16; q++) if (arr[q] < 0) freeSlots.push(128 + p * 16 + q);
+      for (let q = 0; q < 16; q++) {
+        const w = arr[q] >= 0 ? arr[q] : 0;
+        paletteBytes[(p * 16 + q) * 2] = w & 255;
+        paletteBytes[(p * 16 + q) * 2 + 1] = (w >> 8) & 255;
+      }
+    }
+    return { palettes: paletteBytes, palEntries, freeSlots, tiles, frameEntries };
   }
 
   function quantizeImageLegacy(imageData, NP) {
@@ -811,7 +1052,7 @@
       const key = Array.from(bytes).join(',');
       let i = index.get(key);
       if (i === undefined) {
-        if (tiles.length >= 1024) throw new Error('Too many background tiles for the SNES cartridge');
+        if (tiles.length >= 512) throw new Error('Too many background tiles for the SNES cartridge');
         i = tiles.length;
         tiles.push(bytes);
         index.set(key, i);
@@ -821,54 +1062,241 @@
     return { tiles, add };
   }
 
-  function renderWorldTileMap(project, tileIds) {
+  function makeHudBgCanvas() {
+    const cv = document.createElement('canvas');
+    cv.width = 256; cv.height = 32;
+    const hg = cv.getContext('2d');
+    const grad = hg.createLinearGradient(0, 0, 0, 32);
+    grad.addColorStop(0, '#241d52');
+    grad.addColorStop(0.42, '#15102f');
+    grad.addColorStop(1, '#0b081d');
+    hg.fillStyle = grad; hg.fillRect(0, 0, 256, 32);
+    hg.fillStyle = 'rgba(255,255,255,0.028)';
+    for (let x = 0; x < 256; x += 8) hg.fillRect(x, 2, 1, 27);
+    hg.fillStyle = 'rgba(255,255,255,0.08)'; hg.fillRect(0, 0, 256, 1);
+    hg.fillStyle = 'rgba(255,255,255,0.03)'; hg.fillRect(0, 1, 256, 2);
+    hg.fillStyle = '#5e430c'; hg.fillRect(0, 29, 256, 1);
+    hg.fillStyle = '#d89f25'; hg.fillRect(0, 30, 256, 2);
+    hg.fillStyle = '#ffe680'; hg.fillRect(0, 30, 256, 1);
+    return cv;
+  }
+
+  /* Renders every used tile variant (with baked Play Test cast shadows) plus the HUD
+     background strip into one 8bpp (256 colour, mode 3) background atlas and builds the
+     shared 256-entry CGRAM palette (BG colours at 0..127 + sprite palettes at 128..255). */
+  function renderWorldTileMap(project, orderedKeys, spriteAtlas, maxTiles) {
     const atlas = makeBgAtlas();
-    const idList = Array.from(tileIds);
-    const cols = 16;
-    const rows = Math.max(1, Math.ceil(idList.length / cols));
-    const W = cols * 16, H = rows * 16;
-    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
-    const g = cv.getContext('2d'); g.imageSmoothingEnabled = false;
-    const imgs = new Map();
-    idList.forEach((id, i) => {
-      let img;
-      try { img = SGB.Tiles.getImage(id, project, 0); } catch (err) { img = SGB.Tiles.getImage('grass', project, 0); }
-      imgs.set(id, img);
-      g.drawImage(img, (i % cols) * 16, Math.floor(i / cols) * 16);
-    });
-    const sheet = g.getImageData(0, 0, W, H);
-    const q = quantizeImage(sheet, 7);
+    const defCache = new Map();
+    function defOf(id) {
+      let d = defCache.get(id);
+      if (d === undefined) {
+        try { d = SGB.Tiles.getDef(id, project); } catch (err) { d = SGB.Tiles.getDef('grass', project); }
+        defCache.set(id, d);
+      }
+      return d;
+    }
+    function castsShadow(id) { const d = defOf(id); return !!(d && d.solid && !d.liquid && d.id !== 'pit'); }
+    const variantDefs = new Map();
+    let cellKeys = {};
+    function collectVariants(withShadows) {
+      variantDefs.clear();
+      cellKeys = {};
+      for (const k of orderedKeys) {
+        const sec = project.sections[k];
+        const tiles = (sec && Array.isArray(sec.tiles)) ? sec.tiles : [];
+        const keys = new Array(192);
+        for (let r = 0; r < 12; r++) {
+          for (let c = 0; c < 16; c++) {
+            const id = tiles[r * 16 + c] || 'grass';
+            let vk = id;
+            if (withShadows) {
+              const here = defOf(id);
+              let mask = 0;
+              if (here && !here.solid && !here.liquid) {
+                if (r > 0 && castsShadow(tiles[(r - 1) * 16 + c] || 'grass')) mask |= 1;
+                if (c > 0 && castsShadow(tiles[r * 16 + c - 1] || 'grass')) mask |= 2;
+              }
+              if (mask) vk = id + '|' + mask;
+            }
+            keys[r * 16 + c] = vk;
+            if (!variantDefs.has(vk)) {
+              const bar = vk.indexOf('|');
+              variantDefs.set(vk, bar >= 0
+                ? { key: vk, id: vk.slice(0, bar), mask: parseInt(vk.slice(bar + 1), 10) }
+                : { key: vk, id: vk, mask: 0 });
+            }
+          }
+        }
+        cellKeys[k] = keys;
+      }
+    }
+    function buildSheet(withShadows) {
+      collectVariants(withShadows);
+      const list = Array.from(variantDefs.values());
+      const cols = 16;
+      const rows = Math.max(1, Math.ceil(list.length / cols));
+      const W = cols * 16, H = rows * 16;
+      const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+      const g = cv.getContext('2d'); g.imageSmoothingEnabled = false;
+      const shDown = document.createElement('canvas'); shDown.width = 16; shDown.height = 5;
+      const sg = shDown.getContext('2d'); const alphas = [0.46, 0.34, 0.23, 0.13, 0.05];
+      for (let i = 0; i < 5; i++) { sg.fillStyle = 'rgba(5,4,14,' + alphas[i] + ')'; sg.fillRect(0, i, 16, 1); }
+      const shRight = document.createElement('canvas'); shRight.width = 5; shRight.height = 16;
+      const rg = shRight.getContext('2d');
+      for (let i = 0; i < 5; i++) { rg.fillStyle = 'rgba(5,4,14,' + alphas[i] + ')'; rg.fillRect(i, 0, 1, 16); }
+      list.forEach((v, i) => {
+        const x = (i % cols) * 16, y = Math.floor(i / cols) * 16;
+        let img;
+        try { img = SGB.Tiles.getImage(v.id, project, 0); } catch (err) { img = SGB.Tiles.getImage('grass', project, 0); }
+        g.drawImage(img, x, y);
+        if (v.mask & 1) g.drawImage(shDown, x, y);
+        if (v.mask & 2) g.drawImage(shRight, x, y);
+      });
+      return { list, cols, rows, W, H, sheet: g.getImageData(0, 0, W, H) };
+    }
+    function countUniqueBlocks(info) {
+      const d = info.sheet.data, W = info.W, H = info.H;
+      const set = new Set();
+      for (let by = 0; by < H; by += 8) {
+        for (let bx = 0; bx < W; bx += 8) {
+          let key = '';
+          for (let y = 0; y < 8; y++) {
+            for (let x = 0; x < 8; x++) {
+              const o = ((by + y) * W + bx + x) * 4;
+              key += (d[o] << 16 | d[o + 1] << 8 | d[o + 2]) + ',';
+            }
+          }
+          set.add(key);
+        }
+      }
+      return set.size;
+    }
+    let info = buildSheet(true);
+    if (countUniqueBlocks(info) > maxTiles) {
+      info = buildSheet(false);
+      if (countUniqueBlocks(info) > maxTiles) throw new Error('Too many background tiles for the SNES cartridge');
+    }
+    const hudCv = makeHudBgCanvas();
+    const hudImg = hudCv.getContext('2d').getImageData(0, 0, 256, 32);
+    /* 1. Collect colour frequencies (sheet + HUD background). */
+    const sheetFreq = new Map();
+    const sd = info.sheet.data;
+    for (let i = 0; i < sd.length; i += 4) {
+      const c = rgbToBgr15(sd[i], sd[i + 1], sd[i + 2]);
+      sheetFreq.set(c, (sheetFreq.get(c) || 0) + 1);
+    }
+    let backdrop = 0, bestW = -1;
+    for (const [c, w] of sheetFreq) if (w > bestW) { bestW = w; backdrop = c; }
+    const freq = new Map(sheetFreq);
+    for (let i = 0; i < hudImg.data.length; i += 4) {
+      const c = rgbToBgr15(hudImg.data[i], hudImg.data[i + 1], hudImg.data[i + 2]);
+      freq.set(c, (freq.get(c) || 0) + 1000000);
+    }
+    /* 2. Build the shared 256-colour CGRAM. */
+    const cgramWords = new Array(256).fill(-1);
+    cgramWords[0] = backdrop;
+    cgramWords[UI_CGRAM_BASE] = backdrop;
+    for (let i = 1; i < 16; i++) cgramWords[UI_CGRAM_BASE + i] = parseHexColor15(UI_PAL_HEX[i]);
+    for (let p = 0; p < 8; p++) {
+      for (let q = 0; q < 16; q++) {
+        const w = spriteAtlas.palEntries[p][q];
+        if (w >= 0) cgramWords[128 + p * 16 + q] = w;
+      }
+    }
+    const fixedColors = new Set();
+    for (let i = 0; i < 256; i++) if (cgramWords[i] >= 0) fixedColors.add(cgramWords[i]);
+    const freeSlots = [];
+    for (let i = 1; i < 112; i++) freeSlots.push(i);
+    for (const s of spriteAtlas.freeSlots) { if (cgramWords[s] < 0) freeSlots.push(s); }
+    const ranked = Array.from(freq.entries()).sort((a, b) => b[1] - a[1]);
+    let freeIdx = 0;
+    for (const [c] of ranked) {
+      if (freeIdx >= freeSlots.length) break;
+      if (fixedColors.has(c)) continue;
+      cgramWords[freeSlots[freeIdx]] = c;
+      fixedColors.add(c);
+      freeIdx++;
+    }
+    for (; freeIdx < freeSlots.length; freeIdx++) cgramWords[freeSlots[freeIdx]] = backdrop;
+    const cgram = new Uint8Array(512);
+    for (let i = 0; i < 256; i++) {
+      const w = (cgramWords[i] >= 0 ? cgramWords[i] : backdrop) & 0x7FFF;
+      cgram[i * 2] = w & 255;
+      cgram[i * 2 + 1] = (w >> 8) & 255;
+    }
+    const exactMap = new Map();
+    const nearestList = [];
+    for (let i = 1; i < 256; i++) {
+      const w = cgramWords[i];
+      if (w < 0) continue;
+      if (!exactMap.has(w)) exactMap.set(w, i);
+      nearestList.push([w, i]);
+    }
+    const colorIndexCache = new Map();
+    function colorIndexFor(c15) {
+      let idx = colorIndexCache.get(c15);
+      if (idx !== undefined) return idx;
+      idx = exactMap.get(c15);
+      if (idx === undefined) {
+        let bestD = Infinity, bestI = 1;
+        for (let k = 0; k < nearestList.length; k++) {
+          const d = bgr15DistSq(c15, nearestList[k][0]);
+          if (d < bestD) { bestD = d; bestI = nearestList[k][1]; if (d === 0) break; }
+        }
+        idx = bestI;
+      }
+      colorIndexCache.set(c15, idx);
+      return idx;
+    }
+    /* 3. Quantize every 16x16 tile variant to 4 8bpp tiles. */
     const entryMap = new Map();
-    idList.forEach((id, i) => {
-      const tc = i % cols, tr = Math.floor(i / cols);
+    info.list.forEach((v, i) => {
+      const tc = i % info.cols, tr = Math.floor(i / info.cols);
       const entries = new Array(4);
       for (let by = 0; by < 2; by++) {
         for (let bx = 0; bx < 2; bx++) {
-          const blockX = tc * 2 + bx, blockY = tr * 2 + by;
-          const pal = q.paletteIdx[(blockY * 8) * W + blockX * 8] & 7;
           const pixels = new Uint8Array(64);
-          for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
-            pixels[y * 8 + x] = q.colorIdx[(blockY * 8 + y) * W + (blockX * 8 + x)];
+          for (let y = 0; y < 8; y++) {
+            for (let x = 0; x < 8; x++) {
+              const sx = (tc * 2 + bx) * 8 + x;
+              const sy = (tr * 2 + by) * 8 + y;
+              const o = (sy * info.W + sx) * 4;
+              pixels[y * 8 + x] = colorIndexFor(rgbToBgr15(sd[o], sd[o + 1], sd[o + 2]));
+            }
           }
-          const tileIndex = atlas.add(packTile4bpp(pixels));
-          entries[by * 2 + bx] = tileIndex | (pal << 10);
+          entries[by * 2 + bx] = atlas.add(packTile8bpp(pixels));
         }
       }
-      entryMap.set(id, entries);
+      entryMap.set(v.key, entries);
     });
-    return { atlas, entryMap, backdrop: q.backdrop, palettes: q.palettes };
+    /* 4. HUD background rows (4 tiles, 8px tall each, repeated across the 32 columns). */
+    const hudRowWords = [];
+    for (let ty = 0; ty < 4; ty++) {
+      const pixels = new Uint8Array(64);
+      for (let y = 0; y < 8; y++) {
+        for (let x = 0; x < 8; x++) {
+          const o = ((ty * 8 + y) * 256 + x) * 4;
+          pixels[y * 8 + x] = colorIndexFor(rgbToBgr15(hudImg.data[o], hudImg.data[o + 1], hudImg.data[o + 2]));
+        }
+      }
+      hudRowWords.push(atlas.add(packTile8bpp(pixels)) | 0x2000);
+    }
+    return { atlas, entryMap, cellKeys, hudRowWords, backdrop, cgram };
   }
 
-  function addUiAndFontTiles(atlas, backdrop) {
-    const PAL7 = 7 << 10;
+  function addUiAndFontTiles(atlas) {
+    const PRIO = 0x2000;
+    const DARK = UI_CGRAM_BASE + 2;
+    const WHITE = UI_CGRAM_BASE + 1;
+    const GOLD = UI_CGRAM_BASE + 3;
     function tileWord(fn) {
       const pixels = new Uint8Array(64);
       for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) pixels[y * 8 + x] = fn(x, y);
-      return atlas.add(packTile4bpp(pixels)) | PAL7 | 0x2000;
+      return atlas.add(packTile8bpp(pixels)) | PRIO;
     }
-    const uiDark = tileWord(() => 2);
-    const uiTop = tileWord((x, y) => (y === 0 ? 3 : 2));
-    const uiBottom = tileWord((x, y) => (y >= 6 ? 3 : 2));
+    const uiDark = tileWord(() => DARK);
+    const uiTop = tileWord((x, y) => (y === 0 ? GOLD : DARK));
+    const uiBottom = tileWord((x, y) => (y >= 6 ? GOLD : DARK));
     const fontMap = new Uint16Array(128);
     for (let i = 0; i < 128; i++) fontMap[i] = uiDark;
     Object.keys(FONT).forEach((ch) => {
@@ -878,25 +1306,22 @@
       if (ch === ' ') { fontMap[code] = uiDark; return; }
       const rows = glyphRows[ch];
       const word = tileWord((x, y) => {
-        if (y < 7 && x >= 1 && x <= 5 && rows[y].charAt(x - 1) === '1') return 1;
-        return 2;
+        if (y < 7 && x >= 1 && x <= 5 && rows[y].charAt(x - 1) === '1') return WHITE;
+        return DARK;
       });
       fontMap[code] = word;
     });
-    const uiPal = new Uint8Array(32);
-    const colors = [
-      backdrop || [0, 0, 0],
-      [255, 255, 255], [18, 16, 42], [255, 207, 74], [143, 224, 255],
-      [255, 77, 109], [63, 191, 104], [120, 128, 160], [255, 160, 64],
-      [18, 16, 42], [18, 16, 42], [18, 16, 42], [18, 16, 42],
-      [18, 16, 42], [18, 16, 42], [18, 16, 42]
-    ];
-    for (let i = 0; i < 16; i++) {
-      const bgr = toBgr16(colors[i]);
-      uiPal[i * 2] = bgr & 255;
-      uiPal[i * 2 + 1] = (bgr >> 8) & 255;
-    }
-    return { uiDark, uiTop, uiBottom, fontMap, uiPal };
+    return { uiDark, uiTop, uiBottom, fontMap };
+  }
+
+  function countUiFontTiles() {
+    let n = 3;
+    Object.keys(FONT).forEach((ch) => {
+      if (ch.length !== 1 || ch === ' ') return;
+      const code = ch.charCodeAt(0);
+      if (code >= 32 && code < 127) n++;
+    });
+    return n;
   }
 
   /* ------------------------------------------------------- sprite atlas */
@@ -2729,26 +3154,24 @@
 
   /* ================================================ final ROM implementation */
   function drawSlashFrame(g, dir, phase) {
-    g.save();
-    g.translate(16, 16);
-    g.rotate([Math.PI / 2, -Math.PI / 2, Math.PI, 0][dir]);
-    g.lineCap = 'round';
-    if (phase === 0) {
-      g.strokeStyle = '#12102a'; g.lineWidth = 6;
-      g.beginPath(); g.arc(0, 0, 12.5, -0.95, 0.95); g.stroke();
-      g.strokeStyle = '#eaf5ff'; g.lineWidth = 4;
-      g.beginPath(); g.arc(0, 0, 12.5, -0.9, 0.9); g.stroke();
-      g.strokeStyle = '#ffffff'; g.lineWidth = 1.8;
-      g.beginPath(); g.arc(0, 0, 11.2, -0.72, 0.72); g.stroke();
-    } else {
-      g.strokeStyle = '#12102a'; g.lineWidth = 4;
-      g.beginPath(); g.arc(0, 0, 12.5, -0.85, 0.85); g.stroke();
-      g.strokeStyle = '#9ed8ff'; g.lineWidth = 2.6;
-      g.beginPath(); g.arc(0, 0, 12.5, -0.8, 0.8); g.stroke();
-      g.strokeStyle = '#eaf5ff'; g.lineWidth = 1;
-      g.beginPath(); g.arc(0, 0, 11.4, -0.6, 0.6); g.stroke();
+    const cx = 20, cy = 20;
+    const fx = [0, 0, -1, 1][dir] || 0;
+    const fy = [1, -1, 0, 0][dir] || 0;
+    const mid = phase === 0 ? '#eaf5ff' : '#9ed8ff';
+    for (let y = 0; y < 40; y++) {
+      for (let x = 0; x < 40; x++) {
+        const dx = x + 0.5 - cx, dy = y + 0.5 - cy;
+        const r = Math.hypot(dx, dy);
+        const u = dx * fx + dy * fy;
+        const v = dx * (-fy) + dy * fx;
+        const ang = Math.atan2(Math.abs(v), u);
+        let col = null;
+        if (Math.abs(r - 17) <= 2.5 && ang <= 0.95) col = '#12102a';
+        if (Math.abs(r - 17) <= 1.5 && ang <= 0.9) col = mid;
+        if (Math.abs(r - 15.5) <= 0.65 && ang <= 0.72) col = '#ffffff';
+        if (col) { g.fillStyle = col; g.fillRect(x, y, 1, 1); }
+      }
     }
-    g.restore();
   }
   function drawShotFrame(g) {
     g.fillStyle = '#ff8a3d';
@@ -2758,15 +3181,116 @@
     g.fillStyle = '#ffffff';
     g.fillRect(2, 2, 1, 1);
   }
+  const HEART_PIXEL_ROWS = [
+    '..OOO...OOO..',
+    '.OLLLO.ORRRO.',
+    'OLLLLRRRRRRRO',
+    'OLLLRRRRRRRRO',
+    'OLRRRRRRRRDDO',
+    'ORRRRRRRRRDDO',
+    '.ORRRRRRRRDDO',
+    '..ORRRRRDDO..',
+    '...ORRRDDO...',
+    '....ORDDO....',
+    '.....ODO.....'
+  ];
   function drawHeartFrame(g, full) {
-    const rows = ['01101100', '11111110', '11111110', '01111100', '00111000', '00010000'];
-    for (let y = 0; y < rows.length; y++) {
-      for (let x = 0; x < 8; x++) {
-        if (rows[y].charAt(x) !== '1') continue;
-        g.fillStyle = full ? ((x === 1 && y === 1) ? '#ffd0d8' : '#ff4d6d') : '#43506e';
-        g.fillRect(x, y + 1, 1, 1);
+    const pal = full
+      ? { O: '#4a1030', L: '#ffe1e6', R: '#ff4d6d', D: '#c92a4d' }
+      : { O: '#5b4a7a', L: '#3e2f61', R: '#2a2046', D: '#211938' };
+    for (let r = 0; r < HEART_PIXEL_ROWS.length; r++) {
+      const row = HEART_PIXEL_ROWS[r];
+      for (let c = 0; c < row.length; c++) {
+        const col = pal[row.charAt(c)];
+        if (!col) continue;
+        g.fillStyle = col;
+        g.fillRect(c, r, 1, 1);
       }
     }
+  }
+  function drawBeamBody(g) {
+    g.fillStyle = '#bfefff'; g.fillRect(-10, -1, 2, 1);
+    g.fillStyle = '#ffe080'; g.fillRect(-8, 1, 1, 1);
+    g.fillStyle = '#4bb8ff';
+    g.fillRect(-7, -2, 4, 4); g.fillRect(-4, -3, 7, 6); g.fillRect(3, -2, 4, 4); g.fillRect(7, -1, 2, 2);
+    g.fillStyle = '#a8ecff';
+    g.fillRect(-5, -2, 7, 4); g.fillRect(2, -1, 4, 2);
+    g.fillStyle = '#ffffff';
+    g.fillRect(-3, -1, 7, 2); g.fillRect(1, -2, 2, 4);
+    g.fillStyle = '#ffe680';
+    g.fillRect(-6, 0, 2, 1); g.fillRect(4, 0, 1, 1);
+    g.fillStyle = '#ffffff'; g.fillRect(2, -5, 1, 1);
+    g.fillStyle = '#a8ecff'; g.fillRect(-3, 5, 1, 1);
+  }
+  function drawFireballFrame(g, f) {
+    g.save();
+    g.translate(8, 8);
+    const wob = f ? 1 : 0;
+    g.fillStyle = '#3a0f10';
+    g.fillRect(-4, -5, 8, 10); g.fillRect(-5, -4, 10, 8);
+    g.fillStyle = '#7a1c0c';
+    g.fillRect(-3, -4, 6, 8); g.fillRect(-4, -3, 8, 6);
+    g.fillStyle = '#ff6d1e';
+    g.fillRect(-2, -3, 4, 6); g.fillRect(-3, -2, 6, 4);
+    g.fillStyle = '#ffb43a';
+    g.fillRect(-1 + wob, -2, 3, 4); g.fillRect(-2 + wob, -1, 5, 2);
+    g.fillStyle = '#fff3a8'; g.fillRect(-1 + wob, -1, 2, 2);
+    g.fillStyle = '#ffffff'; g.fillRect(-1 + wob, -1, 1, 1);
+    g.fillStyle = '#ffcf4a'; g.fillRect(-6, -2, 1, 1); g.fillRect(5, 1, 1, 1);
+    g.fillStyle = '#ff7a1e'; g.fillRect(1, -5, 1, 1); g.fillRect(-2, 4, 1, 1);
+    g.restore();
+  }
+  function drawHudFlameFrame(g, active) {
+    const rows = [
+      '...oo...', '..orro..', '..orro..', '.orrdro.',
+      '.orydrro', 'oryyydro', 'orywyydo', '.orrrddo'
+    ];
+    const pal = active
+      ? { o: '#5a1a0a', r: '#ff7a1e', y: '#ffe36b', w: '#fff7c2' }
+      : { o: '#2a2440', r: '#3a3355', y: '#4a4268', w: '#5a5278' };
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        const col = pal[rows[r].charAt(c)];
+        if (!col) continue;
+        g.fillStyle = col;
+        g.fillRect(c, r, 1, 1);
+      }
+    }
+  }
+  function drawManaPipFrame(g, full) {
+    if (full) {
+      g.fillStyle = '#7a1c0c'; g.fillRect(0, 0, 4, 7);
+      g.fillStyle = '#ff8a2e'; g.fillRect(0, 1, 4, 5);
+      g.fillStyle = '#ffe36b'; g.fillRect(0, 1, 4, 2);
+    } else {
+      g.fillStyle = '#1b1634'; g.fillRect(0, 0, 4, 7);
+      g.fillStyle = '#2a2350'; g.fillRect(0, 0, 4, 1);
+    }
+  }
+  function drawSlotBg(g, selected) {
+    g.fillStyle = selected ? '#2a2354' : '#15112e';
+    g.fillRect(1, 1, 14, 14);
+  }
+  function drawSlotFrame(g, selected) {
+    if (selected) {
+      g.fillStyle = '#ffcf4a';
+      g.fillRect(0, 0, 16, 1); g.fillRect(0, 15, 16, 1);
+      g.fillRect(0, 0, 1, 16); g.fillRect(15, 0, 1, 16);
+      g.fillStyle = '#fff3c2';
+      g.fillRect(1, 1, 14, 1); g.fillRect(1, 14, 14, 1);
+      g.fillRect(1, 1, 1, 14); g.fillRect(14, 1, 1, 14);
+      g.fillStyle = '#ffe680';
+      g.fillRect(1, 1, 2, 2); g.fillRect(13, 1, 2, 2);
+      g.fillRect(1, 13, 2, 2); g.fillRect(13, 13, 2, 2);
+      return;
+    }
+    g.fillStyle = '#3d3374';
+    g.fillRect(0, 0, 16, 1); g.fillRect(0, 15, 16, 1);
+    g.fillRect(0, 0, 1, 16); g.fillRect(15, 0, 1, 16);
+    g.fillStyle = '#51449a';
+    g.fillRect(1, 1, 14, 1); g.fillRect(1, 1, 1, 14);
+    g.fillStyle = '#2b2258';
+    g.fillRect(1, 14, 14, 1); g.fillRect(14, 1, 1, 14);
   }
 
   function makeAllocator(startBank) {
@@ -2828,21 +3352,21 @@
 
   const CONTROLS_TEXT = '';
 
-  function makeTextRow(text, fontMap, uiDark, startCol) {
+  function makeTextRow(text, fontMap, bgWord, startCol) {
     const bytes = new Uint8Array(64);
     const col = startCol || 0;
     const s = cleanUpper(text || '', 32 - col);
     for (let i = 0; i < 32; i++) {
       const ch = (i >= col && i - col < s.length) ? s.charAt(i - col) : ' ';
       const code = ch.charCodeAt(0);
-      const w = (code >= 32 && code < 127 && fontMap[code]) ? fontMap[code] : uiDark;
+      const w = (code >= 33 && code < 127 && fontMap[code]) ? fontMap[code] : bgWord;
       bytes[i * 2] = w & 255;
       bytes[i * 2 + 1] = (w >> 8) & 255;
     }
     return bytes;
   }
 
-  function makeDialogueBlock(name, text, fontMap, uiDark, uiTop, uiBottom) {
+  function makeDialogueBlock(name, text, fontMap, uiDark, uiTop, uiBottom, promptBg) {
     const pages = wrapDialoguePages(text);
     const promptOffset = 4 + pages.length * 384;
     const bytes = new Uint8Array(promptOffset + 64);
@@ -2856,7 +3380,7 @@
         for (let i = 0; i < 30; i++) {
           const ch = str.charAt(i) || ' ';
           const code = ch.charCodeAt(0);
-          const w = (code >= 32 && code < 127 && fontMap[code]) ? fontMap[code] : uiDark;
+          const w = (code >= 33 && code < 127 && fontMap[code]) ? fontMap[code] : uiDark;
           tm[row * 32 + 1 + i] = w;
         }
       };
@@ -2870,20 +3394,23 @@
         bytes[off + i * 2 + 1] = (tm[i] >> 8) & 255;
       }
     });
-    const prompt = makeTextRow('B/Y TALK: ' + cleanUpper(name || 'VILLAGER', 12), fontMap, uiDark, 10);
+    const prompt = makeTextRow('B/Y TALK: ' + cleanUpper(name || 'VILLAGER', 12), fontMap, promptBg || uiDark, 10);
     bytes.set(prompt, promptOffset);
     return { bytes, promptOffset };
   }
 
-  function makeAreaTilemap(project, sectionKey, world, fontMap, uiDark, uiTop, uiBottom, titleText) {
-    const sec = project.sections[sectionKey];
+  function makeAreaTilemap(project, sectionKey, world) {
     const tm = new Uint16Array(1024);
-    tm.fill(uiDark);
-    for (let c = 0; c < 32; c++) { tm[c] = uiTop; tm[3 * 32 + c] = uiBottom; }
+    const hud = world.hudRowWords;
+    tm.fill(hud[3]);
+    for (let r = 0; r < 4; r++) {
+      for (let c = 0; c < 32; c++) tm[r * 32 + c] = hud[r];
+    }
+    const keys = world.cellKeys && world.cellKeys[sectionKey];
     for (let r = 0; r < 12; r++) {
       for (let c = 0; c < 16; c++) {
-        const id = (sec && Array.isArray(sec.tiles) ? sec.tiles[r * 16 + c] : null) || 'grass';
-        const e = world.entryMap.get(id) || world.entryMap.get('grass');
+        const key = (keys && keys[r * 16 + c]) || 'grass';
+        const e = world.entryMap.get(key) || world.entryMap.get('grass');
         if (!e) continue;
         const br = 4 + r * 2, bc = c * 2;
         tm[br * 32 + bc] = e[0];
@@ -3541,22 +4068,7 @@
     const startRow = project.start && project.start.section === startKey
       ? Math.max(0, Math.min(11, project.start.y | 0)) : 5;
 
-    // 1. background atlas + UI/font tiles
-    const tileIds = new Set();
-    ordered.forEach((k) => {
-      const sec = sections[k];
-      for (let i = 0; i < 192; i++) tileIds.add(sec.tiles[i] || 'grass');
-    });
-    tileIds.add('grass'); tileIds.add('tree');
-    const world = renderWorldTileMap(project, tileIds);
-    const atlas = world.atlas;
-    const ui = addUiAndFontTiles(atlas, world.backdrop);
-    if (atlas.tiles.length > 1024) throw new Error('Too many background tiles for the SNES (' + atlas.tiles.length + ')');
-    const bgPalettes = new Uint8Array(256);
-    bgPalettes.set(world.palettes.slice(0, 7 * 32), 0);
-    bgPalettes.set(ui.uiPal, 7 * 32);
-
-    // 2. collect sprite kinds
+    // 1. collect sprite kinds and build the 4bpp sprite atlas + object palettes
     const kindList = [];
     const kindMap = new Map();
     function ensureKind(key, w, h, frameCount, getter) {
@@ -3578,7 +4090,7 @@
         if (!e) return;
         if (e.type === 'npc') {
           const style = SGB.Sprites && SGB.Sprites.hasNpc && SGB.Sprites.hasNpc(e.kind) ? e.kind : 'elder';
-          ensureKind('npc:' + style, 16, 16, 1, () => getFrameImageData('npc:' + style, 0));
+          ensureKind('npc:' + style, 16, 16, 2, (f) => getFrameImageData('npc:' + style, f));
         } else if (e.type === 'enemy' && D.ENEMIES && D.ENEMIES[e.kind]) {
           const kind = SGB.Sprites && SGB.Sprites.hasEnemy && SGB.Sprites.hasEnemy(e.kind) ? e.kind : 'stalfos';
           ensureKind('enemy:' + kind, 16, 16, 4, (f) => getFrameImageData(kind, f));
@@ -3601,73 +4113,30 @@
     const chestOpenKind = hasChest
       ? ensureKind('static:chest_open', 16, 16, 1, () => getFrameImageData('chest_open', 0))
       : 0;
-    const slashKind = ensureKind('slash', 32, 32, 8, (f) => customCanvasFrame(32, 32, (g) => drawSlashFrame(g, f >> 1, f & 1)));
+    const slashKind = ensureKind('slash', 40, 40, 8, (f) => customCanvasFrame(40, 40, (g) => drawSlashFrame(g, f >> 1, f & 1)));
     const shotKind = ensureKind('shot', 8, 8, 1, () => customCanvasFrame(8, 8, drawShotFrame));
-    const beamHKind = ensureKind('beam_h', 16, 8, 1, () => customCanvasFrame(16, 8, (g) => {
-      g.fillStyle = '#6ec8ff'; g.fillRect(0, 2, 15, 4); g.fillRect(2, 1, 11, 6); g.fillRect(4, 0, 7, 8);
-      g.fillStyle = '#ffffff'; g.fillRect(2, 3, 12, 2); g.fillRect(4, 2, 8, 4);
-      g.fillStyle = '#ffe27a'; g.fillRect(0, 2, 2, 4);
+    const beamHKind = ensureKind('beam_h', 24, 16, 1, () => customCanvasFrame(24, 16, (g) => {
+      g.translate(12, 8);
+      drawBeamBody(g);
     }));
-    const beamVKind = ensureKind('beam_v', 8, 16, 1, () => customCanvasFrame(8, 16, (g) => {
-      g.fillStyle = '#6ec8ff'; g.fillRect(2, 0, 4, 15); g.fillRect(1, 2, 6, 11); g.fillRect(0, 4, 8, 7);
-      g.fillStyle = '#ffffff'; g.fillRect(3, 2, 2, 12); g.fillRect(2, 4, 4, 8);
-      g.fillStyle = '#ffe27a'; g.fillRect(2, 0, 4, 2);
+    const beamVKind = ensureKind('beam_v', 16, 24, 1, () => customCanvasFrame(16, 24, (g) => {
+      g.translate(8, 12);
+      g.rotate(Math.PI / 2);
+      drawBeamBody(g);
     }));
-    const arrowHKind = ensureKind('arrow_h', 8, 8, 1, () => customCanvasFrame(8, 8, (g) => {
-      g.fillStyle = '#3b2a1a'; g.fillRect(0, 3, 5, 2);
-      g.fillStyle = '#d9b26f'; g.fillRect(1, 3, 4, 1);
-      g.fillStyle = '#e8edf5'; g.fillRect(5, 1, 3, 6); g.fillRect(6, 2, 2, 4);
-      g.fillStyle = '#ffd0d8'; g.fillRect(5, 3, 2, 2);
-      g.fillStyle = '#ff6d6d'; g.fillRect(0, 2, 1, 4);
+    const arrowHKind = ensureKind('arrow_h', 16, 16, 1, () => getFrameImageData('arrow', 0));
+    const arrowVKind = ensureKind('arrow_v', 16, 16, 1, () => customCanvasFrame(16, 16, (g) => {
+      g.translate(8, 8);
+      g.rotate(Math.PI / 2);
+      g.drawImage(SGB.Sprites.getFrame('arrow', 0), -8, -8);
     }));
-    const arrowVKind = ensureKind('arrow_v', 8, 8, 1, () => customCanvasFrame(8, 8, (g) => {
-      g.fillStyle = '#3b2a1a'; g.fillRect(3, 0, 2, 5);
-      g.fillStyle = '#d9b26f'; g.fillRect(3, 1, 1, 4);
-      g.fillStyle = '#e8edf5'; g.fillRect(1, 5, 6, 3); g.fillRect(2, 6, 4, 2);
-      g.fillStyle = '#ffd0d8'; g.fillRect(3, 5, 2, 2);
-      g.fillStyle = '#ff6d6d'; g.fillRect(2, 0, 4, 1);
-    }));
-    const heartFullKind = ensureKind('heart_full', 8, 8, 1, () => customCanvasFrame(8, 8, (g) => drawHeartFrame(g, true)));
-    const heartEmptyKind = ensureKind('heart_empty', 8, 8, 1, () => customCanvasFrame(8, 8, (g) => drawHeartFrame(g, false)));
-    const paintMask = (g, rows, color, ox, oy) => {
-      g.fillStyle = color;
-      for (let y = 0; y < rows.length; y++) {
-        for (let x = 0; x < rows[y].length; x++) {
-          if (rows[y].charAt(x) === '1') g.fillRect((ox || 0) + x, (oy || 0) + y, 1, 1);
-        }
-      }
-    };
-    const fireballKind = ensureKind('fireball', 8, 8, 2, (f) => customCanvasFrame(8, 8, (g) => {
-      const off = f ? 1 : 0;
-      g.fillStyle = '#7a1c0c'; g.fillRect(1, 2 + off, 6, 4); g.fillRect(2 + off, 1, 4, 6);
-      g.fillStyle = '#ff6d1e'; g.fillRect(2, 2 + off, 4, 4); g.fillRect(2 + off, 2, 4, 4);
-      g.fillStyle = '#ffb43a'; g.fillRect(2 + off, 2, 3, 3);
-      g.fillStyle = '#fff3a8'; g.fillRect(3, 3, 2, 2);
-    }));
-    const hudFlameKind = ensureKind('hud_flame', 8, 8, 2, (f) => customCanvasFrame(8, 8, (g) => {
-      const outer = ['00011000', '00111100', '00111100', '01111110', '01111110', '01111110', '00111100', '00011000'];
-      const inner = ['00000000', '00011000', '00011000', '00111100', '00111100', '00111100', '00011000', '00000000'];
-      paintMask(g, outer, f ? '#ff6d1e' : '#43506e', 0, 0);
-      if (f) {
-        paintMask(g, inner, '#ffcf4a', 0, 0);
-        g.fillStyle = '#fff3c2'; g.fillRect(3, 3, 2, 3);
-      }
-    }));
-    const manaPipKind = ensureKind('mana_pip', 8, 8, 2, (f) => customCanvasFrame(8, 8, (g) => {
-      const shape = ['00000000', '00111100', '01111110', '01111110', '01111110', '00111100', '00000000', '00000000'];
-      paintMask(g, shape, f ? '#3f8cff' : '#2b3560', 0, 0);
-      if (f) {
-        g.fillStyle = '#9ae8ff'; g.fillRect(2, 2, 3, 2);
-        g.fillStyle = '#ffffff'; g.fillRect(2, 2, 1, 1);
-      } else {
-        g.fillStyle = '#43506e'; g.fillRect(2, 2, 4, 1);
-      }
-    }));
-    const hudRupeeKind = ensureKind('hud_rupee', 8, 8, 1, () => customCanvasFrame(8, 8, (g) => {
-      const gem = ['00011000', '00111100', '01111110', '01101110', '01111110', '00111100', '00011000', '00000000'];
-      paintMask(g, gem, '#3fbf68', 0, 0);
-      g.fillStyle = '#b8ffd0'; g.fillRect(2, 2, 1, 3);
-      g.fillStyle = '#1a6b36'; g.fillRect(4, 3, 1, 2);
+    const heartFullKind = ensureKind('heart_full', 16, 16, 1, () => customCanvasFrame(16, 16, (g) => drawHeartFrame(g, true)));
+    const heartEmptyKind = ensureKind('heart_empty', 16, 16, 1, () => customCanvasFrame(16, 16, (g) => drawHeartFrame(g, false)));
+    const fireballKind = ensureKind('fireball', 16, 16, 2, (f) => customCanvasFrame(16, 16, (g) => drawFireballFrame(g, f)));
+    const hudFlameKind = ensureKind('hud_flame', 8, 8, 2, (f) => customCanvasFrame(8, 8, (g) => drawHudFlameFrame(g, !!f)));
+    const manaPipKind = ensureKind('mana_pip', 8, 8, 2, (f) => customCanvasFrame(8, 8, (g) => drawManaPipFrame(g, !!f)));
+    const hudRupeeKind = ensureKind('hud_rupee', 16, 16, 1, () => customCanvasFrame(16, 16, (g) => {
+      try { const mini = SGB.Sprites.getMiniRupee('green'); if (mini) g.drawImage(mini, 0, 0); } catch (err) { /* ignore */ }
     }));
     const hudDigitKind = ensureKind('hud_digit', 8, 8, 16, (f) => customCanvasFrame(8, 8, (g) => {
       if (f >= 10) return;
@@ -3681,27 +4150,8 @@
         }
       }
     }));
-    const slotFrameKind = ensureKind('slot_frame', 16, 16, 2, (f) => customCanvasFrame(16, 16, (g) => {
-      if (f) {
-        // highlighted selected slot: bright cyan double frame with white corners
-        g.fillStyle = '#0d1b2a';
-        g.fillRect(1, 0, 14, 1); g.fillRect(1, 15, 14, 1);
-        g.fillRect(0, 1, 1, 14); g.fillRect(15, 1, 1, 14);
-        g.fillStyle = '#7ff3ff';
-        g.fillRect(1, 1, 14, 1); g.fillRect(1, 14, 14, 1);
-        g.fillRect(1, 1, 1, 14); g.fillRect(14, 1, 1, 14);
-        g.fillStyle = '#ffffff';
-        g.fillRect(1, 1, 2, 2); g.fillRect(13, 1, 2, 2);
-        g.fillRect(1, 13, 2, 2); g.fillRect(13, 13, 2, 2);
-        return;
-      }
-      g.fillStyle = '#ffcf4a';
-      g.fillRect(1, 0, 14, 1); g.fillRect(1, 15, 14, 1);
-      g.fillRect(0, 1, 1, 14); g.fillRect(15, 1, 1, 14);
-      g.fillStyle = '#fff3c2';
-      g.fillRect(1, 0, 2, 1); g.fillRect(13, 0, 2, 1);
-      g.fillRect(1, 15, 2, 1); g.fillRect(13, 15, 2, 1);
-    }));
+    const slotFrameKind = ensureKind('slot_frame', 16, 16, 2, (f) => customCanvasFrame(16, 16, (g) => drawSlotFrame(g, !!f)));
+    const slotBgKind = ensureKind('slot_bg', 16, 16, 2, (f) => customCanvasFrame(16, 16, (g) => drawSlotBg(g, !!f)));
     const talkIconKind = ensureKind('talk_icon', 8, 8, 1, () => customCanvasFrame(8, 8, (g) => {
       g.fillStyle = '#12102a';
       g.fillRect(1, 0, 6, 1); g.fillRect(0, 1, 8, 3); g.fillRect(1, 4, 6, 1);
@@ -3712,7 +4162,7 @@
       g.fillRect(2, 2, 1, 1); g.fillRect(4, 2, 1, 1);
     }));
     const itemKindIds = ['wateringcan', 'bow', 'boomerang', 'axe', 'pickaxe', 'bomb', 'apple', 'apple', 'apple', 'apple', 'apple'].map((sk) =>
-      ensureKind('static:' + sk, 16, 16, 1, () => getFrameImageData(sk, 0)));
+      ensureKind('static:' + sk, 16, 16, sk === 'boomerang' ? 4 : 1, (f) => getFrameImageData(sk, f)));
     const hasSapling = ordered.some((k) => (sections[k].entities || []).some((e) => e && e.type === 'sapling'));
     const appletreeKind = hasSapling
       ? ensureKind('static:appletree', 16, 16, 1, () => getFrameImageData('appletree', 0))
@@ -3722,11 +4172,12 @@
     const dropRupeeRedKind = ensureKind('static:rupee:red', 16, 16, 1, () => getFrameImageData('rupee:red', 0));
 
     const allFrames = [];
+    const allFrameKeys = [];
     kindList.forEach((kind) => {
       kind.frameStart = allFrames.length;
-      kind.frames.forEach((f) => allFrames.push(f));
+      kind.frames.forEach((f) => { allFrames.push(f); allFrameKeys.push(kind.key); });
     });
-    const spriteAtlas = quantizeSpriteFrames(allFrames);
+    const spriteAtlas = quantizeSpriteFrames(allFrames, allFrameKeys);
     if (spriteAtlas.tiles.length > 512) throw new Error('Too many sprite tiles for the SNES (' + spriteAtlas.tiles.length + ')');
     const frameData = [];
     const kindDescBytes = new Uint8Array(kindList.length * 8);
@@ -3749,6 +4200,13 @@
     if (frameData.length > 0x1000) throw new Error('Sprite frame table too large for the cartridge');
     if (kindDescBytes.length > 0x1FC0) throw new Error('Too many sprite kinds for the cartridge');
 
+    // 2. background atlas (8bpp, 256 colours) + HUD strip + UI/font tiles
+    const worldTileBudget = 512 - countUiFontTiles() - 4;
+    const world = renderWorldTileMap(project, ordered, spriteAtlas, worldTileBudget);
+    const atlas = world.atlas;
+    const ui = addUiAndFontTiles(atlas);
+    if (atlas.tiles.length > 512) throw new Error('Too many background tiles for the SNES (' + atlas.tiles.length + ')');
+
     // 3. allocate banks 3+ for music, tilemaps, dialogue pages, collision and entity lists
     const alloc = makeAllocator(3);
     const musicBlob = buildMusicBlob(project);
@@ -3763,7 +4221,7 @@
     const areaEntityPtrs = [];
     const areaExitPtrs = [];
     const descBytes = new Uint8Array(32 * 32);
-    const secTilemaps = ordered.map((k) => makeAreaTilemap(project, k, world, ui.fontMap, ui.uiDark, ui.uiTop, ui.uiBottom, project.title));
+    const secTilemaps = ordered.map((k) => makeAreaTilemap(project, k, world));
     const tunes = Array.isArray(project.tunes) ? project.tunes : [];
     const tuneIndexFor = (sec) => {
       if (!tunes.length) return 0xFF;
@@ -3778,7 +4236,7 @@
       (sec.entities || []).forEach((e, ei) => {
         if (!e || e.type !== 'npc') return;
         if ((sec.entities || []).length > 32 && ei >= 32) return;
-        const dlg = makeDialogueBlock(e.name, e.text, ui.fontMap, ui.uiDark, ui.uiTop, ui.uiBottom);
+        const dlg = makeDialogueBlock(e.name, e.text, ui.fontMap, ui.uiDark, ui.uiTop, ui.uiBottom, world.hudRowWords[2]);
         const blk = alloc.alloc(dlg.bytes.length, 4);
         blk.place(dlg.bytes);
         const pLo = (blk.addr + dlg.promptOffset) & 255;
@@ -3810,7 +4268,7 @@
         if (nsec && areaByKey.hasOwnProperty(nk) && areaByKey[nk] !== areaIdx) {
           text = 'EXIT ' + label;
         }
-        exitBytes.set(makeTextRow(text, ui.fontMap, ui.uiDark, 10), dir * 64);
+        exitBytes.set(makeTextRow(text, ui.fontMap, world.hudRowWords[2], 10), dir * 64);
       });
       const xb = alloc.alloc(256, 4);
       xb.place(exitBytes);
@@ -3959,10 +4417,10 @@
 
     // 4. build 65816 code
     const assets = {
-      bgTileBank: 1, bgTileLen: atlas.tiles.length * 32,
+      bgTileBank: 1, bgTileLen: atlas.tiles.length * 64,
       spriteTileBank: 2, spriteTileLen: spriteAtlas.tiles.length * 32,
       heroKind, shieldKind, slashKind, shotKind, beamHKind, beamVKind, heartFullKind, heartEmptyKind,
-      fireballKind, hudFlameKind, manaPipKind, hudRupeeKind, hudDigitKind, slotFrameKind, talkIconKind,
+      fireballKind, hudFlameKind, manaPipKind, hudRupeeKind, hudDigitKind, slotFrameKind, slotBgKind, talkIconKind,
       arrowHKind, arrowVKind, itemKindIds, appletreeKind, chestOpenKind,
       weatherBank: weatherBlk.bank, weatherAddr: weatherBlk.addr,
       dropRupeeGreenKind, dropRupeeBlueKind, dropRupeeRedKind
@@ -3981,8 +4439,7 @@
     else throw new Error('Project is too large for a LoROM cartridge');
     const rom = new Uint8Array(numBanks * 0x8000);
     // bank 0 data tables
-    rom.set(bgPalettes, 0x4000);
-    rom.set(spriteAtlas.palettes, 0x4100);
+    rom.set(world.cgram, 0x4000);
     rom.set(new Uint8Array(ui.fontMap.buffer), 0x4200);
     rom[0x4300] = ui.uiDark & 255; rom[0x4301] = (ui.uiDark >> 8) & 255;
     rom[0x4302] = ui.uiTop & 255; rom[0x4303] = (ui.uiTop >> 8) & 255;
@@ -3992,7 +4449,7 @@
     rom[0x4721] = startCol;
     rom[0x4722] = startRow;
     itemKindIds.forEach((id, i) => { rom[0x4730 + i] = id & 255; });
-    rom.set(makeTextRow('', ui.fontMap, ui.uiDark), 0x4740);
+    rom.set(makeTextRow('', ui.fontMap, world.hudRowWords[2]), 0x4740);
     // grass tile patch (2×2 BG tiles) for chopping trees and breaking boulders
     const grassEntries = world.entryMap.get('grass') || [0, 0, 0, 0];
     const grassPatch = new Uint8Array(8);
@@ -4008,8 +4465,8 @@
     rom.set(makeSnowSwayTable(), 0x4940);
     rom.set(new Uint8Array(frameData), 0x5000);
     rom.set(kindDescBytes, 0x6000);
-    // bank 1 BG tiles
-    atlas.tiles.forEach((t, i) => rom.set(t, 0x8000 + i * 32));
+    // bank 1 BG tiles (8bpp, 64 bytes per 8x8 tile)
+    atlas.tiles.forEach((t, i) => rom.set(t, 0x8000 + i * 64));
     // bank 2 sprite tiles
     spriteAtlas.tiles.forEach((t, i) => rom.set(t, 0x10000 + i * 32));
     // allocated blocks
@@ -4110,7 +4567,7 @@
     a.label('vb0'); a.bitAbs(0x4212); a.bpl('vb0');
     a.label('vb0b'); a.bitAbs(0x4212); a.bpl('vb0b');
     a.lda8(0x02); a.sta(0x2101); // OBJSEL: 8x8/16x16, name base word $4000
-    a.lda8(0x01); a.sta(0x2105); // BGMODE: mode 1
+    a.lda8(0x03); a.sta(0x2105); // BGMODE: mode 3 (BG1 8bpp 256 colours, BG2 4bpp weather)
     a.lda8(0x7C); a.sta(0x2107); // BG1SC tilemap word $7C00 (base 31 * $400 words)
     a.lda8(0x60); a.sta(0x210B); // BG1 tiles word $0000, BG2 weather tiles word $6000
     a.lda8(0x00);
@@ -4118,12 +4575,10 @@
       0x211E, 0x211F, 0x2120, 0x2123, 0x2124, 0x2125, 0x2126, 0x2127, 0x2128, 0x2129, 0x212A,
       0x212B, 0x212C, 0x212D, 0x212E, 0x212F, 0x2130, 0x2131, 0x2132, 0x2133].forEach((r) => a.sta(r));
     a.lda8(0x00); a.sta(0x210D); a.sta(0x210D);
-    a.lda8(0x00); a.sta(0x210E); a.sta(0x210E);
+    a.lda8(0xFF); a.sta(0x210E); a.sta(0x210E); // BG1VOFS = -1 so tilemap row 0 sits at the top line
     a.lda8(0x80); a.sta(0x2115);
     a.lda8(0x00); a.sta(0x2121);
-    dmaSetupFinal(a, 0x00, 0xC000, 0x22, 0x0100, 0x00);
-    a.lda8(0x80); a.sta(0x2121);
-    dmaSetupFinal(a, 0x00, 0xC100, 0x22, 0x0100, 0x00);
+    dmaSetupFinal(a, 0x00, 0xC000, 0x22, 0x0200, 0x00);
     a.lda8(0x00); a.sta(0x2116); a.sta(0x2117);
     dmaSetupFinal(a, assets.bgTileBank, 0x8000, 0x18, assets.bgTileLen, 0x01);
     a.lda8(0x00); a.sta(0x2116); a.lda8(0x40); a.sta(0x2117);
@@ -4183,6 +4638,7 @@
     const beamHKind = assets.beamHKind, beamVKind = assets.beamVKind;
     const fireballKind = assets.fireballKind, hudFlameKind = assets.hudFlameKind, manaPipKind = assets.manaPipKind;
     const hudRupeeKind = assets.hudRupeeKind, hudDigitKind = assets.hudDigitKind, slotFrameKind = assets.slotFrameKind;
+    const slotBgKind = assets.slotBgKind || 0;
     const talkIconKind = assets.talkIconKind;
     const arrowHKind = assets.arrowHKind, arrowVKind = assets.arrowVKind;
     const boomerangKind = (assets.itemKindIds || [])[2];
@@ -4467,6 +4923,12 @@
     a.ldaAbs(Z.pageLo); a.sta(0x4302); a.ldaAbs(Z.pageHi); a.sta(0x4303); a.ldaAbs(Z.pageBank); a.sta(0x4304);
     a.lda8(0x80); a.sta(0x4305); a.lda8(0x01); a.sta(0x4306);
     a.lda8(0x01); a.sta(0x420B);
+    // clear the HUD prompt row while the dialogue panel is open
+    a.lda8(0x40); a.sta(0x2116); a.lda8(0x7C); a.sta(0x2117);
+    a.lda8(0x01); a.sta(0x4300); a.lda8(0x18); a.sta(0x4301);
+    a.lda8(0x40); a.sta(0x4302); a.lda8(0xC7); a.sta(0x4303); a.lda8(0x00); a.sta(0x4304);
+    a.lda8(0x40); a.sta(0x4305); a.lda8(0x00); a.sta(0x4306);
+    a.lda8(0x01); a.sta(0x420B);
     a.stz(Z.dmaMode); a.rts();
     a.label('pdRestore');
     a.lda8(0xC0); a.sta(0x2116); a.lda8(0x7E); a.sta(0x2117);
@@ -4589,10 +5051,10 @@
     a.lda8(heartEmptyKind);
     a.label('boHeartKind');
     a.sta(0x42);
-    a.ldaAbs(0x30); a.asl(); a.sta(0x31);
-    a.ldaAbs(0x30); a.asl(); a.asl(); a.asl();
-    a.clc(); a.adcAbs(0x31); a.clc(); a.adc8(4); a.sta(0x40);
-    a.lda8(0x07); a.sta(0x41);
+    a.ldaAbs(0x30); a.sta(0x32);
+    a.asl(); a.asl(); a.asl(); a.asl();
+    a.sec(); a.sbcAbs(0x32); a.clc(); a.adc8(6); a.sta(0x40);
+    a.lda8(0x06); a.sta(0x41);
     a.stz(0x43); a.stz(0x44);
     a.jsr('drawSprite');
     a.incAbs(0x30);
@@ -4606,8 +5068,8 @@
     a.label('boFlameSet');
     a.sta(0x43);
     a.lda8(hudFlameKind); a.sta(0x42);
-    a.lda8(38); a.sta(0x40);
-    a.lda8(0x07); a.sta(0x41);
+    a.lda8(54); a.sta(0x40);
+    a.lda8(0x06); a.sta(0x41);
     a.stz(0x44);
     a.jsr('drawSprite');
     // mana pips
@@ -4621,9 +5083,9 @@
     a.label('boManaFrame');
     a.sta(0x43);
     a.lda8(manaPipKind); a.sta(0x42);
-    a.ldaAbs(0x30); a.asl(); a.sta(0x31);
-    a.asl(); a.clc(); a.adcAbs(0x31); a.clc(); a.adc8(49); a.sta(0x40);
-    a.lda8(0x07); a.sta(0x41);
+    a.ldaAbs(0x30); a.sta(0x31);
+    a.asl(); a.asl(); a.clc(); a.adcAbs(0x31); a.clc(); a.adc8(64); a.sta(0x40);
+    a.lda8(0x08); a.sta(0x41);
     a.stz(0x44);
     a.jsr('drawSprite');
     a.incAbs(0x30);
@@ -4631,8 +5093,8 @@
     a.label('boManaDone');
     // rupee counter (icon + 3 BCD digits)
     a.lda8(hudRupeeKind); a.sta(0x42);
-    a.lda8(92); a.sta(0x40);
-    a.lda8(0x07); a.sta(0x41);
+    a.lda8(206); a.sta(0x40);
+    a.lda8(0x06); a.sta(0x41);
     a.stz(0x43); a.stz(0x44);
     a.jsr('drawSprite');
     a.ldaAbs(0x0D01); a.and8(0x0F); a.sta(0x30);
@@ -4643,8 +5105,8 @@
     a.label('boDigitH');
     a.sta(0x43);
     a.lda8(hudDigitKind); a.sta(0x42);
-    a.lda8(102); a.sta(0x40);
-    a.lda8(0x07); a.sta(0x41);
+    a.lda8(216); a.sta(0x40);
+    a.lda8(0x06); a.sta(0x41);
     a.stz(0x44); a.jsr('drawSprite');
     a.ldaAbs(0x30); a.oraAbs(0x31); a.bne('boDigitTVal');
     a.lda8(10); a.bra('boDigitTSet');
@@ -4653,21 +5115,23 @@
     a.label('boDigitTSet');
     a.sta(0x43);
     a.lda8(hudDigitKind); a.sta(0x42);
-    a.lda8(108); a.sta(0x40);
-    a.lda8(0x07); a.sta(0x41);
+    a.lda8(222); a.sta(0x40);
+    a.lda8(0x06); a.sta(0x41);
     a.stz(0x44); a.jsr('drawSprite');
     a.ldaAbs(0x32); a.sta(0x43);
     a.lda8(hudDigitKind); a.sta(0x42);
-    a.lda8(114); a.sta(0x40);
-    a.lda8(0x07); a.sta(0x41);
+    a.lda8(228); a.sta(0x40);
+    a.lda8(0x06); a.sta(0x41);
     a.stz(0x44); a.jsr('drawSprite');
+    // inventory belt sits at the bottom centre of the playfield like Play Test
+    a.lda8(0x20); a.sta(Z.sprPrio);
     // inventory belt slot frames
     a.stz(0x30);
     a.label('boSlotFrameLoop');
     a.ldaAbs(0x30); a.asl(); a.sta(0x31);
     a.ldaAbs(0x30); a.asl(); a.asl(); a.asl(); a.asl();
-    a.clc(); a.adcAbs(0x31); a.clc(); a.adc8(4); a.sta(0x40);
-    a.lda8(0x0F); a.sta(0x41);
+    a.clc(); a.adcAbs(0x31); a.clc(); a.adc8(93); a.sta(0x40);
+    a.lda8(200); a.sta(0x41);
     a.lda8(slotFrameKind); a.sta(0x42);
     a.ldaAbs(0x30); a.cmpAbs(0x0D0A); a.bne('boSlotFrameNorm');
     a.lda8(1); a.bra('boSlotFrameSel');
@@ -4693,8 +5157,8 @@
     a.txa(); a.sta(0x30);
     a.asl(); a.sta(0x31);
     a.ldaAbs(0x30); a.asl(); a.asl(); a.asl(); a.asl();
-    a.clc(); a.adcAbs(0x31); a.clc(); a.adc8(4); a.sta(0x40);
-    a.lda8(0x15); a.sta(0x41);
+    a.clc(); a.adcAbs(0x31); a.clc(); a.adc8(93); a.sta(0x40);
+    a.lda8(206); a.sta(0x41);
     a.ldaAbs(0x59); a.beq('boSlotCountOnes');
     a.sta(0x43);
     a.lda8(hudDigitKind); a.sta(0x42);
@@ -4704,7 +5168,7 @@
     a.ldaAbs(0x58); a.sta(0x43);
     a.lda8(hudDigitKind); a.sta(0x42);
     a.ldaAbs(0x40); a.clc(); a.adc8(8); a.sta(0x40);
-    a.lda8(0x15); a.sta(0x41);
+    a.lda8(206); a.sta(0x41);
     a.stz(0x44);
     a.phx(); a.jsr('drawSprite'); a.plx();
     a.label('boSlotCountNext');
@@ -4717,8 +5181,8 @@
     a.txa(); a.sta(0x30);
     a.asl(); a.sta(0x31);
     a.ldaAbs(0x30); a.asl(); a.asl(); a.asl(); a.asl();
-    a.clc(); a.adcAbs(0x31); a.clc(); a.adc8(4); a.sta(0x40);
-    a.lda8(0x0F); a.sta(0x41);
+    a.clc(); a.adcAbs(0x31); a.clc(); a.adc8(93); a.sta(0x40);
+    a.lda8(200); a.sta(0x41);
     a.ldaAbs(0x57); a.decA(); a.tay8(); a.ldaAbsY(0xC730); a.sta(0x42);
     a.stz(0x43); a.stz(0x44);
     a.phx(); a.jsr('drawSprite'); a.plx();
@@ -4727,14 +5191,29 @@
     a.ldaAbs(0x0D0D); a.beq('boSlotItemNext');
     a.ldaAbs(0x30); a.asl(); a.sta(0x31);
     a.ldaAbs(0x30); a.asl(); a.asl(); a.asl(); a.asl();
-    a.clc(); a.adcAbs(0x31); a.clc(); a.adc8(13); a.sta(0x40);
-    a.lda8(0x17); a.sta(0x41);
+    a.clc(); a.adcAbs(0x31); a.clc(); a.adc8(104); a.sta(0x40);
+    a.lda8(208); a.sta(0x41);
     a.lda8(manaPipKind); a.sta(0x42);
     a.lda8(1); a.sta(0x43);
     a.stz(0x44);
     a.phx(); a.jsr('drawSprite'); a.plx();
     a.label('boSlotItemNext');
     a.inx(); a.cpx16(4); a.bne('boSlotItemLoop');
+    // slot panel backgrounds (drawn last so icons and frames sit on top of them)
+    a.stz(0x30);
+    a.label('boSlotBgLoop');
+    a.ldaAbs(0x30); a.asl(); a.sta(0x31);
+    a.ldaAbs(0x30); a.asl(); a.asl(); a.asl(); a.asl();
+    a.clc(); a.adcAbs(0x31); a.clc(); a.adc8(93); a.sta(0x40);
+    a.lda8(200); a.sta(0x41);
+    a.lda8(slotBgKind); a.sta(0x42);
+    a.ldaAbs(0x30); a.cmpAbs(0x0D0A); a.bne('boSlotBgNorm');
+    a.lda8(1); a.bra('boSlotBgSet');
+    a.label('boSlotBgNorm'); a.lda8(0);
+    a.label('boSlotBgSet'); a.sta(0x43);
+    a.stz(0x44);
+    a.jsr('drawSprite');
+    a.incAbs(0x30); a.ldaAbs(0x30); a.cmp8(4); a.bne('boSlotBgLoop');
     // speech bubble above the nearby NPC
     a.ldaAbs(Z.dialogueActive); a.bne('boNoTalk');
     a.ldaAbs(Z.nearNpc); a.beq('boNoTalk');
@@ -4743,7 +5222,7 @@
     for (let i = 0; i < 4; i++) { a.aslAbs(0x58); a.rolAbs(0x59); }
     a.ldxAbs(0x58);
     a.ldaAbsX(0x0802); a.clc(); a.adc8(8); a.sta(0x40);
-    a.ldaAbsX(0x0803); a.clc(); a.adc8(0x1F); a.sta(0x41);
+    a.ldaAbsX(0x0803); a.clc(); a.adc8(0x20); a.sta(0x41);
     a.lda8(talkIconKind); a.sta(0x42);
     a.stz(0x43); a.stz(0x44);
     a.jsr('drawSprite');
@@ -4752,7 +5231,7 @@
     // shield overlay (drawn first so it appears on top of the hero sprite)
     a.ldaAbs(Z.shieldFlag); a.beq('boNoShield');
     a.ldaAbs(Z.heroX); a.sta(0x40);
-    a.ldaAbs(Z.heroY); a.clc(); a.adc8(0x1F); a.sta(0x41);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(0x20); a.sta(0x41);
     a.lda8(shieldKind); a.sta(0x42);
     a.ldaAbs(Z.dir); a.sta(0x43);
     a.stz(0x44);
@@ -4760,11 +5239,11 @@
     a.label('boNoShield');
     // sword slash arc (in front of the hero, matching the Play Test swing arc)
     a.ldaAbs(Z.attackTimer); a.beq('boNoSlash');
-    a.ldaAbs(Z.heroX); a.cmp8(8); a.bcc('slashXZero');
-    a.sec(); a.sbc8(8); a.bra('slashXSet');
+    a.ldaAbs(Z.heroX); a.cmp8(12); a.bcc('slashXZero');
+    a.sec(); a.sbc8(12); a.bra('slashXSet');
     a.label('slashXZero'); a.lda8(0);
     a.label('slashXSet'); a.sta(0x40);
-    a.ldaAbs(Z.heroY); a.clc(); a.adc8(0x17); a.sta(0x41);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(0x14); a.sta(0x41);
     a.lda8(slashKind); a.sta(0x42);
     a.ldaAbs(Z.attackDir); a.asl(); a.sta(0x43);
     a.ldaAbs(Z.attackTimer); a.cmp8(7); a.bcs('slashFrameSet');
@@ -4775,7 +5254,7 @@
     a.label('boNoSlash');
     // hero
     a.ldaAbs(Z.heroX); a.sta(0x40);
-    a.ldaAbs(Z.heroY); a.clc(); a.adc8(0x1F); a.sta(0x41);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(0x20); a.sta(0x41);
     a.lda8(heroKind); a.sta(0x42);
     a.ldaAbs(Z.dir); a.asl(); a.asl(); a.oraAbs(Z.frame); a.sta(0x43);
     a.stz(0x44);
@@ -4788,14 +5267,15 @@
     a.ldaAbsX(0x0800); a.beq('boEntNext');
     a.sta(0x45);
     a.ldaAbsX(0x0802); a.sta(0x40);
-    a.ldaAbsX(0x0803); a.clc(); a.adc8(0x1F); a.sta(0x41);
+    a.ldaAbsX(0x0803); a.clc(); a.adc8(0x20); a.sta(0x41);
     a.ldaAbsX(0x0801); a.sta(0x42);
     a.ldaAbs(0x45); a.cmp8(0x01); a.beq('boNpcFrame');
-    a.ldaAbs(Z.frameCounter); a.lsr(); a.lsr(); a.and8(0x03); a.sta(0x43);
+    a.ldaAbs(Z.frameCounter); a.lsr(); a.lsr(); a.lsr(); a.and8(0x03); a.sta(0x43);
     a.ldaAbsX(0x0808); a.and8(0x01); a.sta(0x44);
     a.bra('boEntDraw');
     a.label('boNpcFrame');
-    a.stz(0x43); a.stz(0x44);
+    a.ldaAbs(Z.frameCounter); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.and8(0x01); a.sta(0x43);
+    a.stz(0x44);
     a.label('boEntDraw');
     a.ldaAbs(0x45); a.cmp8(0x05); a.bne('boEntDrawTree');
     a.ldaAbsX(0x0806); a.cmp8(3); a.bne('boEntDrawTree');
@@ -4805,9 +5285,9 @@
     a.jsr('drawSprite');
     a.plx();
     a.ldaAbsX(0x0802); a.sta(0x40);
-    a.ldaAbsX(0x0803); a.clc(); a.adc8(0x1F); a.sta(0x41);
+    a.ldaAbsX(0x0803); a.clc(); a.adc8(0x20); a.sta(0x41);
     a.ldaAbsX(0x0801); a.sta(0x42);
-    a.ldaAbs(Z.frameCounter); a.lsr(); a.lsr(); a.and8(0x03); a.sta(0x43);
+    a.ldaAbs(Z.frameCounter); a.lsr(); a.lsr(); a.lsr(); a.and8(0x03); a.sta(0x43);
     a.ldaAbsX(0x0808); a.and8(0x01); a.sta(0x44);
     a.label('boEntDrawTree');
     a.phx(); a.jsr('drawSprite'); a.plx();
@@ -4821,7 +5301,7 @@
     a.ldaAbs(Z.frameCounter); a.and8(0x02); a.beq('boNoBomb');
     a.label('boBombDraw');
     a.ldaAbs(0x0D13); a.sta(0x40);
-    a.ldaAbs(0x0D14); a.clc(); a.adc8(0x1F); a.sta(0x41);
+    a.ldaAbs(0x0D14); a.clc(); a.adc8(0x24); a.sta(0x41);
     a.lda8(bombKind); a.sta(0x42);
     a.stz(0x43); a.stz(0x44);
     a.jsr('drawSprite');
@@ -4829,16 +5309,9 @@
     // bomb blast flash
     a.ldaAbs(0x0D17); a.beq('boNoBlast');
     a.ldaAbs(0x0D18); a.sta(0x40);
-    a.ldaAbs(0x0D19); a.clc(); a.adc8(0x1F); a.sta(0x41);
+    a.ldaAbs(0x0D19); a.clc(); a.adc8(0x24); a.sta(0x41);
     a.lda8(fireballKind); a.sta(0x42);
     a.stz(0x43); a.stz(0x44);
-    a.jsr('drawSprite');
-    a.ldaAbs(0x40); a.clc(); a.adc8(8); a.sta(0x40);
-    a.jsr('drawSprite');
-    a.ldaAbs(0x40); a.sec(); a.sbc8(8); a.sta(0x40);
-    a.ldaAbs(0x41); a.clc(); a.adc8(8); a.sta(0x41);
-    a.jsr('drawSprite');
-    a.ldaAbs(0x40); a.clc(); a.adc8(8); a.sta(0x40);
     a.jsr('drawSprite');
     a.label('boNoBlast');
     // projectiles
@@ -4850,22 +5323,28 @@
     a.cmp8(4); a.beq('boArrow');
     a.cmp8(5); a.beq('boBoomerang');
     a.ldaAbsX(0x0A01); a.sta(0x40);
-    a.ldaAbsX(0x0A02); a.clc(); a.adc8(0x1F); a.sta(0x41);
+    a.ldaAbsX(0x0A02); a.clc(); a.adc8(0x20); a.sta(0x41);
     a.lda8(shotKind); a.sta(0x42);
     a.stz(0x43); a.stz(0x44);
     a.phx(); a.jsr('drawSprite'); a.plx();
     a.bra('boProjNext');
     a.label('boFireball');
-    a.ldaAbsX(0x0A01); a.sta(0x40);
-    a.ldaAbsX(0x0A02); a.clc(); a.adc8(0x1F); a.sta(0x41);
+    a.ldaAbsX(0x0A01); a.cmp8(8); a.bcc('boFireXZero');
+    a.sec(); a.sbc8(8); a.bra('boFireXSet');
+    a.label('boFireXZero'); a.lda8(0);
+    a.label('boFireXSet'); a.sta(0x40);
+    a.ldaAbsX(0x0A02); a.clc(); a.adc8(0x18); a.sta(0x41);
     a.lda8(fireballKind); a.sta(0x42);
     a.ldaAbs(Z.frameCounter); a.lsr(); a.lsr(); a.and8(0x01); a.sta(0x43);
     a.stz(0x44);
     a.phx(); a.jsr('drawSprite'); a.plx();
     a.bra('boProjNext');
     a.label('boArrow');
-    a.ldaAbsX(0x0A01); a.sta(0x40);
-    a.ldaAbsX(0x0A02); a.clc(); a.adc8(0x1F); a.sta(0x41);
+    a.ldaAbsX(0x0A01); a.cmp8(8); a.bcc('boArrowXZero');
+    a.sec(); a.sbc8(8); a.bra('boArrowXSet');
+    a.label('boArrowXZero'); a.lda8(0);
+    a.label('boArrowXSet'); a.sta(0x40);
+    a.ldaAbsX(0x0A02); a.clc(); a.adc8(0x18); a.sta(0x41);
     a.ldaAbsX(0x0A03); a.beq('boArrowVert');
     a.lda8(arrowHKind); a.sta(0x42);
     a.ldaAbsX(0x0A03); a.bmi('boArrowLeft');
@@ -4885,26 +5364,35 @@
     a.phx(); a.jsr('drawSprite'); a.plx();
     a.bra('boProjNext');
     a.label('boBoomerang');
-    a.ldaAbsX(0x0A01); a.sec(); a.sbc8(4); a.sta(0x40);
-    a.ldaAbsX(0x0A02); a.sec(); a.sbc8(4); a.clc(); a.adc8(0x1F); a.sta(0x41);
+    a.ldaAbsX(0x0A01); a.cmp8(8); a.bcc('boBmXZero');
+    a.sec(); a.sbc8(8); a.bra('boBmXSet');
+    a.label('boBmXZero'); a.lda8(0);
+    a.label('boBmXSet'); a.sta(0x40);
+    a.ldaAbsX(0x0A02); a.clc(); a.adc8(0x18); a.sta(0x41);
     a.lda8(boomerangKind); a.sta(0x42);
-    a.stz(0x43);
-    a.ldaAbs(Z.frameCounter); a.lsr(); a.lsr(); a.and8(3); a.sta(0x44);
+    a.ldaAbs(Z.frameCounter); a.lsr(); a.lsr(); a.and8(3); a.sta(0x43);
+    a.stz(0x44);
     a.phx(); a.jsr('drawSprite'); a.plx();
     a.bra('boProjNext');
     a.label('boBeam');
     a.ldaAbsX(0x0A05); a.sta(0x45);
     a.cmp8(2); a.bcc('boBeamVert');
-    a.ldaAbsX(0x0A01); a.sec(); a.sbc8(4); a.sta(0x40);
-    a.ldaAbsX(0x0A02); a.clc(); a.adc8(0x1F); a.sta(0x41);
+    a.ldaAbsX(0x0A01); a.cmp8(12); a.bcc('boBeamHXZero');
+    a.sec(); a.sbc8(12); a.bra('boBeamHXSet');
+    a.label('boBeamHXZero'); a.lda8(0);
+    a.label('boBeamHXSet'); a.sta(0x40);
+    a.ldaAbsX(0x0A02); a.clc(); a.adc8(0x18); a.sta(0x41);
     a.lda8(beamHKind); a.sta(0x42);
     a.stz(0x43); a.stz(0x44);
     a.ldaAbs(0x45); a.cmp8(2); a.bne('boBeamDraw');
     a.lda8(1); a.sta(0x44);
     a.bra('boBeamDraw');
     a.label('boBeamVert');
-    a.ldaAbsX(0x0A01); a.sta(0x40);
-    a.ldaAbsX(0x0A02); a.clc(); a.adc8(0x1B); a.sta(0x41);
+    a.ldaAbsX(0x0A01); a.cmp8(8); a.bcc('boBeamVXZero');
+    a.sec(); a.sbc8(8); a.bra('boBeamVXSet');
+    a.label('boBeamVXZero'); a.lda8(0);
+    a.label('boBeamVXSet'); a.sta(0x40);
+    a.ldaAbsX(0x0A02); a.clc(); a.adc8(0x14); a.sta(0x41);
     a.lda8(beamVKind); a.sta(0x42);
     a.stz(0x43); a.stz(0x44);
     a.ldaAbs(0x45); a.beq('boBeamDraw');
@@ -4949,14 +5437,23 @@
     a.label('dsMulDone');
     a.ldxAbs(0x4A);
     a.ldaAbs(0x41); a.sta(0x4D);
+    a.ldaAbs(0x44); a.and8(0x02); a.beq('dsRowYOk');
+    a.ldaAbs(0x46); a.decA(); a.asl(); a.asl(); a.asl();
+    a.clc(); a.adcAbs(0x4D); a.sta(0x4D);
+    a.label('dsRowYOk');
+    a.ldaAbs(0x40); a.sta(0x4C);
+    a.ldaAbs(0x44); a.and8(0x01); a.beq('dsColXOk');
+    a.ldaAbs(0x45); a.decA(); a.asl(); a.asl(); a.asl();
+    a.clc(); a.adcAbs(0x4C); a.sta(0x4C);
+    a.label('dsColXOk');
     a.stz(0x47);
     a.label('dsRowLoop');
     a.ldaAbs(0x47); a.cmpAbs(0x46); a.bcs('dsDone');
-    a.ldaAbs(0x40); a.sta(0x4C);
+    a.ldaAbs(0x4C); a.sta(0x4E);
     a.stz(0x48);
     a.label('dsColLoop');
     a.ldaAbs(0x48); a.cmpAbs(0x45); a.bcs('dsRowNext');
-    a.ldy16(0); a.ldaAbs(0x4C); a.staIndY(0x60);
+    a.ldy16(0); a.ldaAbs(0x4E); a.staIndY(0x60);
     a.ldy16(1); a.ldaAbs(0x4D); a.staIndY(0x60);
     a.ldy16(2); a.ldaAbsX(0xD000); a.staIndY(0x60);
     a.ldaAbsX(0xD001); a.oraAbs(Z.sprPrio); a.sta(0x4F);
@@ -4971,10 +5468,20 @@
     a.clc(); a.ldaAbs(0x60); a.adc8(0x04); a.sta(0x60);
     a.ldaAbs(0x61); a.adc8(0x00); a.sta(0x61);
     a.ldaAbs(0x61); a.cmp8(0x04); a.bcs('dsDone');
-    a.ldaAbs(0x4C); a.clc(); a.adc8(0x08); a.sta(0x4C);
+    a.ldaAbs(0x44); a.and8(0x01); a.beq('dsXRight');
+    a.ldaAbs(0x4E); a.sec(); a.sbc8(0x08); a.sta(0x4E);
+    a.bra('dsXNext');
+    a.label('dsXRight');
+    a.ldaAbs(0x4E); a.clc(); a.adc8(0x08); a.sta(0x4E);
+    a.label('dsXNext');
     a.incAbs(0x48); a.bra('dsColLoop');
     a.label('dsRowNext');
+    a.ldaAbs(0x44); a.and8(0x02); a.beq('dsYDown');
+    a.ldaAbs(0x4D); a.sec(); a.sbc8(0x08); a.sta(0x4D);
+    a.bra('dsYNext');
+    a.label('dsYDown');
     a.ldaAbs(0x4D); a.clc(); a.adc8(0x08); a.sta(0x4D);
+    a.label('dsYNext');
     a.incAbs(0x47); a.jmp('dsRowLoop');
     a.label('dsDone');
     a.rts();
@@ -6097,6 +6604,12 @@
     a.bra('cmAct');
     a.label('cmTick'); a.decAbsX(0x0600);
     a.label('cmAct');
+    a.ldaAbsX(0x0800); a.cmp8(2); a.bne('cmFlipSkip');
+    a.ldaAbsX(0x0601); a.cmp8(2); a.beq('cmFlipOn');
+    a.lda8(0); a.bra('cmFlipSet');
+    a.label('cmFlipOn'); a.lda8(1);
+    a.label('cmFlipSet'); a.staAbsX(0x0808);
+    a.label('cmFlipSkip');
     a.ldaAbsX(0x0601); a.cmp8(4); a.beq('cmDone');
     a.cmp8(0); a.beq('cmUp');
     a.cmp8(1); a.beq('cmDown');
@@ -6876,7 +7389,7 @@
     a.lda8(0x00); a.sta(0x68); a.lda8(0xC8); a.sta(0x69);
     a.label('ufxHeroBuild');
     a.ldaAbs(Z.heroX); a.clc(); a.adc8(8); a.sta(0x51);
-    a.ldaAbs(Z.heroY); a.clc(); a.adc8(41); a.sta(0x52);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(40); a.sta(0x52);
     a.ldaAbs(0x0F09); a.bne('ufxHeroBufB');
     a.lda8(0x00); a.sta(0x66); a.lda8(0x13); a.sta(0x67); a.bra('ufxHeroGo');
     a.label('ufxHeroBufB');
@@ -6889,7 +7402,7 @@
     a.lda8(0); a.sta(0x5A); a.sta(0x5C);
     a.lda8(0xFF); a.sta(0x5B); a.sta(0x5D); a.sta(0x5E);
     a.ldaAbs(Z.heroX); a.clc(); a.adc8(8); a.sta(0x51);
-    a.ldaAbs(Z.heroY); a.clc(); a.adc8(41); a.sta(0x52);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(40); a.sta(0x52);
     a.ldaAbs(0x0F11); a.beq('ufxLightDone');
     a.label('ufxLightLoop');
     a.ldaAbs(0x5C); a.cmpAbs(0x0F11); a.bcs('ufxLightDone');

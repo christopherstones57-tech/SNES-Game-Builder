@@ -167,10 +167,15 @@ jobs:
       - name: Publish the GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.4.21
-          name: SNES Game Builder v1.4.21
+          tag_name: v1.4.22
+          name: SNES Game Builder v1.4.22
           body: |
             SNES Game Builder — a Zelda-style adventure game maker with a block editor, custom block studio, 16×16 4-frame pixel sprites, clue-giving NPCs, sword/shooter/cave-bat/armored-knight enemies, multi-hit bosses, SFX studio, multi-tune composer, full adventure Play Test and .sfc ROM export.
+
+            **New in v1.4.22:**
+            - **Exported ROM graphics match Play Test** — exported `.sfc` ROMs now render their backgrounds in full 256-colour Mode 3 with a shared background/sprite palette, reproducing the Play Test palette colours, baked cast tile shadows, HUD gradient with gold rule and scanlines, and matching heart, mana, rupee, flame and inventory-belt panels.
+            - **Play Test sprites in exported ROMs** — the sword slash arc, sword beams, arrows, boomerang, fireballs, hearts, NPC two-frame animation and enemy movement now use the same artwork and timing as Play Test, and the whole scene is aligned one pixel lower so it lines up exactly with Play Test.
+            - **Full-health sword beam fixed** — the beam now flips as a whole sprite when fired left or up, so its graphic is always drawn correctly instead of tearing into mirrored tiles, and the dialogue panel now clears the stale HUD prompt row.
 
             **New in v1.4.21:**
             - **Dark rooms in exported ROMs** — areas marked dark now dim the playfield in exported `.sfc` ROMs, with a smooth circular pool of light around the hero plus smaller light pools around the nearest torch, campfire or crystal (drawn per scanline with HDMA windows). Collecting the Lantern widens the hero's light for the rest of the run. The HUD stays bright and readable.
