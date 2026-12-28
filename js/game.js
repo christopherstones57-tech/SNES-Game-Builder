@@ -23,7 +23,7 @@
     rupees: 0, hasMapCharm: false, rupeePickups: [], rupeeDrops: [], takenRupees: new Set(),
     shopOpen: false, shopSel: 0, shopPadPrev: { up: false, down: false },
     hasFireball: false, hasLantern: false, mana: 0, spellPickups: [], takenPickups: new Set(), fireballs: [], fireballCooldown: 0, castDeniedAt: -10, _fireBtnCan: null, bowCooldown: 0, arrows: [], boomerangActive: null, bombs: [], blasts: [], bombCooldown: 0, swordBeams: [],
-    inventory: [], invSlot: 0, itemPickups: [], springs: [], saplings: [], takenItems: new Set(), grownTrees: new Set(), harvestedApples: new Set(), invFullMsgAt: -10, itemDeniedAt: -10, _invEls: null, _itemBtnCan: null, clearedTiles: new Map(), switches: [], switchState: { red: false, blue: false, green: false, yellow: false },
+    inventory: [], invSlot: 0, invSeq: 0, itemPickups: [], springs: [], saplings: [], takenItems: new Set(), grownTrees: new Set(), harvestedApples: new Set(), invFullMsgAt: -10, itemDeniedAt: -10, _invEls: null, _itemBtnCan: null, clearedTiles: new Map(), switches: [], switchState: { red: false, blue: false, green: false, yellow: false },
     blocks: [], plates: [], blockPositions: new Map(), plateState: { red: false, blue: false, green: false, yellow: false },
     chests: [], openedChests: new Set(),
     warps: [], warpCooldown: 0, warpFade: null, warpOnUid: null,
@@ -1523,7 +1523,10 @@
   function itemDisplayName(item) {
     if (!item) return 'Empty';
     if (item.kind === 'wateringcan') return item.full ? 'Watering Can (full)' : 'Watering Can (empty)';
-    if (item.kind === 'apple') return 'Apple';
+    if (item.kind === 'apple') {
+      const n = Math.max(1, item.count | 0);
+      return n > 1 ? `Apple ×${n}` : 'Apple';
+    }
     if (item.kind === 'bow') return 'Bow & Arrow';
     if (item.kind === 'boomerang') return 'Boomerang';
     if (item.kind === 'axe') return 'Axe';
@@ -1537,10 +1540,41 @@
     sfx('locked');
     if (SGB.App && SGB.App.toast) SGB.App.toast('Inventory full — no empty slot for ' + name, 1700);
   }
+  function nextInvSeq() {
+    G.invSeq = (G.invSeq | 0) + 1;
+    return G.invSeq;
+  }
+  function cloneInventoryItem(item) {
+    if (!item || !item.kind) return null;
+    const out = { kind: item.kind };
+    if (item.kind === 'wateringcan') out.full = !!item.full;
+    if (item.kind === 'apple') out.count = Math.max(1, item.count | 0);
+    return out;
+  }
+  function makeInventoryItem(item, seq) {
+    const out = { kind: item.kind };
+    if (item.kind === 'wateringcan') out.full = !!item.full;
+    if (item.kind === 'apple') out.count = Math.max(1, item.count | 0);
+    out.seq = seq;
+    return out;
+  }
   function addInventoryItem(item, noticeName, dropAt) {
+    if (!item || !item.kind) return -1;
+    const kind = item.kind;
+    const amount = kind === 'apple' ? clamp(Math.max(1, item.count | 0), 1, 999) : 1;
+    // Only one of each item is held; apples stack in a single slot with a stored count.
+    const existingIdx = G.inventory.findIndex((v) => v && v.kind === kind);
+    if (existingIdx >= 0) {
+      if (kind === 'apple') {
+        const stack = G.inventory[existingIdx];
+        stack.count = Math.min(999, Math.max(1, stack.count | 0) + amount);
+        renderInventoryHud();
+      }
+      return existingIdx;
+    }
     const slot = G.inventory.findIndex((v) => !v);
     if (slot >= 0) {
-      G.inventory[slot] = item;
+      G.inventory[slot] = makeInventoryItem(kind === 'apple' ? { kind, count: amount } : item, nextInvSeq());
       renderInventoryHud();
       return slot;
     }
@@ -1548,12 +1582,20 @@
       inventoryFullNotice(noticeName || 'that item');
       return -1;
     }
-    const dropped = G.inventory.shift();
-    G.inventory.push(item);
+    // Full belt: drop only the first-collected item where the fifth item was picked up,
+    // and put the newly collected item into that slot.
+    let oldestIdx = -1;
+    let oldestSeq = Infinity;
+    for (let i = 0; i < G.inventory.length; i++) {
+      const it = G.inventory[i];
+      if (!it) continue;
+      const s = Number.isFinite(it.seq) ? it.seq : i;
+      if (s < oldestSeq) { oldestSeq = s; oldestIdx = i; }
+    }
+    if (oldestIdx < 0) oldestIdx = 0;
+    const dropped = G.inventory[oldestIdx];
     if (dropped) {
-      const droppedItem = dropped.kind === 'wateringcan'
-        ? { kind: 'wateringcan', full: !!dropped.full }
-        : { kind: dropped.kind };
+      const droppedItem = cloneInventoryItem(dropped);
       G.itemPickups.push({
         id: 'drop_' + (G.uidCounter++),
         type: droppedItem.kind,
@@ -1566,8 +1608,9 @@
       });
       if (SGB.App && SGB.App.toast) SGB.App.toast('Inventory full — dropped ' + itemDisplayName(droppedItem) + ' here', 1700);
     }
+    G.inventory[oldestIdx] = makeInventoryItem(kind === 'apple' ? { kind, count: amount } : item, nextInvSeq());
     renderInventoryHud();
-    return D.INV_SLOTS - 1;
+    return oldestIdx;
   }
   function selectInvSlot(i) {
     const n = D.INV_SLOTS;
@@ -1594,15 +1637,16 @@
       b.type = 'button';
       b.className = 'inv-slot';
       b.dataset.slot = String(i);
-      b.innerHTML = `<span class="inv-num">${i + 1}</span><canvas width="32" height="32"></canvas>`;
+      b.innerHTML = `<span class="inv-num">${i + 1}</span><span class="inv-count hidden"></span><canvas width="32" height="32"></canvas>`;
       const cv = b.querySelector('canvas');
+      const cnt = b.querySelector('.inv-count');
       b.addEventListener('click', (ev) => {
         ev.preventDefault();
         if (!G.running) return;
         selectInvSlot(i);
       });
       wrap.appendChild(b);
-      G._invEls.push({ btn: b, cv });
+      G._invEls.push({ btn: b, cv, cnt });
     }
   }
   function syncItemButton() {
@@ -1629,6 +1673,15 @@
       if (item) {
         const kind = item.kind === 'wateringcan' ? (item.full ? 'wateringcan_full' : 'wateringcan') : item.kind;
         cg.drawImage(Sp.getFrame(kind, 0), 0, 0, 32, 32);
+      }
+      if (entries.cnt) {
+        if (item && item.kind === 'apple') {
+          entries.cnt.textContent = String(Math.max(1, item.count | 0));
+          entries.cnt.classList.remove('hidden');
+        } else {
+          entries.cnt.textContent = '';
+          entries.cnt.classList.add('hidden');
+        }
       }
       const label = itemDisplayName(item);
       entries.btn.title = `Slot ${i + 1}: ${label}`;
@@ -1669,6 +1722,7 @@
           sfx('pickup');
           spark(sap.x + 8, sap.y + 8, ['#9af5b2', '#3fbf68', '#ffffff'], 10);
           renderInventoryHud();
+          saveRunProgress(true);
           return true;
         }
       }
@@ -1685,7 +1739,9 @@
         return false;
       }
       p.hp = Math.min(p.maxHp, p.hp + 1);
-      G.inventory[G.invSlot] = null;
+      const stackCount = Math.max(1, item.count | 0);
+      if (stackCount <= 1) G.inventory[G.invSlot] = null;
+      else item.count = stackCount - 1;
       sfx('pickup');
       spark(p.x + 8, p.y + 8, ['#ff8fa5', '#ffd0d8', '#ffffff'], 8);
       renderInventoryHud();
@@ -1899,9 +1955,12 @@
         continue;
       }
       if (!near) continue;
-      const item = ip.droppedItem
-        ? (ip.droppedItem.kind === 'wateringcan' ? { kind: 'wateringcan', full: !!ip.droppedItem.full } : { kind: ip.droppedItem.kind })
-        : (ip.type === 'wateringcan' ? { kind: 'wateringcan', full: false } : { kind: ip.type });
+      const source = ip.droppedItem || { kind: ip.type };
+      const item = source.kind === 'wateringcan'
+        ? { kind: 'wateringcan', full: !!source.full }
+        : source.kind === 'apple'
+          ? { kind: 'apple', count: Math.max(1, source.count | 0) }
+          : { kind: source.kind };
       const label = itemDisplayName(item);
       const slot = addInventoryItem(item, label, { x: ip.x, y: ip.y });
       if (slot < 0) continue;
@@ -1928,6 +1987,7 @@
         G.harvestedApples.add(G.sectionKey + '|' + sap.id);
         sfx('pickup');
         spark(cx, cy, ['#ff8fa5', '#ffd0d8', '#ffffff'], 8);
+        saveRunProgress(true);
       }
     }
   }
@@ -4024,7 +4084,7 @@
     G.hasFireball = false; G.hasLantern = false; G.mana = 0; G.spellPickups = []; G.takenPickups = new Set(); G.fireballs = []; G.fireballCooldown = 0; G.castDeniedAt = -10;
     G.bowCooldown = 0; G.arrows = []; G.boomerangActive = null;
     G.bombs = []; G.blasts = []; G.bombCooldown = 0; G.swordBeams = [];
-    G.inventory = new Array(D.INV_SLOTS).fill(null); G.invSlot = 0;
+    G.inventory = new Array(D.INV_SLOTS).fill(null); G.invSlot = 0; G.invSeq = 0;
     G.itemPickups = []; G.springs = []; G.saplings = []; G.clearedTiles = new Map();
     G.switches = []; G.switchState = { red: false, blue: false, green: false, yellow: false };
     G.blocks = []; G.plates = []; G.blockPositions = new Map(); G.plateState = { red: false, blue: false, green: false, yellow: false };
@@ -5120,9 +5180,11 @@
       takenPickups: Array.from(G.takenPickups || []),
       inventory: (G.inventory || []).map((it) => {
         if (!it) return null;
-        if (it.kind === 'wateringcan') return { kind: 'wateringcan', full: !!it.full };
-        return { kind: it.kind };
+        if (it.kind === 'wateringcan') return { kind: 'wateringcan', full: !!it.full, seq: it.seq | 0 };
+        if (it.kind === 'apple') return { kind: 'apple', count: Math.max(1, it.count | 0), seq: it.seq | 0 };
+        return { kind: it.kind, seq: it.seq | 0 };
       }),
+      invSeq: G.invSeq | 0,
       invSlot: G.invSlot || 0,
       takenItems: Array.from(G.takenItems || []),
       openedChests: Array.from(G.openedChests || []),
@@ -5199,14 +5261,29 @@
       G.takenPickups = safeStringSet(raw.takenPickups);
       G.inventory = new Array(D.INV_SLOTS).fill(null);
       const allowedItems = ['apple', 'bow', 'boomerang', 'axe', 'pickaxe', 'bomb'];
+      let invSeqMax = clamp(Math.round(Number(raw.invSeq) || 0), 0, 1e9);
       if (Array.isArray(raw.inventory)) {
         for (let i = 0; i < D.INV_SLOTS; i++) {
           const it = raw.inventory[i];
           if (!it || typeof it !== 'object') continue;
-          if (it.kind === 'wateringcan') G.inventory[i] = { kind: 'wateringcan', full: !!it.full };
-          else if (allowedItems.indexOf(it.kind) >= 0) G.inventory[i] = { kind: it.kind };
+          const seqNum = Number(it.seq);
+          const seq = Number.isFinite(seqNum) && seqNum > 0 ? Math.min(1e9, Math.floor(seqNum)) : 0;
+          let entry = null;
+          if (it.kind === 'wateringcan') entry = { kind: 'wateringcan', full: !!it.full };
+          else if (it.kind === 'apple') entry = { kind: 'apple', count: clamp(Math.round(Number(it.count) || 1), 1, 999) };
+          else if (allowedItems.indexOf(it.kind) >= 0) entry = { kind: it.kind };
+          if (!entry) continue;
+          const dup = G.inventory.find((v) => v && v.kind === entry.kind);
+          if (dup) {
+            if (entry.kind === 'apple') dup.count = Math.min(999, (dup.count || 1) + entry.count);
+            continue;
+          }
+          if (seq > invSeqMax) invSeqMax = seq;
+          entry.seq = seq || (++invSeqMax);
+          G.inventory[i] = entry;
         }
       }
+      G.invSeq = invSeqMax;
       G.invSlot = clamp(Math.round(Number(raw.invSlot) || 0), 0, D.INV_SLOTS - 1);
       G.takenItems = safeStringSet(raw.takenItems);
       G.openedChests = safeStringSet(raw.openedChests);
@@ -5354,6 +5431,7 @@
       G.rupeePickups = []; G.rupeeDrops = []; G.shops = [];
       G.shopOpen = false; G.shopSel = 0;
       G.runStats = { heartPieces: 0 }; G.foundItems = new Set();
+      G.inventory = new Array(D.INV_SLOTS).fill(null); G.invSlot = 0; G.invSeq = 0;
       G.miniMapMode = 1;
       G.runFinished = false;
       hideShopDom();
