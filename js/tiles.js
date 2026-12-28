@@ -268,7 +268,7 @@
       WR(g, '#7a1c0c', x, y, 3, 1); WR(g, '#9c2810', x + 1, y + 1, 2, 1);
     }
   });
-  reg('poison', 'Poison Bog', 'water', { solid: true, hazard: true, liquid: true, animated: true }, (g, f) => {
+  reg('poison', 'Poison Bog', 'water', { hazard: true, liquid: true, animated: true }, (g, f) => {
     R(g, '#5c2c8e', 0, 0, 16, 16);
     for (let i = 0; i < 5; i++) {
       const x = (i * 5 + f * 2) % 16, y = (i * 7 + f) % 16;
@@ -276,7 +276,7 @@
       WR(g, '#c79bff', (x + 2) % 16, (y + 2) % 16, 1, 1);
     }
   });
-  reg('swamp', 'Murk Swamp', 'water', { solid: true, liquid: true, animated: true }, (g, f) => {
+  reg('swamp', 'Murk Swamp', 'water', { liquid: true, animated: true }, (g, f) => {
     R(g, '#3d5a2a', 0, 0, 16, 16);
     for (let i = 0; i < 5; i++) {
       const x = (i * 6 + f * 2) % 16, y = (i * 5 + 2) % 16;
@@ -767,7 +767,7 @@
       if (slot) {
         return {
           id, name: slot.name || ('Custom ' + (idx + 1)), cat: 'custom', custom: true, slot: idx, defined: true,
-          solid: !!(slot.solid || slot.liquid), hazard: !!slot.hazard, liquid: !!slot.liquid, animated: !!slot.animated
+          solid: !!slot.solid, hazard: !!slot.hazard, liquid: !!slot.liquid, animated: !!slot.animated
         };
       }
       return { id, name: 'Empty Slot ' + (idx + 1), cat: 'custom', custom: true, slot: idx, defined: false, solid: false, hazard: false, liquid: false, animated: false };

@@ -108,10 +108,10 @@
   function updateCeSummary() {
     const d = Studio.ceDraft; const box = $('ceBehaviorSummary'); if (!d || !box) return;
     const bits = [];
-    if (d.solid || d.liquid) bits.push('<strong>Solid:</strong> stops the hero, enemies and shots.');
+    if (d.solid) bits.push('<strong>Solid:</strong> stops the hero, enemies and shots.');
     else bits.push('<strong>Walkable:</strong> the hero can stand on it.');
-    if (d.liquid) bits.push('<strong>Liquid:</strong> treated as water — always impassable.');
-    if (d.hazard) bits.push('<strong>Hazard:</strong> costs the hero a heart on touch.');
+    if (d.liquid) bits.push('<strong>Liquid:</strong> water-like surface — walk over it unless Solid is also ticked.');
+    if (d.hazard) bits.push('<strong>Hazard:</strong> costs the hero a heart when walked on.');
     if (d.animated) bits.push('<strong>Animated:</strong> 4-frame shimmer in play.');
     box.innerHTML = `<div style="font-weight:800;color:#fff;margin-bottom:4px">${esc(d.name || 'Custom Block')}</div>${bits.map((b) => `<div>${b}</div>`).join('')}<div class="muted small" style="margin-top:5px">Saved blocks appear in Build → Blocks → Custom.</div>`;
   }

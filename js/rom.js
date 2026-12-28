@@ -2015,7 +2015,7 @@
     a.ldaAbs(0x54); a.asl(); a.asl(); a.asl(); a.asl(); a.oraAbs(0x55); a.sta(0x56);
     a.stz(0x57);
     a.ldyAbs(0x56);
-    a.ldaAbsY(0x0500);
+    a.ldaAbsY(0x0500); a.and8(0x01);
     a.rts();
 
     a.label('tryTransLeft'); a.lda8(0x00); a.sta(0x5E); a.ldy16(9); a.bra('transCommon');
@@ -2594,7 +2594,7 @@
     a.ldaAbs(0x57); a.asl(); a.asl(); a.asl(); a.asl(); a.oraAbs(0x56); a.sta(0x58);
     a.stz(0x59);
     a.ldyAbs(0x58);
-    a.ldaAbsY(0x0500);
+    a.ldaAbsY(0x0500); a.and8(0x01);
     a.bne('upKill');
     // hit hero?
     a.ldaAbs(0x40); a.clc(); a.adc8(4); a.sta(0x5B);
@@ -3735,8 +3735,8 @@
         const id = sec.tiles[i] || 'grass';
         let def = null;
         try { def = SGB.Tiles.getDef(id, project); } catch (err) { def = null; }
-        coll[i] = (def && (def.solid || def.liquid) ? 1 : 0)
-          | (def && def.liquid ? 2 : 0)
+        coll[i] = ((def && def.solid) ? 1 : 0)
+          | ((def && def.hazard) ? 2 : 0)
           | ((id === 'tree' || id === 'pine') ? 4 : 0)
           | (id === 'rock' ? 8 : 0);
       }
@@ -4144,6 +4144,7 @@
     a.jsr('explodeBomb');
     a.label('bombTickDone');
     a.jsr('updateHero');
+    a.jsr('checkTileHazard');
     a.jsr('updateEntities');
     a.jsr('updateProjectiles');
     a.jsr('updateBeams');
@@ -4160,6 +4161,15 @@
     a.jsr('oamDma');
     a.jsr('processDmaMode');
     a.jmp('mainLoop');
+
+    a.label('checkTileHazard');
+    a.ldaAbs(Z.invuln); a.bne('cthDone');
+    a.ldaAbs(Z.heroX); a.clc(); a.adc8(8); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x54);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(8); a.lsr(); a.lsr(); a.lsr(); a.lsr();
+    a.asl(); a.asl(); a.asl(); a.asl(); a.oraAbs(0x54); a.tay8();
+    a.ldaAbsY(0x0500); a.and8(0x02); a.beq('cthDone');
+    a.jsr('hurtHero');
+    a.label('cthDone'); a.rts();
 
     a.label('readPad');
     a.lda8(0x01); a.sta(0x4016);
@@ -4846,7 +4856,7 @@
     a.ldaAbs(0x54); a.asl(); a.asl(); a.asl(); a.asl(); a.oraAbs(0x55); a.sta(0x56);
     a.stz(0x57);
     a.ldyAbs(0x56);
-    a.ldaAbsY(0x0500);
+    a.ldaAbsY(0x0500); a.and8(0x01);
     a.rts();
 
     a.label('tryTransLeft'); a.lda8(0x00); a.sta(0x5E); a.ldy16(9); a.bra('transCommon');
@@ -5383,7 +5393,7 @@
     a.ldaAbs(0x57); a.asl(); a.asl(); a.asl(); a.asl(); a.oraAbs(0x56); a.sta(0x58);
     a.stz(0x59);
     a.ldyAbs(0x58);
-    a.ldaAbsY(0x0500);
+    a.ldaAbsY(0x0500); a.and8(0x01);
     a.bne('upKill');
     a.ldaAbs(0x40); a.clc(); a.adc8(4); a.sta(0x5B);
     a.ldaAbs(0x41); a.clc(); a.adc8(4); a.sta(0x5C);
@@ -5605,7 +5615,7 @@
     a.ldaAbs(0x57); a.asl(); a.asl(); a.asl(); a.asl(); a.oraAbs(0x56); a.sta(0x58);
     a.stz(0x59);
     a.ldyAbs(0x58);
-    a.ldaAbsY(0x0500); a.bne('ubKill');
+    a.ldaAbsY(0x0500); a.and8(0x01); a.bne('ubKill');
     a.ldaAbs(Z.entityCount); a.beq('ubNext');
     a.sta(0x30);
     a.phx();
@@ -6260,7 +6270,7 @@
     a.ldy16(9); a.ldaIndY(Z.descLo); a.cmp8(0xFF); a.beq('upTryRight');
     a.ldaAbs(Z.heroY); a.clc(); a.adc8(8); a.lsr(); a.lsr(); a.lsr(); a.lsr();
     a.asl(); a.asl(); a.asl(); a.asl();
-    a.tay8(); a.ldaAbsY(0x0500); a.bne('upTryRight');
+    a.tay8(); a.ldaAbsY(0x0500); a.and8(0x01); a.bne('upTryRight');
     a.lda8(0x40); a.sta(0x33); a.bra('upApply');
 
     a.label('upTryRight');
@@ -6269,7 +6279,7 @@
     a.ldy16(10); a.ldaIndY(Z.descLo); a.cmp8(0xFF); a.beq('upTryUp');
     a.ldaAbs(Z.heroY); a.clc(); a.adc8(8); a.lsr(); a.lsr(); a.lsr(); a.lsr();
     a.asl(); a.asl(); a.asl(); a.asl(); a.clc(); a.adc8(15);
-    a.tay8(); a.ldaAbsY(0x0500); a.bne('upTryUp');
+    a.tay8(); a.ldaAbsY(0x0500); a.and8(0x01); a.bne('upTryUp');
     a.lda8(0x41); a.sta(0x33); a.bra('upApply');
 
     a.label('upTryUp');
@@ -6277,7 +6287,7 @@
     a.ldaAbs(Z.heroY); a.cmp8(17); a.bcs('upTryDown');
     a.ldy16(11); a.ldaIndY(Z.descLo); a.cmp8(0xFF); a.beq('upTryDown');
     a.ldaAbs(Z.heroX); a.clc(); a.adc8(8); a.lsr(); a.lsr(); a.lsr(); a.lsr();
-    a.tay8(); a.ldaAbsY(0x0500); a.bne('upTryDown');
+    a.tay8(); a.ldaAbsY(0x0500); a.and8(0x01); a.bne('upTryDown');
     a.lda8(0x42); a.sta(0x33); a.bra('upApply');
 
     a.label('upTryDown');
@@ -6286,7 +6296,7 @@
     a.ldy16(12); a.ldaIndY(Z.descLo); a.cmp8(0xFF); a.beq('upApply');
     a.ldaAbs(Z.heroX); a.clc(); a.adc8(8); a.lsr(); a.lsr(); a.lsr(); a.lsr();
     a.clc(); a.adc8(0xB0);
-    a.tay8(); a.ldaAbsY(0x0500); a.bne('upApply');
+    a.tay8(); a.ldaAbsY(0x0500); a.and8(0x01); a.bne('upApply');
     a.lda8(0x43); a.sta(0x33);
 
     a.label('upApply');

@@ -379,18 +379,20 @@
     const def = T.getDef(id, App.project);
     const tags = [];
     if (def.custom) tags.push('<span class="tag custom">Custom</span>');
-    if (def.solid && !def.liquid) tags.push('<span class="tag solid">Solid</span>');
-    if (def.liquid) { tags.push('<span class="tag liquid">Liquid</span>'); tags.push('<span class="tag solid">Impassable</span>'); }
-    if (!def.solid && !def.liquid) tags.push('<span class="tag walk">Walkable</span>');
+    if (def.solid) tags.push('<span class="tag solid">Solid</span>');
+    if (def.liquid) tags.push('<span class="tag liquid">Liquid</span>');
     if (def.hazard) tags.push('<span class="tag hazard">Hazard</span>');
+    if (!def.solid) tags.push('<span class="tag walk">Walkable</span>');
     if (def.animated) tags.push('<span class="tag animated">Animated</span>');
     let desc = '';
     if (def.custom) {
       desc = def.defined
         ? 'Your custom block. Edit its 16×16 art, colours or behaviour in the Block Studio.'
         : `Slot ${def.slot + 1} is still empty. Open the Block Studio to design its art and behaviour, or stamp the placeholder now.`;
-    } else if (def.hazard) desc = 'Dangerous on touch — the hero loses a heart and is knocked back.';
-    else if (def.liquid) desc = 'Impassable liquid tile. Use bridges and paths to cross it.';
+    } else if (def.hazard && !def.solid) desc = 'Dangerous to walk on — the hero loses a heart and is knocked back.';
+    else if (def.hazard) desc = 'Hazardous block the hero cannot walk onto. Use bridges and paths to cross it.';
+    else if (def.solid && def.liquid) desc = 'Impassable liquid tile. Use bridges and paths to cross it.';
+    else if (def.liquid) desc = 'Shallow liquid the hero can wade across.';
     else if (def.solid) desc = 'Solid block. Stops the hero, enemies and enemy shots.';
     else desc = 'Walkable decorative ground block. Mix and match to design your areas.';
     box.innerHTML = `<h3>${esc(def.name)}</h3>
@@ -811,7 +813,9 @@
     const def = T.getDef(id, App.project);
     const ent = entityAtCell(sec, cell.c, cell.r);
     const bits = [`${D.coordLabel(cell.c, cell.r)} · ${def.name}`];
-    if (def.hazard) bits.push('hazard'); else if (def.solid || def.liquid) bits.push('solid'); else bits.push('walkable');
+    if (def.solid) bits.push('solid'); else bits.push('walkable');
+    if (def.liquid) bits.push('liquid');
+    if (def.hazard) bits.push('hazard');
     if (ent) bits.push(`${entityTypeLabel(ent)}: ${entityLabel(ent)}`);
     if (App.project.start && App.project.start.section === App.currentSection && App.project.start.x === cell.c && App.project.start.y === cell.r) bits.push('Hero start');
     el.textContent = bits.join(' · ');
@@ -829,7 +833,7 @@
   function ensureWalkableForEntity(sec, c, r, prefer) {
     const id = sec.tiles[r * C.COLS + c];
     const def = T.getDef(id, App.project);
-    if (def.solid || def.hazard || def.liquid) {
+    if (def.solid || def.hazard) {
       sec.tiles[r * C.COLS + c] = prefer || 'grass';
       return true;
     }

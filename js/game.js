@@ -2625,7 +2625,7 @@
       const bcx = Math.floor((bx.x + bx.w / 2) / 16), bcy = Math.floor((bx.y + bx.h - 2) / 16);
       if (bcx >= 0 && bcx < C.COLS && bcy >= 0 && bcy < C.ROWS) {
         const hd = T.getDef(tileAt(bcx, bcy), G.project);
-        if (hd.hazard && !hd.liquid) {
+        if (hd.hazard) {
           hurtPlayer(1, bcx * 16 + 8, bcy * 16 + 8, false);
         }
       }
