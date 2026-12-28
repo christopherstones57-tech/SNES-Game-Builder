@@ -2921,7 +2921,7 @@
     'boss_hit', 'boss_die', 'talk', 'pickup', 'rupee', 'menu', 'locked', 'warp',
     'mana_refill', 'fireball_cast', 'fireball_hit',
     'bow_shoot', 'arrow_hit', 'boomerang_throw', 'boomerang_hit',
-    'chop', 'rock_break', 'bomb_boom'
+    'chop', 'rock_break', 'bomb_boom', 'chest_open'
   ];
   const sfxCmdFor = (id) => 0x80 + Math.max(0, SFX_SLOTS.indexOf(id));
   const NOISE_CLOCKS = [
@@ -3530,6 +3530,10 @@
     const shieldKind = ensureKind('shield', 16, 16, 4, (f) => customCanvasFrame(16, 16, (g) => {
       SGB.Sprites.drawShieldRaised(g, ['down', 'up', 'left', 'right'][f]);
     }));
+    const hasChest = ordered.some((k) => (sections[k].entities || []).some((e) => e && e.type === 'chest'));
+    const chestOpenKind = hasChest
+      ? ensureKind('static:chest_open', 16, 16, 1, () => getFrameImageData('chest_open', 0))
+      : 0;
     const slashKind = ensureKind('slash', 32, 32, 8, (f) => customCanvasFrame(32, 32, (g) => drawSlashFrame(g, f >> 1, f & 1)));
     const shotKind = ensureKind('shot', 8, 8, 1, () => customCanvasFrame(8, 8, drawShotFrame));
     const beamHKind = ensureKind('beam_h', 16, 8, 1, () => customCanvasFrame(16, 8, (g) => {
@@ -3842,6 +3846,10 @@
           const val = rk ? (rk.value | 0) : 1;
           pcode = ((Math.floor(val / 10) % 10) << 4) | (val % 10);
         }
+        else if (e.type === 'chest') {
+          const rw = D.CHEST_REWARDS && D.CHEST_REWARDS.indexOf(e.reward) >= 0 ? e.reward : 'rupees';
+          pcode = rw === 'heart' ? 0x0C : rw === 'mana' ? 0x0D : (ITEM_PICKUP_CODE[rw] || 0);
+        }
         rec[9] = pcode;
         rec[10] = 0;
         recs.push(rec);
@@ -3882,7 +3890,7 @@
       spriteTileBank: 2, spriteTileLen: spriteAtlas.tiles.length * 32,
       heroKind, shieldKind, slashKind, shotKind, beamHKind, beamVKind, heartFullKind, heartEmptyKind,
       fireballKind, hudFlameKind, manaPipKind, hudRupeeKind, hudDigitKind, slotFrameKind, talkIconKind,
-      arrowHKind, arrowVKind, itemKindIds, appletreeKind,
+      arrowHKind, arrowVKind, itemKindIds, appletreeKind, chestOpenKind,
       dropRupeeGreenKind, dropRupeeBlueKind, dropRupeeRedKind
     };
     const built = buildPlayableCodeFinal(assets);
@@ -4087,6 +4095,7 @@
     const boomerangKind = (assets.itemKindIds || [])[2];
     const bombKind = (assets.itemKindIds || [])[5];
     const appleItemKind = (assets.itemKindIds || [])[10] || (assets.itemKindIds || [])[6];
+    const chestOpenKind = assets.chestOpenKind || 0;
 
     a.label('mainLoop');
     a.jsr('readPad');
@@ -4412,7 +4421,13 @@
     a.ldaAbs(0x52); a.sta(0x55); a.stz(0x56);
     a.ldyAbs(0x55);
     a.ldaAbsY(0x0E00); a.andAbs(0x53); a.beq('lsEntNotTaken');
-    a.ldaAbsX(0x07F0); a.cmp8(4); a.bne('lsEntNotTaken');
+    a.ldaAbsX(0x07F0); a.cmp8(4); a.beq('lsEntClearPickup');
+    a.cmp8(5); a.bne('lsEntNotTaken');
+    a.ldaAbsX(0x07F6); a.cmp8(6); a.bne('lsEntNotTaken');
+    a.lda8(1); a.staAbsX(0x07FA);
+    a.lda8(chestOpenKind); a.staAbsX(0x07F1);
+    a.bra('lsEntNotTaken');
+    a.label('lsEntClearPickup');
     a.lda8(0); a.staAbsX(0x07F0);
     a.label('lsEntNotTaken');
     a.ply();
@@ -4849,6 +4864,7 @@
 
   function emitHeroFinal(c) {
     const a = c.a, Z = c.Z;
+    const chestOpenKind = (c.assets || {}).chestOpenKind || 0;
     a.label('updateHero');
     a.ldaAbs(Z.pad); a.and8(0x08); a.bne('goUp');
     a.ldaAbs(Z.pad); a.and8(0x04); a.bne('goDown');
@@ -5025,6 +5041,10 @@
     a.rts();
 
     a.label('tryTalkOrAttack');
+    a.jsr('tryOpenChest');
+    a.beq('ttaNoChest');
+    a.rts();
+    a.label('ttaNoChest');
     a.ldaAbs(Z.nearNpc); a.beq('ttaAttack');
     a.decA();
     a.sta(0x50); a.stz(0x51);
@@ -5041,6 +5061,110 @@
     a.jsr('trySpawnBeam');
     a.jsr('doSwordHit');
     a.label('ttaDone'); a.rts();
+
+    // findFacingChest: returns A=1 with X at a closed Treasure Chest's record when the
+    // hero faces it up close, otherwise A=0.
+    a.label('findFacingChest');
+    a.ldaAbs(Z.entityCount); a.beq('ffcNone');
+    a.sta(0x30);
+    a.ldx16(0);
+    a.label('ffcLoop');
+    a.ldaAbsX(0x0800); a.cmp8(5); a.bne('ffcNext');
+    a.ldaAbsX(0x0806); a.cmp8(6); a.bne('ffcNext');
+    a.ldaAbsX(0x080A); a.bne('ffcNext');
+    a.ldaAbsX(0x0802); a.cmpAbs(Z.heroX); a.bcc('ffcDxNeg');
+    a.sec(); a.sbcAbs(Z.heroX); a.sta(0x52); a.stz(0x53); a.bra('ffcDxDone');
+    a.label('ffcDxNeg');
+    a.ldaAbs(Z.heroX); a.sec(); a.sbcAbsX(0x0802); a.sta(0x52); a.lda8(1); a.sta(0x53);
+    a.label('ffcDxDone');
+    a.ldaAbsX(0x0803); a.cmpAbs(Z.heroY); a.bcc('ffcDyNeg');
+    a.sec(); a.sbcAbs(Z.heroY); a.sta(0x54); a.stz(0x55); a.bra('ffcDyDone');
+    a.label('ffcDyNeg');
+    a.ldaAbs(Z.heroY); a.sec(); a.sbcAbsX(0x0803); a.sta(0x54); a.lda8(1); a.sta(0x55);
+    a.label('ffcDyDone');
+    a.ldaAbs(Z.dir); a.beq('ffcDown'); a.cmp8(1); a.beq('ffcUp'); a.cmp8(2); a.beq('ffcLeft');
+    a.ldaAbs(0x53); a.bne('ffcNext');
+    a.ldaAbs(0x52); a.beq('ffcNext'); a.cmp8(29); a.bcs('ffcNext');
+    a.ldaAbs(0x54); a.cmp8(16); a.bcs('ffcNext'); a.bra('ffcFound');
+    a.label('ffcLeft');
+    a.ldaAbs(0x53); a.beq('ffcNext');
+    a.ldaAbs(0x52); a.beq('ffcNext'); a.cmp8(29); a.bcs('ffcNext');
+    a.ldaAbs(0x54); a.cmp8(16); a.bcs('ffcNext'); a.bra('ffcFound');
+    a.label('ffcDown');
+    a.ldaAbs(0x55); a.bne('ffcNext');
+    a.ldaAbs(0x54); a.beq('ffcNext'); a.cmp8(29); a.bcs('ffcNext');
+    a.ldaAbs(0x52); a.cmp8(16); a.bcs('ffcNext'); a.bra('ffcFound');
+    a.label('ffcUp');
+    a.ldaAbs(0x55); a.beq('ffcNext');
+    a.ldaAbs(0x54); a.beq('ffcNext'); a.cmp8(29); a.bcs('ffcNext');
+    a.ldaAbs(0x52); a.cmp8(16); a.bcs('ffcNext');
+    a.label('ffcFound');
+    a.lda8(1); a.rts();
+    a.label('ffcNext');
+    for (let i = 0; i < 16; i++) a.inx();
+    a.decAbs(0x30); a.bne('ffcLoop');
+    a.label('ffcNone');
+    a.lda8(0); a.rts();
+
+    a.label('tryOpenChest');
+    a.jsr('findFacingChest');
+    a.beq('tocNone');
+    a.jsr('openChestX');
+    a.lda8(1); a.rts();
+    a.label('tocNone');
+    a.lda8(0); a.rts();
+
+    // openChestX: opens the chest record at X, marks it opened for the run and grants its reward.
+    a.label('openChestX');
+    a.lda8(1); a.staAbsX(0x080A);
+    a.lda8(chestOpenKind); a.staAbsX(0x0801);
+    a.rep(0x20); a.txa(); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x51); a.sep(0x20);
+    a.ldaAbs(Z.section); a.sta(0x50);
+    a.jsr('markPickupTaken');
+    a.ldaAbsX(0x0802); a.sta(0x54);
+    a.ldaAbsX(0x0803); a.sta(0x55);
+    a.ldaAbsX(0x0809); a.beq('ocRupees');
+    a.cmp8(0x0C); a.beq('ocHeart');
+    a.cmp8(0x0D); a.beq('ocMana');
+    a.sta(0x57); a.lda8(1); a.sta(0x5B);
+    a.phx(); a.jsr('addItemToInv'); a.plx();
+    a.cmp8(0xFF); a.beq('ocInvFull');
+    a.lda8(sfxCmdFor('chest_open')); a.jsr('playSfx');
+    a.rts();
+    a.label('ocInvFull');
+    a.phx();
+    a.jsr('findOldestSlot');
+    a.ldaAbsX(0x0D1A); a.sta(0x5C);
+    a.ldaAbs(0x57); a.staAbsX(0x0D04);
+    a.lda8(1); a.staAbsX(0x0D1A);
+    a.incAbs(0x0D22);
+    a.ldaAbs(0x0D22); a.staAbsX(0x0D1E);
+    a.plx();
+    a.ldaAbs(0x58); a.sta(0x57);
+    a.ldaAbs(0x57); a.cmp8(0x0B); a.bne('ocDropOne');
+    a.ldaAbs(0x5C); a.sta(0x5B); a.bra('ocDropCount');
+    a.label('ocDropOne');
+    a.lda8(1); a.sta(0x5B);
+    a.label('ocDropCount');
+    a.ldaAbs(0x54); a.sta(0x50);
+    a.ldaAbs(0x55); a.sta(0x51);
+    a.phx(); a.jsr('spawnDroppedPickup'); a.plx();
+    a.lda8(sfxCmdFor('chest_open')); a.jsr('playSfx');
+    a.rts();
+    a.label('ocRupees');
+    a.lda8(0x20); a.jsr('addRupeeBCD');
+    a.lda8(sfxCmdFor('chest_open')); a.jsr('playSfx');
+    a.rts();
+    a.label('ocHeart');
+    a.ldaAbs(Z.hp); a.cmpAbs(Z.maxHp); a.bcs('ocHeartFull');
+    a.incAbs(Z.hp);
+    a.label('ocHeartFull');
+    a.lda8(sfxCmdFor('chest_open')); a.jsr('playSfx');
+    a.rts();
+    a.label('ocMana');
+    a.lda8(6); a.sta(0x0D02);
+    a.lda8(sfxCmdFor('chest_open')); a.jsr('playSfx');
+    a.rts();
 
     a.label('doSwordHit');
     a.ldaAbs(Z.entityCount); a.beq('dshDone');
@@ -6387,6 +6511,12 @@
 
     a.label('upEdgeStart');
     a.ldaAbs(0x33); a.bne('upApply');
+    a.jsr('findFacingChest');
+    a.beq('upNoChestBubble');
+    a.rep(0x20); a.txa(); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.incA(); a.sta(0x31); a.sep(0x20);
+    a.ldaAbs(0x31); a.sta(Z.nearNpc);
+    a.bra('upApply');
+    a.label('upNoChestBubble');
     a.ldaAbs(Z.heroX); a.cmp8(17); a.bcs('upTryRight');
     a.ldy16(9); a.ldaIndY(Z.descLo); a.cmp8(0xFF); a.beq('upTryRight');
     a.ldaAbs(Z.heroY); a.clc(); a.adc8(8); a.lsr(); a.lsr(); a.lsr(); a.lsr();

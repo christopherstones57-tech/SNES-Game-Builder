@@ -167,10 +167,13 @@ jobs:
       - name: Publish the GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.4.19
-          name: SNES Game Builder v1.4.19
+          tag_name: v1.4.20
+          name: SNES Game Builder v1.4.20
           body: |
             SNES Game Builder — a Zelda-style adventure game maker with a block editor, custom block studio, 16×16 4-frame pixel sprites, clue-giving NPCs, sword/shooter/cave-bat/armored-knight enemies, multi-hit bosses, SFX studio, multi-tune composer, full adventure Play Test and .sfc ROM export.
+
+            **New in v1.4.20:**
+            - **Open Treasure Chests in exported ROMs** — in exported `.sfc` ROMs the hero can now open Treasure Chests with **B / Y** while facing one. A speech bubble marks a closed chest in reach, opening plays the chest sound and switches the chest to its open sprite, and the chest grants its configured reward — rupees, a heart, a mana refill or the chosen inventory item (the oldest item drops at the chest when the belt is full). Opened chests stay open for the rest of the run, including when revisiting the area.
 
             **New in v1.4.19:**
             - **Rooms reset pushable blocks** — when you exit a room and return to it, its movable Stone Blocks are back in their original positions (and any pressure plates they were holding down release), in Play Test and in exported ROMs. A block still stays pushed while you remain in the room, and reloading the page restores the room as you left it.
