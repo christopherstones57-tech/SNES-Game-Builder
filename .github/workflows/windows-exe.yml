@@ -167,10 +167,15 @@ jobs:
       - name: Publish the GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.4.18
-          name: SNES Game Builder v1.4.18
+          tag_name: v1.4.19
+          name: SNES Game Builder v1.4.19
           body: |
             SNES Game Builder — a Zelda-style adventure game maker with a block editor, custom block studio, 16×16 4-frame pixel sprites, clue-giving NPCs, sword/shooter/cave-bat/armored-knight enemies, multi-hit bosses, SFX studio, multi-tune composer, full adventure Play Test and .sfc ROM export.
+
+            **New in v1.4.19:**
+            - **Rooms reset pushable blocks** — when you exit a room and return to it, its movable Stone Blocks are back in their original positions (and any pressure plates they were holding down release), in Play Test and in exported ROMs. A block still stays pushed while you remain in the room, and reloading the page restores the room as you left it.
+            - **Escape a closing drawbridge** — if a drawbridge or gate closes while the hero is standing on it, the hero can now walk off it instead of being trapped on the closed tile.
+            - **More reliable autosaves** — collected rupees, smashed pots, broken cracked walls and tiles cleared with the axe or pickaxe now save straight away, so closing or reloading the page keeps them.
 
             **New in v1.4.18:**
             - **Apples show up in exported ROM inventory** — watering an apple sapling with the full watering can grows the apple tree, and walking up to it now puts the apple into the inventory belt and stacks with extra apples. Inventory pickups in exported ROMs also store the correct item type instead of overwriting the item code with the pickup count.

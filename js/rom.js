@@ -4050,10 +4050,6 @@
     a.ldx16(0x0000);
     a.label('bootTakenClear');
     a.lda8(0x00); a.staAbsX(0x0E00); a.inx(); a.cpx16(0x0080); a.bne('bootTakenClear');
-    a.ldx16(0x0000);
-    a.lda8(0xFF);
-    a.label('bootBlockClear');
-    a.staAbsX(0x0F00); a.inx(); a.cpx16(0x0080); a.bne('bootBlockClear');
     a.lda8(0x5A); a.sta(0x0D23);
     a.lda8(0x00);
     [Z.dir, Z.frame, Z.walkTimer, Z.pad, Z.padExtra, Z.prevSword, Z.attackTimer, Z.attackCooldown,
@@ -4284,26 +4280,6 @@
     a.ply();
     a.ldaAbsX(0x0802); a.clc(); a.adcAbs(0x56); a.staAbsX(0x0802);
     a.ldaAbsX(0x0803); a.clc(); a.adcAbs(0x57); a.staAbsX(0x0803);
-    a.ldaAbsX(0x0802); a.sta(0x54);
-    a.ldaAbsX(0x0803); a.sta(0x55);
-    a.phx();
-    a.ldx16(0);
-    a.label('tpbSaveFind');
-    a.ldaAbsX(0x0F00); a.cmp8(0xFF); a.beq('tpbSaveAdd');
-    a.cmpAbs(Z.section); a.bne('tpbSaveNext');
-    a.ldaAbsX(0x0F01); a.cmpAbs(0x5B); a.beq('tpbSaveWrite');
-    a.label('tpbSaveNext');
-    for (let i = 0; i < 4; i++) a.inx();
-    a.cpx16(0x0080); a.bne('tpbSaveFind');
-    a.plx();
-    a.lda8(1); a.rts();
-    a.label('tpbSaveAdd');
-    a.ldaAbs(Z.section); a.staAbsX(0x0F00);
-    a.ldaAbs(0x5B); a.staAbsX(0x0F01);
-    a.label('tpbSaveWrite');
-    a.ldaAbs(0x54); a.staAbsX(0x0F02);
-    a.ldaAbs(0x55); a.staAbsX(0x0F03);
-    a.plx();
     a.lda8(1); a.rts();
 
     a.label('readPad');
@@ -4442,21 +4418,6 @@
     a.ply();
     a.ldaAbs(Z.entityCount); a.cmp8(32); a.bcc('lsEntLoop');
     a.label('lsEntDone');
-    // restore any Stone Block positions saved for this area
-    a.ldx16(0);
-    a.label('lsBlockApply');
-    a.ldaAbsX(0x0F00); a.cmpAbs(Z.section); a.bne('lsBlockNext');
-    a.ldaAbsX(0x0F01); a.sta(0x55); a.stz(0x56);
-    a.aslAbs(0x55); a.rolAbs(0x56);
-    a.aslAbs(0x55); a.rolAbs(0x56);
-    a.aslAbs(0x55); a.rolAbs(0x56);
-    a.aslAbs(0x55); a.rolAbs(0x56);
-    a.ldyAbs(0x55);
-    a.ldaAbsX(0x0F02); a.staAbsY(0x0802);
-    a.ldaAbsX(0x0F03); a.staAbsY(0x0803);
-    a.label('lsBlockNext');
-    for (let i = 0; i < 4; i++) a.inx();
-    a.cpx16(0x0080); a.bne('lsBlockApply');
     // clear per-entity pursuit state (0x0600..0x07FF: aim timer + committed heading)
     a.ldx16(0); a.lda8(0);
     a.label('lsAiClear');

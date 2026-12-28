@@ -195,9 +195,11 @@
     spark(sw.x + 8, sw.y + 8, [spec.light || '#ffe27a', spec.color || '#ffcf4a', '#ffffff'], 8);
     saveRunProgress(true);
   }
-  function boxHitsSolid(box, allowEdges) {
+  function boxHitsSolid(box, allowEdges, curBox) {
     const c0 = Math.floor(box.x / 16), c1 = Math.floor((box.x + box.w - 0.01) / 16);
     const r0 = Math.floor(box.y / 16), r1 = Math.floor((box.y + box.h - 0.01) / 16);
+    const cc0 = curBox ? Math.floor(curBox.x / 16) : -1, cc1 = curBox ? Math.floor((curBox.x + curBox.w - 0.01) / 16) : -2;
+    const cr0 = curBox ? Math.floor(curBox.y / 16) : -1, cr1 = curBox ? Math.floor((curBox.y + curBox.h - 0.01) / 16) : -2;
     for (let r = r0; r <= r1; r++) {
       for (let c = c0; c <= c1; c++) {
         if (c < 0 || c >= C.COLS || r < 0 || r >= C.ROWS) {
@@ -208,6 +210,8 @@
           if (r >= C.ROWS && (G.arenaSealed || !neighborExists('down'))) return true;
           continue;
         }
+        // Let the hero step off a tile that turned solid underneath them (like a closing drawbridge).
+        if (curBox && c >= cc0 && c <= cc1 && r >= cr0 && r <= cr1) continue;
         if (tileSolidAt(c, r)) return true;
       }
     }
@@ -225,9 +229,9 @@
   function playerBox(x, y) { return { x: x + 3, y: y + 7, w: 10, h: 8 }; }
   function playerCollides(x, y) {
     const box = playerBox(x, y);
-    if (boxHitsSolid(box, true)) return true;
     const p = G.player;
-    const curBox = p ? playerBox(p.x, p.y) : box;
+    const curBox = p ? playerBox(p.x, p.y) : null;
+    if (boxHitsSolid(box, true, curBox)) return true;
     for (const en of (G.enemies || [])) {
       if (!en.alive) continue;
       if (boxMoveBlockedBy(curBox, box, enemyBox(en))) return true;
@@ -328,6 +332,13 @@
     const sec = G.project.sections[key];
     if (!sec) return;
     opts = opts || {};
+    // Leaving a room resets its pushable blocks for the next visit.
+    if (G.sectionKey && G.sectionKey !== key && G.blockPositions && G.blockPositions.size) {
+      const prefix = G.sectionKey + '|';
+      for (const k of Array.from(G.blockPositions.keys())) {
+        if (k.indexOf(prefix) === 0) G.blockPositions.delete(k);
+      }
+    }
     G.sectionKey = key;
     G.section = sec;
     G.visited.add(key);
@@ -1310,6 +1321,7 @@
     sfx('pot_break');
     spawnParticles(cx, cy, 12, ['#c98f6b', '#e8b58f', '#8a5a3a', '#ffffff'], { life: 0.45, speed: 2.4, gravity: 0.03 });
     scatterRupees(cx, cy, 1 + Math.floor(Math.random() * 3), false);
+    saveRunProgress(false);
     return true;
   }
   function breakCrackedWallAt(c, r) {
@@ -1318,6 +1330,7 @@
     G.clearedTiles.set(G.sectionKey + '|' + (r * C.COLS + c), floorUnderBreakable(c, r));
     const cx = c * 16 + 8, cy = r * 16 + 8;
     spawnParticles(cx, cy, 16, ['#757c90', '#a3abc0', '#525a70', '#2c3040', '#ffffff'], { life: 0.52, speed: 2.7, gravity: 0.045 });
+    saveRunProgress(false);
     return true;
   }
   function collectRupee(kind, cx, cy) {
@@ -1340,6 +1353,7 @@
         rp.taken = true;
         G.takenRupees.add(G.sectionKey + '|' + rp.id);
         collectRupee(rp.kind, cx, cy);
+        saveRunProgress(false);
       }
     }
     G.rupeePickups = G.rupeePickups.filter((rp) => !rp.taken);
@@ -1789,6 +1803,7 @@
             sfx('rock_break');
             spawnParticles(cx, cy, 14, ['#7d8396', '#b4bac8', '#5d6375', '#ffffff'], { life: 0.5, speed: 2.6, gravity: 0.03 });
           }
+          saveRunProgress(false);
           return true;
         }
       }
