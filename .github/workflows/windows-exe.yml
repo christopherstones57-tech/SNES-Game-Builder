@@ -167,10 +167,15 @@ jobs:
       - name: Publish the GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.4.22
-          name: SNES Game Builder v1.4.22
+          tag_name: v1.4.23
+          name: SNES Game Builder v1.4.23
           body: |
             SNES Game Builder — a Zelda-style adventure game maker with a block editor, custom block studio, 16×16 4-frame pixel sprites, clue-giving NPCs, sword/shooter/cave-bat/armored-knight enemies, multi-hit bosses, SFX studio, multi-tune composer, full adventure Play Test and .sfc ROM export.
+
+            **New in v1.4.23:**
+            - **Rain falls down with splashes in exported ROMs** — rain in exported `.sfc` ROMs now falls downward with a slight drift like Play Test instead of scrolling upward, and leaves small animated splash ripples on the ground across the playfield.
+            - **Enemy shots hit reliably** — fixed a ROM code-label collision that made some enemy shots pass straight through the hero, and shooters can no longer fire in a wrong direction right after touching the hero.
+            - **Shield blocks shots reliably** — the shield now blocks enemy shots and contact from the front and the sides exactly like Play Test, instead of only along one strict axis, and the hero blinks while invulnerable so the brief mercy window after a hit is visible.
 
             **New in v1.4.22:**
             - **Exported ROM graphics match Play Test** — exported `.sfc` ROMs now render their backgrounds in full 256-colour Mode 3 with a shared background/sprite palette, reproducing the Play Test palette colours, baked cast tile shadows, HUD gradient with gold rule and scanlines, and matching heart, mana, rupee, flame and inventory-belt panels.

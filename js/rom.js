@@ -2893,16 +2893,16 @@
     a.jsr('knockMove');
     a.bra('ueNext');
     a.label('ueBossAi');
-    a.ldaAbs(Z.heroX); a.cmpAbsX(0x0802); a.bcc('ubDxNeg');
+    a.ldaAbs(Z.heroX); a.cmpAbsX(0x0802); a.bcc('ubHeroDxNeg');
     a.sec(); a.sbcAbsX(0x0802); a.sta(0x52); a.lda8(1); a.sta(0x53); a.bra('ubDxZero');
-    a.label('ubDxNeg');
+    a.label('ubHeroDxNeg');
     a.ldaAbsX(0x0802); a.sec(); a.sbcAbs(Z.heroX); a.sta(0x52); a.lda8(0xFF); a.sta(0x53);
     a.label('ubDxZero');
     a.ldaAbs(0x52); a.bne('ubDyStart'); a.stz(0x53);
     a.label('ubDyStart');
-    a.ldaAbs(Z.heroY); a.cmpAbsX(0x0803); a.bcc('ubDyNeg');
+    a.ldaAbs(Z.heroY); a.cmpAbsX(0x0803); a.bcc('ubHeroDyNeg');
     a.sec(); a.sbcAbsX(0x0803); a.sta(0x54); a.lda8(1); a.sta(0x55); a.bra('ubDyZero');
-    a.label('ubDyNeg');
+    a.label('ubHeroDyNeg');
     a.ldaAbsX(0x0803); a.sec(); a.sbcAbs(Z.heroY); a.sta(0x54); a.lda8(0xFF); a.sta(0x55);
     a.label('ubDyZero');
     a.ldaAbs(0x54); a.bne('ubDeltaDone'); a.stz(0x55);
@@ -3180,6 +3180,20 @@
     g.fillRect(2, 2, 3, 3);
     g.fillStyle = '#ffffff';
     g.fillRect(2, 2, 1, 1);
+  }
+  /* 3-frame rain splash: drop impact, spreading ripple, fading ripple (Play Test look). */
+  function drawRainSplashFrame(g, f) {
+    if (f === 0) {
+      g.fillStyle = '#eaf6ff'; g.fillRect(3, 3, 1, 2);
+      g.fillStyle = '#bfe4ff'; g.fillRect(2, 6, 3, 1);
+      g.fillStyle = '#ffffff'; g.fillRect(3, 6, 1, 1);
+    } else if (f === 1) {
+      g.fillStyle = '#bfe4ff';
+      g.fillRect(1, 6, 5, 1); g.fillRect(1, 5, 1, 1); g.fillRect(5, 5, 1, 1);
+      g.fillStyle = '#ffffff'; g.fillRect(3, 5, 1, 1);
+    } else {
+      g.fillStyle = '#94c6ff'; g.fillRect(2, 6, 3, 1);
+    }
   }
   const HEART_PIXEL_ROWS = [
     '..OOO...OOO..',
@@ -3483,6 +3497,17 @@
   function makeSnowSwayTable() {
     const arr = new Uint8Array(128);
     for (let i = 0; i < 128; i++) arr[i] = Math.round(7.5 + 7.5 * Math.sin((i / 128) * Math.PI * 2));
+    return arr;
+  }
+  /* Fixed ground spots for rain splash sprites (playfield x, y), matching Play Test's
+     splash overlay which is purely visual. */
+  function makeRainSplashTable() {
+    const spots = [
+      [28, 44], [84, 58], [140, 40], [196, 66], [232, 112], [52, 100],
+      [112, 120], [168, 104], [28, 148], [204, 156], [88, 164], [148, 152]
+    ];
+    const arr = new Uint8Array(spots.length * 2);
+    spots.forEach((s, i) => { arr[i * 2] = s[0]; arr[i * 2 + 1] = s[1]; });
     return arr;
   }
 
@@ -4161,6 +4186,7 @@
       g.fillStyle = '#12102a';
       g.fillRect(2, 2, 1, 1); g.fillRect(4, 2, 1, 1);
     }));
+    const splashKind = ensureKind('rain_splash', 8, 8, 3, (f) => customCanvasFrame(8, 8, (g) => drawRainSplashFrame(g, f)));
     const itemKindIds = ['wateringcan', 'bow', 'boomerang', 'axe', 'pickaxe', 'bomb', 'apple', 'apple', 'apple', 'apple', 'apple'].map((sk) =>
       ensureKind('static:' + sk, 16, 16, sk === 'boomerang' ? 4 : 1, (f) => getFrameImageData(sk, f)));
     const hasSapling = ordered.some((k) => (sections[k].entities || []).some((e) => e && e.type === 'sapling'));
@@ -4421,6 +4447,7 @@
       spriteTileBank: 2, spriteTileLen: spriteAtlas.tiles.length * 32,
       heroKind, shieldKind, slashKind, shotKind, beamHKind, beamVKind, heartFullKind, heartEmptyKind,
       fireballKind, hudFlameKind, manaPipKind, hudRupeeKind, hudDigitKind, slotFrameKind, slotBgKind, talkIconKind,
+      splashKind,
       arrowHKind, arrowVKind, itemKindIds, appletreeKind, chestOpenKind,
       weatherBank: weatherBlk.bank, weatherAddr: weatherBlk.addr,
       dropRupeeGreenKind, dropRupeeBlueKind, dropRupeeRedKind
@@ -4463,6 +4490,7 @@
     rom.set(makeLightProfile(88), 0x4880);
     rom.set(makeLightProfile(38), 0x4900);
     rom.set(makeSnowSwayTable(), 0x4940);
+    rom.set(makeRainSplashTable(), 0x4A00);
     rom.set(new Uint8Array(frameData), 0x5000);
     rom.set(kindDescBytes, 0x6000);
     // bank 1 BG tiles (8bpp, 64 bytes per 8x8 tile)
@@ -4640,6 +4668,7 @@
     const hudRupeeKind = assets.hudRupeeKind, hudDigitKind = assets.hudDigitKind, slotFrameKind = assets.slotFrameKind;
     const slotBgKind = assets.slotBgKind || 0;
     const talkIconKind = assets.talkIconKind;
+    const splashKind = assets.splashKind || 0;
     const arrowHKind = assets.arrowHKind, arrowVKind = assets.arrowVKind;
     const boomerangKind = (assets.itemKindIds || [])[2];
     const bombKind = (assets.itemKindIds || [])[5];
@@ -4962,7 +4991,7 @@
     a.and8(1); a.sta(0x0F01);
     a.ldaAbs(0x0F00); a.lsr(); a.and8(3); a.sta(0x0F06);
     a.lda8(0);
-    a.sta(0x0F03); a.sta(0x0F04); a.sta(0x0F05);
+    a.sta(0x0F03); a.sta(0x0F04); a.sta(0x0F05); a.sta(0x0F40);
     a.sta(0x0F07); a.sta(0x0F08); a.sta(0x0F0E);
     a.sta(0x0F0F); a.sta(0x0F11);
     a.lda8(0xFF); a.sta(0x0F10);
@@ -5252,13 +5281,17 @@
     a.stz(0x44);
     a.jsr('drawSprite');
     a.label('boNoSlash');
-    // hero
+    // hero (blinks while invulnerable, like Play Test)
+    a.ldaAbs(Z.invuln); a.beq('boHeroDraw');
+    a.ldaAbs(Z.frameCounter); a.and8(0x02); a.bne('boHeroSkip');
+    a.label('boHeroDraw');
     a.ldaAbs(Z.heroX); a.sta(0x40);
     a.ldaAbs(Z.heroY); a.clc(); a.adc8(0x20); a.sta(0x41);
     a.lda8(heroKind); a.sta(0x42);
     a.ldaAbs(Z.dir); a.asl(); a.asl(); a.oraAbs(Z.frame); a.sta(0x43);
     a.stz(0x44);
     a.jsr('drawSprite');
+    a.label('boHeroSkip');
     // entities
     a.ldaAbs(Z.entityCount); a.beq('boNoEnt');
     a.sta(0x30);
@@ -5402,6 +5435,33 @@
     a.label('boProjNext');
     for (let i = 0; i < 16; i++) a.inx();
     a.cpx16(0x0080); a.bne('boProjLoop');
+    // rain splashes on the ground (purely visual, like Play Test's weather overlay)
+    a.ldaAbs(0x0F06); a.cmp8(1); a.bne('boSplashDone');
+    a.stz(0x30);
+    a.label('boSplashLoop');
+    a.ldaAbs(0x30); a.cmp8(12); a.bcs('boSplashDone');
+    // phase = (frameCounter + i*5) & 63; visible only for the first 16 frames
+    a.ldaAbs(0x30); a.sta(0x31);
+    a.asl(); a.asl(); a.clc(); a.adcAbs(0x31); a.clc(); a.adcAbs(Z.frameCounter);
+    a.and8(0x3F);
+    a.cmp8(16); a.bcs('boSplashNext');
+    a.sta(0x32);
+    a.cmp8(4); a.bcc('boSplashF0');
+    a.cmp8(9); a.bcc('boSplashF1');
+    a.lda8(2); a.bra('boSplashFrame');
+    a.label('boSplashF0'); a.lda8(0); a.bra('boSplashFrame');
+    a.label('boSplashF1'); a.lda8(1);
+    a.label('boSplashFrame'); a.sta(0x43);
+    a.ldaAbs(0x30); a.asl(); a.tay8();
+    a.ldaAbsY(0xCA00); a.sta(0x40);
+    a.ldaAbsY(0xCA01); a.clc(); a.adc8(0x20); a.sta(0x41);
+    a.lda8(splashKind); a.sta(0x42);
+    a.stz(0x44);
+    a.jsr('drawSprite');
+    a.label('boSplashNext');
+    a.incAbs(0x30);
+    a.bra('boSplashLoop');
+    a.label('boSplashDone');
     a.label('boDone');
     a.rts();
 
@@ -5860,6 +5920,9 @@
     a.decAbs(0x30); a.bne('dshLoop');
     a.label('dshDone'); a.rts();
 
+    // checkShieldBlock: source center in $5B/$5C -> A=1 if the shield faces it.
+    // Matches Play Test's facingSource: anything not more than 3px behind the hero's
+    // centre along the facing axis is blocked (front, sides, and perpendicular shots).
     a.label('checkShieldBlock');
     a.ldaAbs(Z.shieldFlag); a.beq('csbNo');
     a.ldaAbs(Z.heroX); a.clc(); a.adc8(8); a.sta(0x50);
@@ -5867,13 +5930,19 @@
     a.ldaAbs(0x5B); a.sec(); a.sbcAbs(0x50); a.sta(0x52);
     a.ldaAbs(0x5C); a.sec(); a.sbcAbs(0x51); a.sta(0x53);
     a.ldaAbs(Z.dir); a.beq('csbDown'); a.cmp8(1); a.beq('csbUp'); a.cmp8(2); a.beq('csbLeft');
-    a.ldaAbs(0x52); a.beq('csbNo'); a.cmp8(41); a.bcs('csbNo'); a.bra('csbYes');
+    // right: dx >= -3
+    a.ldaAbs(0x52); a.bmi('csbRightNeg'); a.bra('csbYes');
+    a.label('csbRightNeg'); a.cmp8(0xFD); a.bcs('csbYes'); a.bra('csbNo');
     a.label('csbDown');
-    a.ldaAbs(0x53); a.beq('csbNo'); a.cmp8(41); a.bcs('csbNo'); a.bra('csbYes');
+    // down: dy >= -3
+    a.ldaAbs(0x53); a.bmi('csbDownNeg'); a.bra('csbYes');
+    a.label('csbDownNeg'); a.cmp8(0xFD); a.bcs('csbYes'); a.bra('csbNo');
     a.label('csbUp');
-    a.ldaAbs(0x53); a.cmp8(0xD8); a.bcc('csbNo'); a.bra('csbYes');
+    // up: dy <= 3
+    a.ldaAbs(0x53); a.bmi('csbYes'); a.cmp8(4); a.bcc('csbYes'); a.bra('csbNo');
     a.label('csbLeft');
-    a.ldaAbs(0x52); a.cmp8(0xD8); a.bcc('csbNo');
+    // left: dx <= 3
+    a.ldaAbs(0x52); a.bmi('csbYes'); a.cmp8(4); a.bcc('csbYes'); a.bra('csbNo');
     a.label('csbYes');
     a.ldaAbs(Z.shieldSfxCd); a.bne('csbYesDone');
     a.lda8(sfxCmdFor('shield_block')); a.jsr('playSfx');
@@ -5891,7 +5960,7 @@
     a.label('hurtDeath');
     a.lda8(0x01); a.sta(Z.deathFlag);
     a.label('hurtSetInv');
-    a.lda8(75); a.sta(Z.invuln);
+    a.lda8(57); a.sta(Z.invuln);
     a.label('hurtDone'); a.rts();
 
     a.label('respawnRun');
@@ -5899,7 +5968,7 @@
     a.ldaAbs(0xC721); a.asl(); a.asl(); a.asl(); a.asl(); a.sta(Z.heroX);
     a.ldaAbs(0xC722); a.asl(); a.asl(); a.asl(); a.asl(); a.sta(Z.heroY);
     a.lda8(3); a.sta(Z.hp);
-    a.lda8(0x3C); a.sta(Z.invuln);
+    a.lda8(0x4E); a.sta(Z.invuln);
     a.stz(Z.attackTimer); a.stz(Z.attackCooldown); a.stz(Z.shieldFlag);
     a.stz(Z.shieldHold); a.stz(Z.shieldHoldHi); a.stz(Z.shieldCd);
     a.stz(Z.dialogueActive); a.stz(Z.deathFlag); a.stz(Z.frame); a.stz(Z.walkTimer);
@@ -6134,8 +6203,12 @@
     a.ldaAbs(0x54); a.cmp8(17); a.bcs('ueNoTouch');
     a.ldaAbsX(0x0802); a.clc(); a.adc8(8); a.sta(0x5B);
     a.ldaAbsX(0x0803); a.clc(); a.adc8(8); a.sta(0x5C);
+    a.ldaAbs(0x52); a.sta(0x56);
+    a.ldaAbs(0x53); a.sta(0x57);
     a.jsr('checkShieldBlock');
     a.bne('ueNext');
+    a.ldaAbs(0x56); a.sta(0x52);
+    a.ldaAbs(0x57); a.sta(0x53);
     a.phx(); a.jsr('hurtHero'); a.plx();
     a.label('ueNoTouch');
     a.ldaAbsX(0x0805); a.and8(0x01); a.bne('ueShooter');
@@ -6147,16 +6220,16 @@
     a.jsr('knockMove');
     a.bra('ueNext');
     a.label('ueBossAi');
-    a.ldaAbs(Z.heroX); a.cmpAbsX(0x0802); a.bcc('ubDxNeg');
+    a.ldaAbs(Z.heroX); a.cmpAbsX(0x0802); a.bcc('ubHeroDxNeg');
     a.sec(); a.sbcAbsX(0x0802); a.sta(0x52); a.lda8(1); a.sta(0x53); a.bra('ubDxZero');
-    a.label('ubDxNeg');
+    a.label('ubHeroDxNeg');
     a.ldaAbsX(0x0802); a.sec(); a.sbcAbs(Z.heroX); a.sta(0x52); a.lda8(0xFF); a.sta(0x53);
     a.label('ubDxZero');
     a.ldaAbs(0x52); a.bne('ubDyStart'); a.stz(0x53);
     a.label('ubDyStart');
-    a.ldaAbs(Z.heroY); a.cmpAbsX(0x0803); a.bcc('ubDyNeg');
+    a.ldaAbs(Z.heroY); a.cmpAbsX(0x0803); a.bcc('ubHeroDyNeg');
     a.sec(); a.sbcAbsX(0x0803); a.sta(0x54); a.lda8(1); a.sta(0x55); a.bra('ubDyZero');
-    a.label('ubDyNeg');
+    a.label('ubHeroDyNeg');
     a.ldaAbsX(0x0803); a.sec(); a.sbcAbs(Z.heroY); a.sta(0x54); a.lda8(0xFF); a.sta(0x55);
     a.label('ubDyZero');
     a.ldaAbs(0x54); a.bne('ubDeltaDone'); a.stz(0x55);
@@ -6165,8 +6238,12 @@
     a.ldaAbs(0x54); a.cmp8(27); a.bcs('ueNoTouchB');
     a.ldaAbsX(0x0802); a.clc(); a.adc8(16); a.sta(0x5B);
     a.ldaAbsX(0x0803); a.clc(); a.adc8(16); a.sta(0x5C);
+    a.ldaAbs(0x52); a.sta(0x56);
+    a.ldaAbs(0x53); a.sta(0x57);
     a.jsr('checkShieldBlock');
     a.bne('ueNext');
+    a.ldaAbs(0x56); a.sta(0x52);
+    a.ldaAbs(0x57); a.sta(0x53);
     a.phx(); a.jsr('hurtHero'); a.plx();
     a.label('ueNoTouchB');
     a.ldaAbsX(0x0805); a.and8(0x01); a.bne('ueShooter');
@@ -7180,15 +7257,15 @@
     a.ldx16(0);
     a.label('upNpcLoop');
     a.ldaAbsX(0x0800); a.cmp8(1); a.bne('upNpcNext');
-    a.ldaAbsX(0x0802); a.cmpAbs(Z.heroX); a.bcc('upDxNeg');
+    a.ldaAbsX(0x0802); a.cmpAbs(Z.heroX); a.bcc('upPromptDxNeg');
     a.sec(); a.sbcAbs(Z.heroX); a.bra('upDxSet');
-    a.label('upDxNeg');
+    a.label('upPromptDxNeg');
     a.ldaAbs(Z.heroX); a.sec(); a.sbcAbsX(0x0802);
     a.label('upDxSet');
     a.cmp8(23); a.bcs('upNpcNext');
-    a.ldaAbsX(0x0803); a.cmpAbs(Z.heroY); a.bcc('upDyNeg');
+    a.ldaAbsX(0x0803); a.cmpAbs(Z.heroY); a.bcc('upPromptDyNeg');
     a.sec(); a.sbcAbs(Z.heroY); a.bra('upDySet');
-    a.label('upDyNeg');
+    a.label('upPromptDyNeg');
     a.ldaAbs(Z.heroY); a.sec(); a.sbcAbsX(0x0803);
     a.label('upDySet');
     a.cmp8(23); a.bcs('upNpcNext');
@@ -7366,7 +7443,9 @@
     a.ldaAbsY(0xC940); a.sta(0x0F05);
     a.bra('ufxDarkStart');
     a.label('ufxRain');
-    a.ldaAbs(0x0F03); a.clc(); a.adc8(3); a.sta(0x0F03);
+    // decrement the vertical scroll so rain streaks fall down the screen
+    a.ldaAbs(0x0F03); a.sec(); a.sbc8(3); a.sta(0x0F03);
+    a.ldaAbs(0x0F40); a.clc(); a.adc8(1); a.sta(0x0F40);
     a.label('ufxDarkStart');
     a.ldaAbs(0x0F01); a.beq('ufxDone');
     // rebuild the hero light window table when position or lamp changed
@@ -7535,7 +7614,7 @@
     a.ldaAbs(0x0F06); a.cmp8(1); a.beq('apRainX');
     a.ldaAbs(0x0F05); a.bra('apSetX');
     a.label('apRainX');
-    a.lda8(0);
+    a.ldaAbs(0x0F40);
     a.label('apSetX');
     a.sta(0x210F); a.lda8(0); a.sta(0x210F);
     a.ldaAbs(0x0F06); a.cmp8(1); a.beq('apRainY');
