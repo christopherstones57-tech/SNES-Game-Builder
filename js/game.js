@@ -865,7 +865,6 @@
 
   function playerAttackOrTalk() {
     const p = G.player;
-    if (p.attackCooldown > 0) return;
     const target = nearestInteractable();
     if (target) {
       p.shield = false;
@@ -877,6 +876,7 @@
       openDialogue(npc.name, npc.text);
       return;
     }
+    if (p.attackCooldown > 0) return;
     p.attackCooldown = 0.36;
     p.attackTimer = 0.17;
     p.attackDir = p.dir;

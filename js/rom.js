@@ -1615,10 +1615,12 @@
     a.ldaAbs(0x31); a.beq('mainOam');
     a.jsr('advanceDialogue');
     a.label('mainOam');
+    a.jsr('updateFx');
     a.jsr('buildOam');
     a.jsr('waitVblank');
     a.jsr('oamDma');
     a.jsr('processDmaMode');
+    a.jsr('applyPpu');
     a.jmp('mainLoop');
 
     // readPad: 12 bits -> $15 (B,Y,Select,Start,Up,Down,Left,Right) and $16 (A,X,L,R)
@@ -2289,6 +2291,7 @@
     a.ldaAbsX(0x0809); a.beq('upkGeneric');
     a.cmp8(7); a.beq('upkFireball');
     a.cmp8(8); a.beq('upkPotion');
+    a.cmp8(9); a.beq('upkLantern');
     a.cmp8(0x0B); a.beq('upkInvItem');
     a.cmp8(1); a.bcc('upkGeneric');
     a.cmp8(7); a.bcs('upkGeneric');
@@ -2339,6 +2342,11 @@
     a.label('upkPotion');
     a.lda8(6); a.sta(0x0D02);
     a.lda8(sfxCmdFor('mana_refill')); a.jsr('playSfx');
+    a.bra('upkRemove');
+    a.label('upkLantern');
+    a.lda8(1); a.sta(0x0F02);
+    a.stz(0x0F0E);
+    a.lda8(sfxCmdFor('pickup')); a.jsr('playSfx');
     a.bra('upkRemove');
     a.label('upkGeneric');
     a.lda8(sfxCmdFor('pickup')); a.jsr('playSfx');
@@ -2890,6 +2898,65 @@
       bytes[i * 2 + 1] = (tm[i] >> 8) & 255;
     }
     return bytes;
+  }
+
+  /* --------------------------------------------- weather & darkness data */
+  function makeWeatherBlob() {
+    // 9 4bpp 8x8 tiles: 0 blank, 1-4 rain, 5-8 snow
+    function tileFromPoints(points) {
+      const px = new Uint8Array(64);
+      for (const p of points) {
+        if (p[0] >= 0 && p[0] < 8 && p[1] >= 0 && p[1] < 8) px[p[1] * 8 + p[0]] = p[2] || 4;
+      }
+      return packTile4bpp(px);
+    }
+    const tiles = [];
+    tiles.push(new Uint8Array(32));
+    const rainShapes = [
+      [[5, 0, 1], [5, 1, 4], [4, 2, 4], [4, 3, 4], [3, 4, 4], [3, 5, 4]],
+      [[6, 1, 1], [6, 2, 4], [5, 3, 4], [5, 4, 4], [4, 5, 4], [4, 6, 4]],
+      [[3, 0, 1], [3, 1, 4], [2, 2, 4], [2, 3, 4], [1, 4, 4], [1, 5, 4]],
+      [[1, 6, 7], [2, 6, 4], [3, 6, 4], [5, 3, 4]]
+    ];
+    for (const sh of rainShapes) tiles.push(tileFromPoints(sh));
+    const snowShapes = [
+      [[3, 3, 1], [4, 4, 4]],
+      [[4, 2, 1], [3, 3, 4], [2, 4, 1]],
+      [[1, 5, 1], [6, 2, 4]],
+      [[3, 2, 4], [2, 3, 4], [4, 3, 1], [3, 4, 4]]
+    ];
+    for (const sh of snowShapes) tiles.push(tileFromPoints(sh));
+    function makeMap(kind) {
+      const bytes = new Uint8Array(2048);
+      let seed = kind === 'rain' ? 0x1234567 : 0x7654321;
+      const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+      const density = kind === 'rain' ? 0.115 : 0.10;
+      for (let i = 0; i < 1024; i++) {
+        let word = 0;
+        if (rnd() < density) {
+          const tid = kind === 'rain' ? 1 + Math.floor(rnd() * 4) : 5 + Math.floor(rnd() * 4);
+          word = tid | (7 << 10) | 0x2000;
+        }
+        bytes[i * 2] = word & 255;
+        bytes[i * 2 + 1] = (word >> 8) & 255;
+      }
+      return bytes;
+    }
+    const blob = new Uint8Array(0x120 + 0x800 + 0x800);
+    tiles.forEach((t, i) => blob.set(t, i * 32));
+    blob.set(makeMap('rain'), 0x120);
+    blob.set(makeMap('snow'), 0x920);
+    return blob;
+  }
+  function makeLightProfile(radius) {
+    const arr = new Uint8Array(radius + 1);
+    for (let dy = 0; dy <= radius; dy++) arr[dy] = Math.floor(Math.sqrt(radius * radius - dy * dy)) & 255;
+    return arr;
+  }
+  function makeSnowSwayTable() {
+    const arr = new Uint8Array(128);
+    for (let i = 0; i < 128; i++) arr[i] = Math.round(7.5 + 7.5 * Math.sin((i / 128) * Math.PI * 2));
+    return arr;
   }
 
   function staticSpriteKey(e) {
@@ -3688,6 +3755,9 @@
     const musicBlk = alloc.alloc(musicBlob.length, 4);
     musicBlk.place(musicBlob);
     if (musicBlk.bank !== 3 || musicBlk.addr !== 0x8000) throw new Error('Music data must sit at bank 3 $8000');
+    const weatherBlob = makeWeatherBlob();
+    const weatherBlk = alloc.alloc(weatherBlob.length, 4);
+    weatherBlk.place(weatherBlob);
     const areaTilemapPtrs = [];
     const areaCollisionPtrs = [];
     const areaEntityPtrs = [];
@@ -3755,7 +3825,8 @@
           | ((def && def.hazard) ? 2 : 0)
           | ((def && def.liquid) ? 16 : 0)
           | ((id === 'tree' || id === 'pine') ? 4 : 0)
-          | (id === 'rock' ? 8 : 0);
+          | (id === 'rock' ? 8 : 0)
+          | ((id === 'torch' || id === 'campfire' || id === 'crystal') ? 32 : 0);
       }
       const cb = alloc.alloc(192, 4);
       cb.place(coll);
@@ -3792,6 +3863,7 @@
           let flags = 0;
           if (def.category === 'shooter') flags |= 1;
           if (def.category === 'flyer') flags |= 2;
+          if (def.frontShield) flags |= 8;
           rec[0] = 2; rec[1] = kindId;
           rec[2] = Math.max(0, Math.min(15, e.x | 0)) * 16;
           rec[3] = Math.max(0, Math.min(11, e.y | 0)) * 16;
@@ -3882,6 +3954,7 @@
       descBytes[d + 12] = nb(cx, cy + 1);
       descBytes[d + 13] = tuneIndexFor(sec);
       descBytes[d + 14] = xb.bank; descBytes[d + 15] = xb.addr & 255; descBytes[d + 16] = (xb.addr >> 8) & 255;
+      descBytes[d + 17] = (sec.dark ? 1 : 0) | ((sec.weather === 'rain' ? 1 : sec.weather === 'snow' ? 2 : 0) << 1);
     });
 
     // 4. build 65816 code
@@ -3891,6 +3964,7 @@
       heroKind, shieldKind, slashKind, shotKind, beamHKind, beamVKind, heartFullKind, heartEmptyKind,
       fireballKind, hudFlameKind, manaPipKind, hudRupeeKind, hudDigitKind, slotFrameKind, talkIconKind,
       arrowHKind, arrowVKind, itemKindIds, appletreeKind, chestOpenKind,
+      weatherBank: weatherBlk.bank, weatherAddr: weatherBlk.addr,
       dropRupeeGreenKind, dropRupeeBlueKind, dropRupeeRedKind
     };
     const built = buildPlayableCodeFinal(assets);
@@ -3927,6 +4001,11 @@
       grassPatch[i * 2 + 1] = (grassEntries[i] >> 8) & 255;
     }
     rom.set(grassPatch, 0x4780);
+    // light window profiles (half-widths) and snow sway table
+    rom.set(makeLightProfile(52), 0x4800);
+    rom.set(makeLightProfile(88), 0x4880);
+    rom.set(makeLightProfile(38), 0x4900);
+    rom.set(makeSnowSwayTable(), 0x4940);
     rom.set(new Uint8Array(frameData), 0x5000);
     rom.set(kindDescBytes, 0x6000);
     // bank 1 BG tiles
@@ -4033,7 +4112,7 @@
     a.lda8(0x02); a.sta(0x2101); // OBJSEL: 8x8/16x16, name base word $4000
     a.lda8(0x01); a.sta(0x2105); // BGMODE: mode 1
     a.lda8(0x7C); a.sta(0x2107); // BG1SC tilemap word $7C00 (base 31 * $400 words)
-    a.lda8(0x00); a.sta(0x210B); // BG1 tiles word $0000
+    a.lda8(0x60); a.sta(0x210B); // BG1 tiles word $0000, BG2 weather tiles word $6000
     a.lda8(0x00);
     [0x2102, 0x2103, 0x2106, 0x2108, 0x2109, 0x210A, 0x210C, 0x211A, 0x211B, 0x211C, 0x211D,
       0x211E, 0x211F, 0x2120, 0x2123, 0x2124, 0x2125, 0x2126, 0x2127, 0x2128, 0x2129, 0x212A,
@@ -4049,6 +4128,13 @@
     dmaSetupFinal(a, assets.bgTileBank, 0x8000, 0x18, assets.bgTileLen, 0x01);
     a.lda8(0x00); a.sta(0x2116); a.lda8(0x40); a.sta(0x2117);
     dmaSetupFinal(a, assets.spriteTileBank, 0x8000, 0x18, assets.spriteTileLen, 0x01);
+    // weather tiles -> VRAM word $6000, rain map -> $6800, snow map -> $6C00
+    a.lda8(0x00); a.sta(0x2116); a.lda8(0x60); a.sta(0x2117);
+    dmaSetupFinal(a, assets.weatherBank, assets.weatherAddr, 0x18, 0x0120, 0x01);
+    a.lda8(0x00); a.sta(0x2116); a.lda8(0x68); a.sta(0x2117);
+    dmaSetupFinal(a, assets.weatherBank, (assets.weatherAddr + 0x0120) & 0xFFFF, 0x18, 0x0800, 0x01);
+    a.lda8(0x00); a.sta(0x2116); a.lda8(0x6C); a.sta(0x2117);
+    dmaSetupFinal(a, assets.weatherBank, (assets.weatherAddr + 0x0920) & 0xFFFF, 0x18, 0x0800, 0x01);
     a.ldx16(0x0000);
     a.label('bootHiClear');
     a.lda8(0x00); a.staAbsX(0x0400); a.inx(); a.cpx16(0x0020); a.bne('bootHiClear');
@@ -4058,6 +4144,13 @@
     a.ldx16(0x0000);
     a.label('bootTakenClear');
     a.lda8(0x00); a.staAbsX(0x0E00); a.inx(); a.cpx16(0x0080); a.bne('bootTakenClear');
+    a.ldx16(0x0000);
+    a.label('bootFxClear');
+    a.lda8(0x00); a.staAbsX(0x0F00); a.inx(); a.cpx16(0x0080); a.bne('bootFxClear');
+    // static "no light" HDMA table at $0F80: 128 rows + 96 rows of nowhere
+    a.lda8(0x80); a.sta(0x0F80); a.lda8(0x01); a.sta(0x0F81); a.lda8(0x00); a.sta(0x0F82);
+    a.lda8(0x60); a.sta(0x0F83); a.lda8(0x01); a.sta(0x0F84); a.lda8(0x00); a.sta(0x0F85);
+    a.lda8(0x00); a.sta(0x0F86);
     a.lda8(0x5A); a.sta(0x0D23);
     a.lda8(0x00);
     [Z.dir, Z.frame, Z.walkTimer, Z.pad, Z.padExtra, Z.prevSword, Z.attackTimer, Z.attackCooldown,
@@ -4182,10 +4275,12 @@
     a.ldaAbs(0x31); a.beq('mainOam');
     a.jsr('advanceDialogue');
     a.label('mainOam');
+    a.jsr('updateFx');
     a.jsr('buildOam');
     a.jsr('waitVblank');
     a.jsr('oamDma');
     a.jsr('processDmaMode');
+    a.jsr('applyPpu');
     a.jmp('mainLoop');
 
     a.label('checkTileHazard');
@@ -4400,6 +4495,30 @@
     a.staAbsX(0x0500);
     a.inx(); a.iny();
     a.cpx16(0x00C0); a.bne('lsCollLoop');
+    // area flags: bit0 dark, bits1-2 weather (0 none, 1 rain, 2 snow)
+    a.ldy16(17); a.ldaIndY(Z.descLo); a.sta(0x0F00);
+    a.and8(1); a.sta(0x0F01);
+    a.ldaAbs(0x0F00); a.lsr(); a.and8(3); a.sta(0x0F06);
+    a.lda8(0);
+    a.sta(0x0F03); a.sta(0x0F04); a.sta(0x0F05);
+    a.sta(0x0F07); a.sta(0x0F08); a.sta(0x0F0E);
+    a.sta(0x0F0F); a.sta(0x0F11);
+    a.lda8(0xFF); a.sta(0x0F10);
+    // gather glowing light tiles (torch, campfire, crystal) into the light list
+    a.ldx16(0);
+    a.label('lsLightScan');
+    a.ldaAbsX(0x0500); a.and8(0x20); a.beq('lsLightNext');
+    a.ldaAbs(0x0F11); a.cmp8(16); a.bcs('lsLightNext');
+    a.txa(); a.and8(0x0F); a.asl(); a.asl(); a.asl(); a.asl(); a.clc(); a.adc8(8); a.sta(0x55);
+    a.txa(); a.and8(0xF0); a.clc(); a.adc8(0x28); a.sta(0x56);
+    a.phx();
+    a.ldaAbs(0x0F11); a.asl(); a.tay8();
+    a.ldaAbs(0x55); a.staAbsY(0x0F12);
+    a.ldaAbs(0x56); a.staAbsY(0x0F13);
+    a.incAbs(0x0F11);
+    a.plx();
+    a.label('lsLightNext');
+    a.inx(); a.cpx16(0x00C0); a.bne('lsLightScan');
     a.ldy16(6); a.ldaIndY(Z.descLo); a.sta(0x46);
     a.ldy16(7); a.ldaIndY(Z.descLo); a.sta(0x44);
     a.ldy16(8); a.ldaIndY(Z.descLo); a.sta(0x45);
@@ -5360,6 +5479,7 @@
     a.ldaAbsX(0x0809); a.beq('upkGeneric');
     a.cmp8(7); a.beq('upkFireball');
     a.cmp8(8); a.beq('upkPotion');
+    a.cmp8(9); a.beq('upkLantern');
     a.cmp8(0x0B); a.beq('upkInvItem');
     a.cmp8(1); a.bcc('upkGeneric');
     a.cmp8(7); a.bcs('upkGeneric');
@@ -5410,6 +5530,11 @@
     a.label('upkPotion');
     a.lda8(6); a.sta(0x0D02);
     a.lda8(sfxCmdFor('mana_refill')); a.jsr('playSfx');
+    a.bra('upkRemove');
+    a.label('upkLantern');
+    a.lda8(1); a.sta(0x0F02);
+    a.stz(0x0F0E);
+    a.lda8(sfxCmdFor('pickup')); a.jsr('playSfx');
     a.bra('upkRemove');
     a.label('upkGeneric');
     a.lda8(sfxCmdFor('pickup')); a.jsr('playSfx');
@@ -5895,6 +6020,7 @@
     a.label('ubDyOk');
     a.ldaAbs(0x54); a.cmp8(14); a.bcs('ubEntNext');
     a.ldaAbs(0x5A); a.cmp8(3); a.beq('ubDmgFire');
+    a.cmp8(4); a.beq('ubDmgFire');
     a.decAbsX(0x0804);
     a.bra('ubDmgCheck');
     a.label('ubDmgFire');
@@ -5976,17 +6102,67 @@
     a.cmp8(1); a.beq('cmDown');
     a.cmp8(2); a.beq('cmLeft');
     a.jsr('checkStepX'); a.bne('cmDone');
-    a.ldaAbsX(0x0802); a.clc(); a.adcAbsX(0x080A); a.staAbsX(0x0802); a.rts();
+    a.ldaAbsX(0x0802); a.clc(); a.adcAbsX(0x080A); a.sta(0x50);
+    a.ldaAbsX(0x0803); a.sta(0x51);
+    a.jsr('enemyStepBlocked'); a.bne('cmDone');
+    a.ldaAbs(0x50); a.staAbsX(0x0802); a.rts();
     a.label('cmLeft');
     a.jsr('checkStepX'); a.bne('cmDone');
-    a.ldaAbsX(0x0802); a.sec(); a.sbcAbsX(0x080A); a.staAbsX(0x0802); a.rts();
+    a.ldaAbsX(0x0802); a.sec(); a.sbcAbsX(0x080A); a.sta(0x50);
+    a.ldaAbsX(0x0803); a.sta(0x51);
+    a.jsr('enemyStepBlocked'); a.bne('cmDone');
+    a.ldaAbs(0x50); a.staAbsX(0x0802); a.rts();
     a.label('cmUp');
     a.jsr('checkStepY'); a.bne('cmDone');
-    a.ldaAbsX(0x0803); a.sec(); a.sbcAbsX(0x080A); a.staAbsX(0x0803); a.rts();
+    a.ldaAbsX(0x0802); a.sta(0x50);
+    a.ldaAbsX(0x0803); a.sec(); a.sbcAbsX(0x080A); a.sta(0x51);
+    a.jsr('enemyStepBlocked'); a.bne('cmDone');
+    a.ldaAbs(0x51); a.staAbsX(0x0803); a.rts();
     a.label('cmDown');
     a.jsr('checkStepY'); a.bne('cmDone');
-    a.ldaAbsX(0x0803); a.clc(); a.adcAbsX(0x080A); a.staAbsX(0x0803);
+    a.ldaAbsX(0x0802); a.sta(0x50);
+    a.ldaAbsX(0x0803); a.clc(); a.adcAbsX(0x080A); a.sta(0x51);
+    a.jsr('enemyStepBlocked'); a.bne('cmDone');
+    a.ldaAbs(0x51); a.staAbsX(0x0803);
     a.label('cmDone'); a.rts();
+
+    // pointSolid: A=1 when the pixel point in 0x30/0x31 lies in a solid or out-of-bounds tile.
+    a.label('pointSolid');
+    a.ldaAbs(0x30); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x32);
+    a.cmp8(16); a.bcs('psBlocked');
+    a.ldaAbs(0x31); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x33);
+    a.cmp8(12); a.bcs('psBlocked');
+    a.asl(); a.asl(); a.asl(); a.asl(); a.oraAbs(0x32); a.tay8();
+    a.ldaAbsY(0x0500); a.and8(0x01);
+    a.rts();
+    a.label('psBlocked');
+    a.lda8(1); a.rts();
+
+    // enemyStepBlocked: A=1 when the candidate box in 0x50/0x51 overlaps a solid tile or edge.
+    a.label('enemyStepBlocked');
+    a.ldaAbsX(0x0800); a.cmp8(3); a.beq('esbBoss');
+    a.lda8(2); a.sta(0x5D);
+    a.lda8(13); a.sta(0x5E);
+    a.bra('esbOffsets');
+    a.label('esbBoss');
+    a.lda8(4); a.sta(0x5D);
+    a.lda8(27); a.sta(0x5E);
+    a.label('esbOffsets');
+    a.ldaAbs(0x50); a.clc(); a.adcAbs(0x5D); a.sta(0x30);
+    a.ldaAbs(0x51); a.clc(); a.adcAbs(0x5D); a.sta(0x31);
+    a.jsr('pointSolid'); a.bne('esbYes');
+    a.ldaAbs(0x50); a.clc(); a.adcAbs(0x5E); a.sta(0x30);
+    a.ldaAbs(0x51); a.clc(); a.adcAbs(0x5D); a.sta(0x31);
+    a.jsr('pointSolid'); a.bne('esbYes');
+    a.ldaAbs(0x50); a.clc(); a.adcAbs(0x5D); a.sta(0x30);
+    a.ldaAbs(0x51); a.clc(); a.adcAbs(0x5E); a.sta(0x31);
+    a.jsr('pointSolid'); a.bne('esbYes');
+    a.ldaAbs(0x50); a.clc(); a.adcAbs(0x5E); a.sta(0x30);
+    a.ldaAbs(0x51); a.clc(); a.adcAbs(0x5E); a.sta(0x31);
+    a.jsr('pointSolid'); a.bne('esbYes');
+    a.lda8(0); a.rts();
+    a.label('esbYes');
+    a.lda8(1); a.rts();
   }
 
   /* ---------------------------------------- inventory belt & item actions (pad X / L / R) */
@@ -6638,6 +6814,263 @@
     a.rts();
   }
 
+  /* ---------------------------------------- weather, darkness & HDMA light pools */
+  function emitFxFinal(c) {
+    const a = c.a, Z = c.Z;
+    let putSeq = 0, noneSeq = 0;
+    function putA() {
+      const skip = 'fxPutSkip' + (putSeq++);
+      a.staIndY(0x66);
+      a.incAbs(0x66);
+      a.bne(skip);
+      a.incAbs(0x67);
+      a.label(skip);
+    }
+    function emitNoneRun() {
+      const id = 'N' + (noneSeq++);
+      a.label('fxNoneLoop' + id);
+      a.ldaAbs(0x56); a.beq('fxNoneDone' + id);
+      a.cmp8(128); a.bcc('fxNoneSmall' + id);
+      a.lda8(0x80);
+      a.label('fxNoneSmall' + id);
+      a.sta(0x5A);
+      putA();
+      a.lda8(1); putA();
+      a.lda8(0); putA();
+      a.ldaAbs(0x56); a.sec(); a.sbcAbs(0x5A); a.sta(0x56);
+      a.bra('fxNoneLoop' + id);
+      a.label('fxNoneDone' + id);
+    }
+
+    a.label('updateFx');
+    // animate weather scroll offsets
+    a.ldaAbs(0x0F06); a.beq('ufxDarkStart');
+    a.cmp8(1); a.beq('ufxRain');
+    a.ldaAbs(Z.frameCounter); a.and8(1); a.beq('ufxSnowX');
+    a.incAbs(0x0F04);
+    a.label('ufxSnowX');
+    a.ldaAbs(Z.frameCounter); a.and8(0x7F); a.tay8();
+    a.ldaAbsY(0xC940); a.sta(0x0F05);
+    a.bra('ufxDarkStart');
+    a.label('ufxRain');
+    a.ldaAbs(0x0F03); a.clc(); a.adc8(3); a.sta(0x0F03);
+    a.label('ufxDarkStart');
+    a.ldaAbs(0x0F01); a.beq('ufxDone');
+    // rebuild the hero light window table when position or lamp changed
+    a.ldaAbs(0x0F0E); a.beq('ufxHeroRebuild');
+    a.ldaAbs(Z.heroX); a.cmpAbs(0x0F0B); a.bne('ufxHeroRebuild');
+    a.ldaAbs(Z.heroY); a.cmpAbs(0x0F0C); a.bne('ufxHeroRebuild');
+    a.ldaAbs(0x0F02); a.cmpAbs(0x0F0D); a.bne('ufxHeroRebuild');
+    a.bra('ufxPickLight');
+    a.label('ufxHeroRebuild');
+    a.ldaAbs(Z.heroX); a.sta(0x0F0B);
+    a.ldaAbs(Z.heroY); a.sta(0x0F0C);
+    a.ldaAbs(0x0F02); a.sta(0x0F0D);
+    a.lda8(1); a.sta(0x0F0E);
+    a.ldaAbs(0x0F02); a.beq('ufxHeroSmall');
+    a.lda8(88); a.sta(0x53);
+    a.lda8(0x80); a.sta(0x68); a.lda8(0xC8); a.sta(0x69);
+    a.bra('ufxHeroBuild');
+    a.label('ufxHeroSmall');
+    a.lda8(52); a.sta(0x53);
+    a.lda8(0x00); a.sta(0x68); a.lda8(0xC8); a.sta(0x69);
+    a.label('ufxHeroBuild');
+    a.ldaAbs(Z.heroX); a.clc(); a.adc8(8); a.sta(0x51);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(41); a.sta(0x52);
+    a.ldaAbs(0x0F09); a.bne('ufxHeroBufB');
+    a.lda8(0x00); a.sta(0x66); a.lda8(0x13); a.sta(0x67); a.bra('ufxHeroGo');
+    a.label('ufxHeroBufB');
+    a.lda8(0x00); a.sta(0x66); a.lda8(0x10); a.sta(0x67);
+    a.label('ufxHeroGo');
+    a.jsr('buildWindowTable');
+    a.lda8(1); a.sta(0x0F07);
+    // pick the nearest glowing tile for the second light pool
+    a.label('ufxPickLight');
+    a.lda8(0); a.sta(0x5A); a.sta(0x5C);
+    a.lda8(0xFF); a.sta(0x5B); a.sta(0x5D); a.sta(0x5E);
+    a.ldaAbs(Z.heroX); a.clc(); a.adc8(8); a.sta(0x51);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(41); a.sta(0x52);
+    a.ldaAbs(0x0F11); a.beq('ufxLightDone');
+    a.label('ufxLightLoop');
+    a.ldaAbs(0x5C); a.cmpAbs(0x0F11); a.bcs('ufxLightDone');
+    a.asl(); a.tay8();
+    a.ldaAbs(0x51); a.cmpAbsY(0x0F12); a.bcc('ufxDxNeg');
+    a.sec(); a.sbcAbsY(0x0F12); a.bra('ufxDxSet');
+    a.label('ufxDxNeg');
+    a.ldaAbsY(0x0F12); a.sec(); a.sbcAbs(0x51);
+    a.label('ufxDxSet');
+    a.sta(0x55); a.cmp8(110); a.bcs('ufxLightNext');
+    a.ldaAbs(0x52); a.cmpAbsY(0x0F13); a.bcc('ufxDyNeg');
+    a.sec(); a.sbcAbsY(0x0F13); a.bra('ufxDySet');
+    a.label('ufxDyNeg');
+    a.ldaAbsY(0x0F13); a.sec(); a.sbcAbs(0x52);
+    a.label('ufxDySet');
+    a.sta(0x57); a.cmp8(110); a.bcs('ufxLightNext');
+    a.ldaAbs(0x55); a.cmpAbs(0x57); a.bcs('ufxDistDx');
+    a.ldaAbs(0x57); a.sta(0x56); a.bra('ufxDistSet');
+    a.label('ufxDistDx');
+    a.ldaAbs(0x55); a.sta(0x56);
+    a.label('ufxDistSet');
+    a.ldaAbs(0x56); a.cmpAbs(0x5B); a.bcs('ufxLightNext');
+    a.sta(0x5B);
+    a.ldaAbsY(0x0F12); a.sta(0x5D);
+    a.ldaAbsY(0x0F13); a.sta(0x5E);
+    a.lda8(1); a.sta(0x5A);
+    a.label('ufxLightNext');
+    a.incAbs(0x5C);
+    a.bra('ufxLightLoop');
+    a.label('ufxLightDone');
+    a.ldaAbs(0x5A); a.bne('ufxLightChosen');
+    a.lda8(0xFF); a.sta(0x5D); a.sta(0x5E);
+    a.label('ufxLightChosen');
+    a.ldaAbs(0x5D); a.cmpAbs(0x0F0F); a.bne('ufxLightRebuild');
+    a.ldaAbs(0x5E); a.cmpAbs(0x0F10); a.beq('ufxDone');
+    a.label('ufxLightRebuild');
+    a.ldaAbs(0x5D); a.sta(0x0F0F);
+    a.ldaAbs(0x5E); a.sta(0x0F10);
+    a.cmp8(0xFF); a.beq('ufxDone');
+    a.ldaAbs(0x5D); a.sta(0x51);
+    a.ldaAbs(0x5E); a.sta(0x52);
+    a.lda8(38); a.sta(0x53);
+    a.lda8(0x00); a.sta(0x68); a.lda8(0xC9); a.sta(0x69);
+    a.ldaAbs(0x0F0A); a.bne('ufxLightBufB');
+    a.lda8(0x00); a.sta(0x66); a.lda8(0x19); a.sta(0x67); a.bra('ufxLightGo');
+    a.label('ufxLightBufB');
+    a.lda8(0x00); a.sta(0x66); a.lda8(0x16); a.sta(0x67);
+    a.label('ufxLightGo');
+    a.jsr('buildWindowTable');
+    a.lda8(1); a.sta(0x0F08);
+    a.label('ufxDone');
+    a.rts();
+
+    // buildWindowTable: writes a compressed HDMA window table for a round light pool.
+    // Inputs: 0x51 centerX, 0x52 centerY, 0x53 radius, 0x66/0x67 destination buffer,
+    // 0x68/0x69 light-width profile table.
+    a.label('buildWindowTable');
+    a.ldy16(0);
+    a.lda8(32); putA();
+    a.lda8(0); putA();
+    a.lda8(255); putA();
+    a.ldaAbs(0x52); a.cmpAbs(0x53); a.bcc('bwtStartMin');
+    a.sec(); a.sbcAbs(0x53); a.cmp8(32); a.bcs('bwtStartOk');
+    a.label('bwtStartMin');
+    a.lda8(32);
+    a.label('bwtStartOk');
+    a.sta(0x54);
+    a.ldaAbs(0x52); a.clc(); a.adcAbs(0x53); a.bcs('bwtEndMax');
+    a.cmp8(224); a.bcc('bwtEndOk');
+    a.label('bwtEndMax');
+    a.lda8(223);
+    a.label('bwtEndOk');
+    a.sta(0x55);
+    a.ldaAbs(0x54); a.sec(); a.sbc8(32); a.beq('bwtBeforeSkip');
+    a.sta(0x56);
+    emitNoneRun();
+    a.label('bwtBeforeSkip');
+    a.ldaAbs(0x54); a.sta(0x50);
+    a.label('bwtRowLoop');
+    a.ldaAbs(0x50); a.cmpAbs(0x52); a.bcc('bwtRowAbove');
+    a.sec(); a.sbcAbs(0x52); a.bra('bwtRowDy');
+    a.label('bwtRowAbove');
+    a.ldaAbs(0x52); a.sec(); a.sbcAbs(0x50);
+    a.label('bwtRowDy');
+    a.sta(0x59);
+    a.tay8();
+    a.ldaIndY(0x68);
+    a.sta(0x56);
+    a.ldaAbs(0x51); a.sec(); a.sbcAbs(0x56); a.bcs('bwtLeftOk');
+    a.lda8(0);
+    a.label('bwtLeftOk');
+    a.sta(0x57);
+    a.ldaAbs(0x51); a.clc(); a.adcAbs(0x56); a.bcc('bwtRightOk');
+    a.lda8(255);
+    a.label('bwtRightOk');
+    a.sta(0x58);
+    a.ldy16(0);
+    a.lda8(1); putA();
+    a.ldaAbs(0x57); putA();
+    a.ldaAbs(0x58); putA();
+    a.incAbs(0x50);
+    a.ldaAbs(0x50); a.cmpAbs(0x55); a.bcc('bwtRowLoop');
+    a.beq('bwtRowLoop');
+    a.lda8(223); a.sec(); a.sbcAbs(0x55); a.beq('bwtTailSkip');
+    a.sta(0x56);
+    emitNoneRun();
+    a.label('bwtTailSkip');
+    a.ldy16(0);
+    a.lda8(0); putA();
+    a.rts();
+
+    // applyPpu: vblank-safe PPU state for weather scroll and dark-room windows.
+    a.label('applyPpu');
+    a.ldaAbs(0x0F07); a.beq('apSwap2');
+    a.stz(0x0F07);
+    a.ldaAbs(0x0F09); a.eor8(1); a.sta(0x0F09);
+    a.label('apSwap2');
+    a.ldaAbs(0x0F08); a.beq('apWeather');
+    a.stz(0x0F08);
+    a.ldaAbs(0x0F0A); a.eor8(1); a.sta(0x0F0A);
+    a.label('apWeather');
+    a.ldaAbs(0x0F06); a.beq('apWeatherOff');
+    a.cmp8(1); a.beq('apRainSc');
+    a.lda8(0x6C); a.bra('apSetSc');
+    a.label('apRainSc');
+    a.lda8(0x68);
+    a.label('apSetSc');
+    a.sta(0x2108);
+    a.lda8(0x13); a.sta(0x212C);
+    a.ldaAbs(0x0F06); a.cmp8(1); a.beq('apRainX');
+    a.ldaAbs(0x0F05); a.bra('apSetX');
+    a.label('apRainX');
+    a.lda8(0);
+    a.label('apSetX');
+    a.sta(0x210F); a.lda8(0); a.sta(0x210F);
+    a.ldaAbs(0x0F06); a.cmp8(1); a.beq('apRainY');
+    a.ldaAbs(0x0F04); a.bra('apSetY');
+    a.label('apRainY');
+    a.ldaAbs(0x0F03);
+    a.label('apSetY');
+    a.sta(0x2110); a.lda8(0); a.sta(0x2110);
+    a.bra('apDark');
+    a.label('apWeatherOff');
+    a.lda8(0x11); a.sta(0x212C);
+    a.label('apDark');
+    a.ldaAbs(0x0F01); a.beq('apDarkOff');
+    a.lda8(0xA0); a.sta(0x2125);
+    a.lda8(0x00); a.sta(0x212B);
+    a.lda8(0x20); a.sta(0x2130);
+    a.lda8(0xA1); a.sta(0x2131);
+    a.lda8(0x88); a.sta(0x2132);
+    a.lda8(0x50); a.sta(0x2132);
+    a.lda8(0x30); a.sta(0x2132);
+    a.lda8(1); a.sta(0x4300);
+    a.lda8(0x26); a.sta(0x4301);
+    a.ldaAbs(0x0F09); a.bne('apWin1B');
+    a.lda8(0x00); a.sta(0x4302); a.lda8(0x10); a.sta(0x4303); a.bra('apWin1Set');
+    a.label('apWin1B');
+    a.lda8(0x00); a.sta(0x4302); a.lda8(0x13); a.sta(0x4303);
+    a.label('apWin1Set');
+    a.lda8(0x00); a.sta(0x4304);
+    a.lda8(1); a.sta(0x4310);
+    a.lda8(0x28); a.sta(0x4311);
+    a.ldaAbs(0x0F0F); a.cmp8(0xFF); a.beq('apWin2None');
+    a.ldaAbs(0x0F0A); a.bne('apWin2B');
+    a.lda8(0x00); a.sta(0x4312); a.lda8(0x16); a.sta(0x4313); a.bra('apWin2Bank');
+    a.label('apWin2B');
+    a.lda8(0x00); a.sta(0x4312); a.lda8(0x19); a.sta(0x4313); a.bra('apWin2Bank');
+    a.label('apWin2None');
+    a.lda8(0x80); a.sta(0x4312); a.lda8(0x0F); a.sta(0x4313);
+    a.label('apWin2Bank');
+    a.lda8(0x00); a.sta(0x4314);
+    a.lda8(0x03); a.sta(0x420C);
+    a.rts();
+    a.label('apDarkOff');
+    a.lda8(0); a.sta(0x2125); a.sta(0x212B); a.sta(0x2130); a.sta(0x2131);
+    a.lda8(0xE0); a.sta(0x2132);
+    a.lda8(0); a.sta(0x420C);
+    a.rts();
+  }
+
   function buildPlayableCodeFinal(assets) {
     const c = makeCodeContext(assets);
     emitBootFinal(c);
@@ -6649,6 +7082,7 @@
     emitItemsFinal(c);
     emitPromptFinal(c);
     emitAudioFinal(c);
+    emitFxFinal(c);
     const a = c.a;
     a.label('irq_handler'); a.rti();
     return { code: a.resolve(), labels: a.labels, size: a.b.length };

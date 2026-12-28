@@ -589,7 +589,7 @@
     } else if (ent.type === 'heartpiece') {
       html += `<div class="insp-note">Collectible <strong>Heart Piece</strong>. Collect four of them in Play Test to combine them into a <strong>Heart Container</strong>, permanently adding one extra heart to the hero's maximum health for the run. Collected pieces stay collected across rooms and reset on a new Play Test.</div>`;
     } else if (ent.type === 'enemy') {
-      const def = enemyOf(ent);
+      const def = enemyOf(ent) || { category: 'projectile', frontShield: false, ignoresHazards: false, hp: ent.hp || 1, name: 'Unknown enemy', desc: 'Enemy type not recognised — pick a type above to restore it.', speed: 'normal' };
       html += `<label class="field"><span>Enemy type</span><select id="entKind">${enemyOptions(ent.kind)}</select></label>`;
       if (def && def.hpRange) {
         const lo = def.hpRange[0], hi = def.hpRange[1];
@@ -603,7 +603,7 @@
       const hpText = def.hpRange ? `${def.hpRange[0]}–${def.hpRange[1]} sword hits` : `${def.hp} sword hits`;
       html += `<div class="insp-note"><strong>${esc(def.name)}</strong><br>${esc(def.desc)}<br><br>Attack style: ${style} · ${defence}<br>Health: ${hpText} · Speed: ${def.speed}</div>`;
     } else {
-      const def = bossOf(ent);
+      const def = bossOf(ent) || { name: ent.name || 'Unknown boss', desc: 'Boss type not recognised — pick a type above to restore it.' };
       html += `<label class="field"><span>Boss type</span><select id="entKind">${bossOptions(ent.kind)}</select></label>`;
       html += `<label class="field"><span>Boss name</span><input id="entName" type="text" maxlength="28" value="${esc(ent.name)}"></label>`;
       html += `<label class="field"><span>Sword hits to defeat: <b id="entHpLabel">${ent.hp}</b></span><input id="entHp" type="range" min="3" max="9" step="1" value="${ent.hp}"></label>`;

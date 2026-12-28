@@ -167,10 +167,17 @@ jobs:
       - name: Publish the GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.4.20
-          name: SNES Game Builder v1.4.20
+          tag_name: v1.4.21
+          name: SNES Game Builder v1.4.21
           body: |
             SNES Game Builder — a Zelda-style adventure game maker with a block editor, custom block studio, 16×16 4-frame pixel sprites, clue-giving NPCs, sword/shooter/cave-bat/armored-knight enemies, multi-hit bosses, SFX studio, multi-tune composer, full adventure Play Test and .sfc ROM export.
+
+            **New in v1.4.21:**
+            - **Dark rooms in exported ROMs** — areas marked dark now dim the playfield in exported `.sfc` ROMs, with a smooth circular pool of light around the hero plus smaller light pools around the nearest torch, campfire or crystal (drawn per scanline with HDMA windows). Collecting the Lantern widens the hero's light for the rest of the run. The HUD stays bright and readable.
+            - **Rain and snow in exported ROMs** — areas marked Rain or Snow now have falling weather animated across the screen on a dedicated background layer, scrolling as rain streaks or drifting snowflakes.
+            - **Enemies collide with walls** — enemies and bosses in exported ROMs now stop at solid tiles and walls instead of walking through them, picking a new direction when blocked.
+            - **Arrow damage matches Play Test** — arrows now deal 2 damage in exported ROMs, the same as Play Test.
+            - **Play Test and editor fixes** — talking to an NPC, opening a chest or entering the shop is no longer blocked while the sword swing is cooling down, and the entity inspector no longer throws an error for an unknown enemy or boss type.
 
             **New in v1.4.20:**
             - **Open Treasure Chests in exported ROMs** — in exported `.sfc` ROMs the hero can now open Treasure Chests with **B / Y** while facing one. A speech bubble marks a closed chest in reach, opening plays the chest sound and switches the chest to its open sprite, and the chest grants its configured reward — rupees, a heart, a mana refill or the chosen inventory item (the oldest item drops at the chest when the belt is full). Opened chests stay open for the rest of the run, including when revisiting the area.
