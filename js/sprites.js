@@ -1014,6 +1014,42 @@
     R(ctx, (frame | 0) % 2 ? '#ffffff' : goldL, 7, 6, 1, 1);
   }
 
+  /* ------------------------------------------------------- magic compass */
+  function drawCompassItem(ctx, frame) {
+    const ink = '#241a12', brass = '#d9a441', brassL = '#ffe08a', brassD = '#8a5f1c';
+    const face = '#f6edd6', faceD = '#cdbf9c', red = '#e0473f', redL = '#ff9a8a', sky = '#8fe0ff', skyD = '#3f8fd0';
+    const cx = 7.5, cy = 7.5;
+    for (let y = 1; y <= 14; y++) {
+      for (let x = 1; x <= 14; x++) {
+        const dx = x - cx, dy = y - cy;
+        const d = Math.sqrt(dx * dx + dy * dy);
+        if (d > 7.2) continue;
+        let col;
+        if (d > 6.0) col = ink;
+        else if (d > 4.5) col = (dx + dy < -2) ? brassL : (dx + dy > 2.5 ? brassD : brass);
+        else col = (dy < 0) ? face : faceD;
+        ctx.fillStyle = col;
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+    ctx.fillStyle = brassD;
+    ctx.fillRect(7, 2, 2, 1); ctx.fillRect(7, 13, 2, 1);
+    ctx.fillRect(2, 7, 1, 2); ctx.fillRect(13, 7, 1, 2);
+    for (let y = 3; y <= 12; y++) {
+      for (let x = 3; x <= 12; x++) {
+        const dx = x - cx, dy = y - cy;
+        const d = Math.abs(dx) + Math.abs(dy);
+        if (d > 3.6) continue;
+        if (dy < -0.5) ctx.fillStyle = (dx < -0.5 && dy < -1.5) ? redL : red;
+        else ctx.fillStyle = (dx > 0.5 && dy < 1.5) ? sky : skyD;
+        ctx.fillRect(x, y, 1, 1);
+      }
+    }
+    ctx.fillStyle = ink; ctx.fillRect(7, 7, 2, 2);
+    ctx.fillStyle = (frame | 0) % 2 ? '#ffffff' : brassL;
+    ctx.fillRect(4, 3, 1, 1); ctx.fillRect(11, 11, 1, 1);
+  }
+
   /* --------------------------------------------- spell & potion pickups */
   function drawFireballItem(ctx, frame) {
     const f = frame | 0;
@@ -1414,6 +1450,8 @@
       drawPotionItem(ctx, frame);
     } else if (kind === 'lantern') {
       drawLanternItem(ctx, frame);
+    } else if (kind === 'compass') {
+      drawCompassItem(ctx, frame);
     } else if (kind === 'wateringcan') {
       drawWateringCan(ctx, false);
     } else if (kind === 'wateringcan_full') {

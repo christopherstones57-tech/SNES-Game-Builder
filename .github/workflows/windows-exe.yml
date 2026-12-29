@@ -167,10 +167,19 @@ jobs:
       - name: Publish the GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.4.23
-          name: SNES Game Builder v1.4.23
+          tag_name: v1.4.24
+          name: SNES Game Builder v1.4.24
           body: |
             SNES Game Builder — a Zelda-style adventure game maker with a block editor, custom block studio, 16×16 4-frame pixel sprites, clue-giving NPCs, sword/shooter/cave-bat/armored-knight enemies, multi-hit bosses, SFX studio, multi-tune composer, full adventure Play Test and .sfc ROM export.
+
+            **New in v1.4.24:**
+            - **Rain and snow fall down in exported ROMs** — rain streaks and snowflakes now drift downward across the playfield in exported `.sfc` ROMs (snow was still scrolling upward), with rain splashes that appear on the area's walkable ground tiles where the drops land.
+            - **Village shop in exported ROMs** — Shop stalls and Shopkeeper NPCs now open a working village shop right inside the exported `.sfc` ROM: **B / Y** opens it, Up/Down selects, **B / Y** buys a Heart, Key, Mana Potion or Map Charm, **A / Start** leaves, and closing restores the room tiles.
+            - **Stone Blocks and sprites stay on screen** — fixed the exported ROM's OAM sprite order so swinging the sword no longer hides Stone Blocks or other sprites on crowded screens, and fixed the rain splash frame count.
+            - **Magic Compass pickup** — a new collectible in the Build tab that reveals every unopened Treasure Chest, remaining Heart Piece and the boss room of the current area on the HUD mini-map and world map for the rest of the run, with a "Secrets found!" notice and sound.
+            - **Item-get panel** — picking up a major item in Play Test pauses the action with a gold-trimmed ITEM GET panel, the item's icon, a short jingle and a Continue prompt.
+            - **Place hero start button** — added a **📍 Place hero start** button to the area tools in the Inspector and made the **📍 Hero Start** placement button above the map easier to spot, so you can set where the hero begins the adventure with one tap.
+            - **Version number** — the app now shows its version in the header.
 
             **New in v1.4.23:**
             - **Rain falls down with splashes in exported ROMs** — rain in exported `.sfc` ROMs now falls downward with a slight drift like Play Test instead of scrolling upward, and leaves small animated splash ripples on the ground across the playfield.

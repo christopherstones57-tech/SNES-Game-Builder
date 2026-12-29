@@ -554,7 +554,7 @@
           } else if (re.type === 'key') {
             if (!KEYS[re.kind]) return;
             ents.push({ id, type: 'key', x, y, kind: re.kind });
-          } else if (re.type === 'fireball' || re.type === 'potion' || re.type === 'lantern' || re.type === 'bosskey') {
+          } else if (re.type === 'fireball' || re.type === 'potion' || re.type === 'lantern' || re.type === 'bosskey' || re.type === 'compass') {
             ents.push({ id, type: re.type, x, y });
           } else if (re.type === 'wateringcan' || re.type === 'spring' || re.type === 'sapling' || re.type === 'bow' || re.type === 'boomerang' || re.type === 'axe' || re.type === 'pickaxe' || re.type === 'bomb') {
             ents.push({ id, type: re.type, x, y });

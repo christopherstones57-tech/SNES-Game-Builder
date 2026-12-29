@@ -16,7 +16,7 @@
       <div class="brand-mark" aria-hidden="true"><span></span></div>
       <div class="brand-text">
         <strong>SNES Game Builder</strong>
-        <span>Zelda-style adventure maker</span>
+        <span>Zelda-style adventure maker · v1.4.24</span>
       </div>
     </div>
     <label class="project-title-wrap">
@@ -84,7 +84,7 @@
             </div>
             <div class="tool-group" role="group" aria-label="Place entities">
               <span class="tool-label">Place:</span>
-              <button class="tool-btn entity-tool" data-entity="start" title="Set hero starting point">⭐ Start</button>
+              <button class="tool-btn entity-tool" data-entity="start" title="Place the hero starting position">📍 Hero Start</button>
               <button class="tool-btn entity-tool" data-entity="npc" title="Place a clue-giving NPC">💬 NPC</button>
               <button class="tool-btn entity-tool" data-entity="shopkeeper" title="Place a shopkeeper NPC">🧑‍🌾 Shopkeeper</button>
               <button class="tool-btn entity-tool" data-entity="shop" title="Place a shop stall">🛒 Shop</button>
@@ -94,6 +94,7 @@
               <button class="tool-btn entity-tool" data-entity="fireball" title="Place a Magic Fireball pickup">🔥 Fireball</button>
               <button class="tool-btn entity-tool" data-entity="potion" title="Place a Mana Potion pickup">🧪 Potion</button>
               <button class="tool-btn entity-tool" data-entity="lantern" title="Place a Lantern pickup">🏮 Lantern</button>
+              <button class="tool-btn entity-tool" data-entity="compass" title="Place a Magic Compass pickup">🧭 Compass</button>
               <button class="tool-btn entity-tool" data-entity="wateringcan" title="Place a Watering Can pickup">🚿 Water Can</button>
               <button class="tool-btn entity-tool" data-entity="spring" title="Place a water spring">⛲ Spring</button>
               <button class="tool-btn entity-tool" data-entity="sapling" title="Place an apple sapling">🌱 Sapling</button>
@@ -384,6 +385,20 @@
             <span><kbd>Enter</kbd> Buy</span>
             <span><kbd>Esc</kbd> Leave</span>
             <span>🎮 D-pad + A · B</span>
+          </div>
+        </div>
+      </div>
+      <div id="gameItemGet" class="game-item-get hidden" role="dialog" aria-modal="true" aria-labelledby="itemGetTitle">
+        <div class="itemget-panel">
+          <span class="itemget-corner tl"></span><span class="itemget-corner tr"></span><span class="itemget-corner bl"></span><span class="itemget-corner br"></span>
+          <div class="itemget-eyebrow">ITEM GET</div>
+          <canvas id="itemGetIcon" class="itemget-icon" width="64" height="64" aria-hidden="true"></canvas>
+          <h2 id="itemGetTitle" class="itemget-title">You got the item!</h2>
+          <button type="button" id="itemGetContinueBtn" class="itemget-continue">Continue</button>
+          <div class="itemget-hints" aria-label="Continue prompt">
+            <span><kbd>Z</kbd> / <kbd>Enter</kbd> Continue</span>
+            <span>🎮 A</span>
+            <span>Tap</span>
           </div>
         </div>
       </div>

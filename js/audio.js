@@ -139,6 +139,25 @@
       if (s) this.playSfxObject(s);
     },
 
+    /* Short item-get fanfare: quick rising arpeggio landing on a held high note. */
+    playItemFanfare() {
+      const c = this.unlock(); if (!c) return;
+      const t0 = c.currentTime + 0.04;
+      const lead = [
+        ['C5', 0.00, 0.10], ['E5', 0.10, 0.10], ['G5', 0.20, 0.10],
+        ['C6', 0.30, 0.18], ['G5', 0.50, 0.11], ['C6', 0.62, 0.42]
+      ];
+      for (let i = 0; i < lead.length; i++) {
+        const f = noteToFreq(lead[i][0]); if (!f) continue;
+        this._tone('pulse', f, f, lead[i][2], 0.22, t0 + lead[i][1], null);
+      }
+      const bass = [['C3', 0.00, 0.30], ['G2', 0.30, 0.18], ['C3', 0.50, 0.54]];
+      for (let i = 0; i < bass.length; i++) {
+        const f = noteToFreq(bass[i][0]); if (!f) continue;
+        this._tone('triangle', f, f, bass[i][2], 0.2, t0 + bass[i][1], null);
+      }
+    },
+
     previewNote(note, wave, volume) {
       const c = this.unlock(); if (!c) return;
       const freq = noteToFreq(note); if (!freq) return;

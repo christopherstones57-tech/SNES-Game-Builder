@@ -32,6 +32,7 @@
     '-': '00000,00000,00000,11111,00000,00000,00000', '!': '00100,00100,00100,00100,00100,00000,00100',
     '?': '01110,10001,00001,00010,00100,00000,00100', "'": '00100,00100,01000,00000,00000,00000,00000',
     '/': '00001,00010,00010,00100,01000,01000,10000', '+': '00000,00100,00100,11111,00100,00100,00000',
+    '>': '10000,01000,00100,00010,00100,01000,10000',
     '×': '00000,10001,01010,00100,01010,10001,00000'
   };
   const glyphRows = {};
@@ -105,7 +106,7 @@
   SGB.PixelFont = { draw: pfDraw, width: pfWidth, fit: pfFit, normalize: pfNormalize };
 
   function cleanText(s, maxLen) {
-    const out = String(s || '').toUpperCase().replace(/[^A-Z0-9 .,:!?'/+\-]/g, ' ').replace(/\s+/g, ' ').trim();
+    const out = String(s || '').toUpperCase().replace(/[^A-Z0-9 .,:!?>'/+\-]/g, ' ').replace(/\s+/g, ' ').trim();
     return maxLen ? out.slice(0, maxLen) : out;
   }
 
@@ -3184,15 +3185,15 @@
   /* 3-frame rain splash: drop impact, spreading ripple, fading ripple (Play Test look). */
   function drawRainSplashFrame(g, f) {
     if (f === 0) {
-      g.fillStyle = '#eaf6ff'; g.fillRect(3, 3, 1, 2);
-      g.fillStyle = '#bfe4ff'; g.fillRect(2, 6, 3, 1);
-      g.fillStyle = '#ffffff'; g.fillRect(3, 6, 1, 1);
+      g.fillStyle = '#eaf6ff'; g.fillRect(3, 3, 2, 2);
+      g.fillStyle = '#bfe4ff'; g.fillRect(2, 6, 4, 1); g.fillRect(1, 4, 1, 1); g.fillRect(6, 4, 1, 1);
+      g.fillStyle = '#ffffff'; g.fillRect(3, 2, 1, 1); g.fillRect(3, 5, 2, 1);
     } else if (f === 1) {
       g.fillStyle = '#bfe4ff';
-      g.fillRect(1, 6, 5, 1); g.fillRect(1, 5, 1, 1); g.fillRect(5, 5, 1, 1);
-      g.fillStyle = '#ffffff'; g.fillRect(3, 5, 1, 1);
+      g.fillRect(1, 6, 6, 1); g.fillRect(0, 5, 1, 1); g.fillRect(7, 5, 1, 1);
+      g.fillStyle = '#ffffff'; g.fillRect(3, 5, 2, 1);
     } else {
-      g.fillStyle = '#94c6ff'; g.fillRect(2, 6, 3, 1);
+      g.fillStyle = '#94c6ff'; g.fillRect(2, 6, 4, 1);
     }
   }
   const HEART_PIXEL_ROWS = [
@@ -3282,8 +3283,24 @@
     }
   }
   function drawSlotBg(g, selected) {
-    g.fillStyle = selected ? '#2a2354' : '#15112e';
-    g.fillRect(1, 1, 14, 14);
+    if (selected) {
+      g.fillStyle = '#2a2354'; g.fillRect(1, 1, 14, 14);
+      g.fillStyle = '#ffcf4a';
+      g.fillRect(0, 0, 16, 1); g.fillRect(0, 15, 16, 1);
+      g.fillRect(0, 0, 1, 16); g.fillRect(15, 0, 1, 16);
+      g.fillStyle = '#fff3c2';
+      g.fillRect(1, 1, 14, 1); g.fillRect(1, 14, 14, 1);
+      g.fillRect(1, 1, 1, 14); g.fillRect(14, 1, 1, 14);
+    } else {
+      g.fillStyle = '#15112e'; g.fillRect(1, 1, 14, 14);
+      g.fillStyle = '#3d3374';
+      g.fillRect(0, 0, 16, 1); g.fillRect(0, 15, 16, 1);
+      g.fillRect(0, 0, 1, 16); g.fillRect(15, 0, 1, 16);
+      g.fillStyle = '#51449a';
+      g.fillRect(1, 1, 14, 1); g.fillRect(1, 1, 1, 14);
+      g.fillStyle = '#2b2258';
+      g.fillRect(1, 14, 14, 1); g.fillRect(14, 1, 1, 14);
+    }
   }
   function drawSlotFrame(g, selected) {
     if (selected) {
@@ -3307,14 +3324,14 @@
     g.fillRect(1, 14, 14, 1); g.fillRect(14, 1, 1, 14);
   }
 
-  function makeAllocator(startBank) {
+  function makeAllocator(startBank, skipBank) {
     let bank = startBank, used = 0;
     const blocks = [];
     function alloc(len, align) {
       len = Math.max(1, len | 0);
       const al = align || 2;
       let u = Math.ceil(used / al) * al;
-      if (u + len > 0x8000) { bank++; u = 0; }
+      if (u + len > 0x8000) { bank++; if (bank === skipBank) bank++; u = 0; }
       if (len > 0x8000) throw new Error('A ROM data block is too large');
       if (bank > 63) throw new Error('Project is too large for a LoROM cartridge');
       const addr = 0x8000 + u;
@@ -3413,6 +3430,45 @@
     return { bytes, promptOffset };
   }
 
+  function makeShopPanelBlock(fontMap, uiDark, uiTop, uiBottom, sel) {
+    const rows = 24;
+    const tm = new Uint16Array(rows * 32);
+    tm.fill(uiDark);
+    for (let c = 0; c < 32; c++) { tm[c] = uiTop; tm[(rows - 1) * 32 + c] = uiBottom; }
+    const putRow = (row, str) => {
+      const s = cleanUpper(str || '', 30);
+      for (let i = 0; i < 30; i++) {
+        const ch = s.charAt(i) || ' ';
+        const code = ch.charCodeAt(0);
+        const w = (code >= 33 && code < 127 && fontMap[code]) ? fontMap[code] : uiDark;
+        tm[row * 32 + 1 + i] = w;
+      }
+    };
+    const wareRow = (name, price, selected) => {
+      const line = new Array(30).fill(' ');
+      if (selected) line[1] = '>';
+      for (let i = 0; i < name.length && 3 + i < 24; i++) line[3 + i] = name.charAt(i);
+      const ps = String(price);
+      for (let i = 0; i < ps.length; i++) line[28 - ps.length + i] = ps.charAt(i);
+      return line.join('');
+    };
+    const center = (text) => {
+      const s = cleanUpper(text, 30);
+      const pad = Math.max(0, Math.floor((30 - s.length) / 2));
+      return ' '.repeat(pad) + s;
+    };
+    putRow(2, center('VILLAGE SHOP'));
+    putRow(5, wareRow('HEART', 10, sel === 0));
+    putRow(7, wareRow('KEY', 20, sel === 1));
+    putRow(9, wareRow('MANA POTION', 15, sel === 2));
+    putRow(11, wareRow('MAP CHARM', 30, sel === 3));
+    putRow(15, center('D-PAD UP/DOWN SELECT'));
+    putRow(17, center('B/Y BUY   A/START LEAVE'));
+    const bytes = new Uint8Array(rows * 32 * 2);
+    for (let i = 0; i < tm.length; i++) { bytes[i * 2] = tm[i] & 255; bytes[i * 2 + 1] = (tm[i] >> 8) & 255; }
+    return bytes;
+  }
+
   function makeAreaTilemap(project, sectionKey, world) {
     const tm = new Uint16Array(1024);
     const hud = world.hudRowWords;
@@ -3454,10 +3510,10 @@
     const tiles = [];
     tiles.push(new Uint8Array(32));
     const rainShapes = [
-      [[5, 0, 1], [5, 1, 4], [4, 2, 4], [4, 3, 4], [3, 4, 4], [3, 5, 4]],
-      [[6, 1, 1], [6, 2, 4], [5, 3, 4], [5, 4, 4], [4, 5, 4], [4, 6, 4]],
-      [[3, 0, 1], [3, 1, 4], [2, 2, 4], [2, 3, 4], [1, 4, 4], [1, 5, 4]],
-      [[1, 6, 7], [2, 6, 4], [3, 6, 4], [5, 3, 4]]
+      [[4, 0, 4], [4, 1, 4], [4, 2, 4], [3, 3, 4], [3, 4, 4], [3, 5, 1]],
+      [[5, 1, 4], [5, 2, 4], [5, 3, 4], [4, 4, 4], [4, 5, 4], [4, 6, 1]],
+      [[3, 0, 4], [3, 1, 4], [2, 2, 4], [2, 3, 4], [2, 4, 4], [2, 5, 1]],
+      [[1, 6, 4], [2, 6, 1], [3, 6, 4], [5, 2, 4], [4, 3, 1]]
     ];
     for (const sh of rainShapes) tiles.push(tileFromPoints(sh));
     const snowShapes = [
@@ -3499,17 +3555,6 @@
     for (let i = 0; i < 128; i++) arr[i] = Math.round(7.5 + 7.5 * Math.sin((i / 128) * Math.PI * 2));
     return arr;
   }
-  /* Fixed ground spots for rain splash sprites (playfield x, y), matching Play Test's
-     splash overlay which is purely visual. */
-  function makeRainSplashTable() {
-    const spots = [
-      [28, 44], [84, 58], [140, 40], [196, 66], [232, 112], [52, 100],
-      [112, 120], [168, 104], [28, 148], [204, 156], [88, 164], [148, 152]
-    ];
-    const arr = new Uint8Array(spots.length * 2);
-    spots.forEach((s, i) => { arr[i * 2] = s[0]; arr[i * 2 + 1] = s[1]; });
-    return arr;
-  }
 
   function staticSpriteKey(e) {
     if (!e || !e.type) return null;
@@ -3519,14 +3564,14 @@
     if (e.type === 'warp') return 'warp';
     if (e.type === 'rupee') return 'rupee:' + (D.RUPEE_KINDS && D.RUPEE_KINDS[e.kind] ? e.kind : 'green');
     if (e.type === 'key') return 'key:' + (D.KEYS && D.KEYS[e.kind] ? e.kind : 'yellow');
-    if (['heartpiece', 'fireball', 'potion', 'lantern', 'bosskey', 'wateringcan', 'bow', 'boomerang',
+    if (['heartpiece', 'fireball', 'potion', 'lantern', 'bosskey', 'compass', 'wateringcan', 'bow', 'boomerang',
       'axe', 'pickaxe', 'bomb', 'spring', 'sapling', 'stoneblock'].indexOf(e.type) >= 0) return e.type;
     if (e.type === 'plate') return 'plate:' + (D.KEYS && D.KEYS[e.kind] ? e.kind : 'red');
     if (e.type === 'switch') return 'switch:' + (D.KEYS && D.KEYS[e.kind] ? e.kind : 'red');
     return null;
   }
   function isPickupType(t) {
-    return ['rupee', 'key', 'heartpiece', 'fireball', 'potion', 'lantern', 'bosskey', 'wateringcan',
+    return ['rupee', 'key', 'heartpiece', 'fireball', 'potion', 'lantern', 'bosskey', 'compass', 'wateringcan',
       'bow', 'boomerang', 'axe', 'pickaxe', 'bomb'].indexOf(t) >= 0;
   }
   const ITEM_PICKUP_CODE = { wateringcan: 1, bow: 2, boomerang: 3, axe: 4, pickaxe: 5, bomb: 6 };
@@ -4186,7 +4231,7 @@
       g.fillStyle = '#12102a';
       g.fillRect(2, 2, 1, 1); g.fillRect(4, 2, 1, 1);
     }));
-    const splashKind = ensureKind('rain_splash', 8, 8, 3, (f) => customCanvasFrame(8, 8, (g) => drawRainSplashFrame(g, f)));
+    const splashKind = ensureKind('rain_splash', 8, 8, 4, (f) => customCanvasFrame(8, 8, (g) => drawRainSplashFrame(g, f)));
     const itemKindIds = ['wateringcan', 'bow', 'boomerang', 'axe', 'pickaxe', 'bomb', 'apple', 'apple', 'apple', 'apple', 'apple'].map((sk) =>
       ensureKind('static:' + sk, 16, 16, sk === 'boomerang' ? 4 : 1, (f) => getFrameImageData(sk, f)));
     const hasSapling = ordered.some((k) => (sections[k].entities || []).some((e) => e && e.type === 'sapling'));
@@ -4234,7 +4279,8 @@
     if (atlas.tiles.length > 512) throw new Error('Too many background tiles for the SNES (' + atlas.tiles.length + ')');
 
     // 3. allocate banks 3+ for music, tilemaps, dialogue pages, collision and entity lists
-    const alloc = makeAllocator(3);
+    // (bank 4 is reserved for the 65816 game code)
+    const alloc = makeAllocator(3, 4);
     const musicBlob = buildMusicBlob(project);
     const musicBlk = alloc.alloc(musicBlob.length, 4);
     musicBlk.place(musicBlob);
@@ -4331,7 +4377,7 @@
           rec[2] = Math.max(0, Math.min(15, e.x | 0)) * 16;
           rec[3] = Math.max(0, Math.min(11, e.y | 0)) * 16;
           rec[4] = 0;
-          rec[5] = 0;
+          rec[5] = e.kind === 'shopkeeper' ? 4 : 0;
           rec[6] = dp.lo; rec[7] = dp.hi; rec[8] = dp.bank;
           rec[12] = dp.pLo; rec[13] = dp.pHi; rec[14] = dp.pBank;
           recs.push(rec);
@@ -4394,6 +4440,7 @@
         else if (e.type === 'chest') rec[6] = 6;
         else if (e.type === 'plate') rec[6] = 7;
         else if (e.type === 'warp') rec[6] = 8;
+        else if (e.type === 'shop') { rec[6] = 9; rec[12] = 0xC0; rec[13] = 0xC7; rec[14] = 0x00; }
         let pcode = 0;
         if (ITEM_PICKUP_CODE[e.type]) pcode = ITEM_PICKUP_CODE[e.type];
         else if (EFFECT_PICKUP_CODE[e.type]) pcode = EFFECT_PICKUP_CODE[e.type];
@@ -4441,6 +4488,17 @@
       descBytes[d + 17] = (sec.dark ? 1 : 0) | ((sec.weather === 'rain' ? 1 : sec.weather === 'snow' ? 2 : 0) << 1);
     });
 
+    // village shop panels (4 cursor positions) and their pointer table in bank 0
+    const shopPtrBytes = new Uint8Array(16);
+    for (let sel = 0; sel < 4; sel++) {
+      const panel = makeShopPanelBlock(ui.fontMap, ui.uiDark, ui.uiTop, ui.uiBottom, sel);
+      const blk = alloc.alloc(panel.length, 4);
+      blk.place(panel);
+      shopPtrBytes[sel * 4] = blk.addr & 255;
+      shopPtrBytes[sel * 4 + 1] = (blk.addr >> 8) & 255;
+      shopPtrBytes[sel * 4 + 2] = blk.bank;
+    }
+
     // 4. build 65816 code
     const assets = {
       bgTileBank: 1, bgTileLen: atlas.tiles.length * 64,
@@ -4453,10 +4511,9 @@
       dropRupeeGreenKind, dropRupeeBlueKind, dropRupeeRedKind
     };
     const built = buildPlayableCodeFinal(assets);
-    if (built.size > 0x4000) throw new Error('ROM game code grew too large (' + built.size + ' bytes)');
-
+    if (built.size > 0x8000) throw new Error('ROM game code grew too large (' + built.size + ' bytes)');
     // 5. assemble ROM image
-    const banksUsed = Math.max(4, alloc.lastBank() + 1);
+    const banksUsed = Math.max(5, alloc.lastBank() + 1);
     let numBanks = 4, sizeCode = 0x07;
     if (banksUsed <= 4) { numBanks = 4; sizeCode = 0x07; }
     else if (banksUsed <= 8) { numBanks = 8; sizeCode = 0x08; }
@@ -4477,6 +4534,8 @@
     rom[0x4722] = startRow;
     itemKindIds.forEach((id, i) => { rom[0x4730 + i] = id & 255; });
     rom.set(makeTextRow('', ui.fontMap, world.hudRowWords[2]), 0x4740);
+    rom.set(makeTextRow('B/Y SHOP', ui.fontMap, world.hudRowWords[2], 10), 0x47C0);
+    rom.set(shopPtrBytes, 0x4A80);
     // grass tile patch (2×2 BG tiles) for chopping trees and breaking boulders
     const grassEntries = world.entryMap.get('grass') || [0, 0, 0, 0];
     const grassPatch = new Uint8Array(8);
@@ -4490,7 +4549,6 @@
     rom.set(makeLightProfile(88), 0x4880);
     rom.set(makeLightProfile(38), 0x4900);
     rom.set(makeSnowSwayTable(), 0x4940);
-    rom.set(makeRainSplashTable(), 0x4A00);
     rom.set(new Uint8Array(frameData), 0x5000);
     rom.set(kindDescBytes, 0x6000);
     // bank 1 BG tiles (8bpp, 64 bytes per 8x8 tile)
@@ -4503,8 +4561,9 @@
       if (file + blk.data.length > rom.length) throw new Error('Data block outside cartridge');
       rom.set(blk.data, file);
     });
-    // code
-    rom.set(built.code, 0x0000);
+    // code lives in bank 4 ($8000-$FFFF); a tiny JML trampoline sits at bank 0 $8000
+    rom.set([0x5C, 0x00, 0x80, 0x04, 0x40], 0);
+    rom.set(built.code, 4 * 0x8000);
     // header at 0x7FC0
     const H = 0x7FC0;
     const title = cleanText(project.title || 'SNES ADVENTURE', 21);
@@ -4518,7 +4577,7 @@
     rom[H + 0x1B] = 0x00;
     rom[H + 0x1C] = 0xFF; rom[H + 0x1D] = 0xFF; rom[H + 0x1E] = 0x00; rom[H + 0x1F] = 0x00;
     const putVec = (off, addr) => { rom[off] = addr & 255; rom[off + 1] = (addr >> 8) & 255; };
-    const irq = built.labels.irq_handler !== undefined ? built.labels.irq_handler : 0x8000;
+    const irq = 0x8004;
     putVec(0x7FE4, irq); putVec(0x7FE6, irq); putVec(0x7FE8, irq);
     putVec(0x7FEA, irq); putVec(0x7FEE, irq);
     putVec(0x7FF4, irq); putVec(0x7FF8, irq); putVec(0x7FFA, irq);
@@ -4678,6 +4737,7 @@
     a.label('mainLoop');
     a.jsr('readPad');
     a.incAbs(Z.frameCounter);
+    a.ldaAbs(0x0D30); a.bne('mainSkipPrompt');
     a.ldaAbs(Z.dialogueActive); a.bne('mainSkipPrompt');
     a.jsr('updatePrompt');
     a.label('mainSkipPrompt');
@@ -4687,10 +4747,15 @@
     a.ldaAbs(Z.pad); a.and8(0xC0); a.sta(0x30);
     a.ldaAbs(Z.prevSword); a.eor8(0xFF); a.andAbs(0x30); a.sta(0x31);
     a.ldaAbs(0x30); a.sta(Z.prevSword);
+    a.ldaAbs(0x0D30); a.beq('mainNotShop');
+    a.jsr('updateShop');
+    a.bra('mainOam');
+    a.label('mainNotShop');
     a.ldaAbs(Z.dialogueActive); a.bne('mainDialogue');
     a.ldaAbs(0x31); a.beq('noAction');
     a.jsr('tryTalkOrAttack');
     a.ldaAbs(Z.dialogueActive); a.bne('mainOam');
+    a.ldaAbs(0x0D30); a.bne('mainOam');
     a.label('noAction');
     a.ldaAbs(0x35); a.beq('noCast');
     a.jsr('tryCastFireball');
@@ -4905,6 +4970,8 @@
     a.cmp8(0x04); a.beq('pdPrompt');
     a.cmp8(0x05); a.beq('pdControls');
     a.cmp8(0x06); a.beq('pdCell');
+    a.cmp8(0x07); a.beq('pdShop');
+    a.cmp8(0x08); a.beq('pdShopRestore');
     a.label('pdDone');
     a.stz(Z.dmaMode); a.rts();
     a.label('pdPrompt');
@@ -4968,6 +5035,32 @@
     a.lda8(0x80); a.sta(0x4305); a.lda8(0x01); a.sta(0x4306);
     a.lda8(0x01); a.sta(0x420B);
     a.stz(Z.dmaMode); a.rts();
+    a.label('pdShop');
+    // upload the selected shop panel variant (24 rows at $7C80) and clear the prompt row
+    a.lda8(0x80); a.sta(0x2116); a.lda8(0x7C); a.sta(0x2117);
+    a.lda8(0x01); a.sta(0x4300); a.lda8(0x18); a.sta(0x4301);
+    a.ldaAbs(0x0D31); a.asl(); a.asl(); a.tax8();
+    a.ldaAbsX(0xCA80); a.sta(0x4302);
+    a.ldaAbsX(0xCA81); a.sta(0x4303);
+    a.ldaAbsX(0xCA82); a.sta(0x4304);
+    a.lda8(0x00); a.sta(0x4305); a.lda8(0x06); a.sta(0x4306);
+    a.lda8(0x01); a.sta(0x420B);
+    a.lda8(0x40); a.sta(0x2116); a.lda8(0x7C); a.sta(0x2117);
+    a.lda8(0x01); a.sta(0x4300); a.lda8(0x18); a.sta(0x4301);
+    a.lda8(0x40); a.sta(0x4302); a.lda8(0xC7); a.sta(0x4303); a.lda8(0x00); a.sta(0x4304);
+    a.lda8(0x40); a.sta(0x4305); a.lda8(0x00); a.sta(0x4306);
+    a.lda8(0x01); a.sta(0x420B);
+    a.stz(Z.dmaMode); a.rts();
+    a.label('pdShopRestore');
+    // restore playfield rows 4..27 from the area tilemap (row 4 is +0x100 bytes)
+    a.lda8(0x80); a.sta(0x2116); a.lda8(0x7C); a.sta(0x2117);
+    a.lda8(0x01); a.sta(0x4300); a.lda8(0x18); a.sta(0x4301);
+    a.ldy16(1); a.ldaIndY(Z.descLo); a.sta(0x4302);
+    a.ldy16(2); a.ldaIndY(Z.descLo); a.clc(); a.adc8(0x01); a.sta(0x4303);
+    a.ldy16(0); a.ldaIndY(Z.descLo); a.sta(0x4304);
+    a.lda8(0x00); a.sta(0x4305); a.lda8(0x06); a.sta(0x4306);
+    a.lda8(0x01); a.sta(0x420B);
+    a.stz(Z.dmaMode); a.rts();
 
     a.label('loadSection');
     a.stz(Z.sectionHi);
@@ -4991,7 +5084,7 @@
     a.and8(1); a.sta(0x0F01);
     a.ldaAbs(0x0F00); a.lsr(); a.and8(3); a.sta(0x0F06);
     a.lda8(0);
-    a.sta(0x0F03); a.sta(0x0F04); a.sta(0x0F05); a.sta(0x0F40);
+    a.sta(0x0F03); a.sta(0x0F04); a.sta(0x0F05); a.sta(0x0F40); a.sta(0x0F41);
     a.sta(0x0F07); a.sta(0x0F08); a.sta(0x0F0E);
     a.sta(0x0F0F); a.sta(0x0F11);
     a.lda8(0xFF); a.sta(0x0F10);
@@ -5010,6 +5103,26 @@
     a.plx();
     a.label('lsLightNext');
     a.inx(); a.cpx16(0x00C0); a.bne('lsLightScan');
+    // rain splash spots: scattered walkable ground tiles of this area (purely visual)
+    a.ldaAbs(0x0F06); a.cmp8(1); a.bne('lsSplashDone');
+    a.ldx16(0);
+    a.label('lsSplashScan');
+    a.ldaAbsX(0x0500); a.and8(0x3F); a.bne('lsSplashNext');
+    a.txa(); a.sta(0x55);
+    a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x56);
+    a.asl(); a.asl(); a.clc(); a.adcAbs(0x56); a.clc(); a.adcAbs(0x55);
+    a.clc(); a.adcAbs(Z.section); a.and8(7); a.bne('lsSplashNext');
+    a.ldaAbs(0x55); a.and8(15); a.asl(); a.asl(); a.asl(); a.asl(); a.clc(); a.adc8(8); a.sta(0x56);
+    a.ldaAbs(0x55); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.asl(); a.asl(); a.asl(); a.asl();
+    a.clc(); a.adc8(40); a.sta(0x57);
+    a.ldaAbs(0x0F41); a.cmp8(16); a.bcs('lsSplashDone');
+    a.asl(); a.tay8();
+    a.ldaAbs(0x56); a.staAbsY(0x0F42);
+    a.ldaAbs(0x57); a.staAbsY(0x0F43);
+    a.incAbs(0x0F41);
+    a.label('lsSplashNext');
+    a.inx(); a.cpx16(0x00C0); a.bne('lsSplashScan');
+    a.label('lsSplashDone');
     a.ldy16(6); a.ldaIndY(Z.descLo); a.sta(0x46);
     a.ldy16(7); a.ldaIndY(Z.descLo); a.sta(0x44);
     a.ldy16(8); a.ldaIndY(Z.descLo); a.sta(0x45);
@@ -5154,22 +5267,6 @@
     a.stz(0x44); a.jsr('drawSprite');
     // inventory belt sits at the bottom centre of the playfield like Play Test
     a.lda8(0x20); a.sta(Z.sprPrio);
-    // inventory belt slot frames
-    a.stz(0x30);
-    a.label('boSlotFrameLoop');
-    a.ldaAbs(0x30); a.asl(); a.sta(0x31);
-    a.ldaAbs(0x30); a.asl(); a.asl(); a.asl(); a.asl();
-    a.clc(); a.adcAbs(0x31); a.clc(); a.adc8(93); a.sta(0x40);
-    a.lda8(200); a.sta(0x41);
-    a.lda8(slotFrameKind); a.sta(0x42);
-    a.ldaAbs(0x30); a.cmpAbs(0x0D0A); a.bne('boSlotFrameNorm');
-    a.lda8(1); a.bra('boSlotFrameSel');
-    a.label('boSlotFrameNorm'); a.lda8(0);
-    a.label('boSlotFrameSel'); a.sta(0x43);
-    a.stz(0x44);
-    a.jsr('drawSprite');
-    a.incAbs(0x30);
-    a.ldaAbs(0x30); a.cmp8(4); a.bne('boSlotFrameLoop');
     // apple stack count badges (drawn before the item icons so they sit in front)
     a.ldx16(0);
     a.label('boSlotCountLoop');
@@ -5243,6 +5340,8 @@
     a.stz(0x44);
     a.jsr('drawSprite');
     a.incAbs(0x30); a.ldaAbs(0x30); a.cmp8(4); a.bne('boSlotBgLoop');
+    // shop panel is open: only the HUD sprites are drawn above it
+    a.ldaAbs(0x0D30); a.bne('boDone');
     // speech bubble above the nearby NPC
     a.ldaAbs(Z.dialogueActive); a.bne('boNoTalk');
     a.ldaAbs(Z.nearNpc); a.beq('boNoTalk');
@@ -5266,21 +5365,6 @@
     a.stz(0x44);
     a.jsr('drawSprite');
     a.label('boNoShield');
-    // sword slash arc (in front of the hero, matching the Play Test swing arc)
-    a.ldaAbs(Z.attackTimer); a.beq('boNoSlash');
-    a.ldaAbs(Z.heroX); a.cmp8(12); a.bcc('slashXZero');
-    a.sec(); a.sbc8(12); a.bra('slashXSet');
-    a.label('slashXZero'); a.lda8(0);
-    a.label('slashXSet'); a.sta(0x40);
-    a.ldaAbs(Z.heroY); a.clc(); a.adc8(0x14); a.sta(0x41);
-    a.lda8(slashKind); a.sta(0x42);
-    a.ldaAbs(Z.attackDir); a.asl(); a.sta(0x43);
-    a.ldaAbs(Z.attackTimer); a.cmp8(7); a.bcs('slashFrameSet');
-    a.ldaAbs(0x43); a.incA(); a.sta(0x43);
-    a.label('slashFrameSet');
-    a.stz(0x44);
-    a.jsr('drawSprite');
-    a.label('boNoSlash');
     // hero (blinks while invulnerable, like Play Test)
     a.ldaAbs(Z.invuln); a.beq('boHeroDraw');
     a.ldaAbs(Z.frameCounter); a.and8(0x02); a.bne('boHeroSkip');
@@ -5435,26 +5519,41 @@
     a.label('boProjNext');
     for (let i = 0; i < 16; i++) a.inx();
     a.cpx16(0x0080); a.bne('boProjLoop');
-    // rain splashes on the ground (purely visual, like Play Test's weather overlay)
+    // sword slash arc (drawn last so a crowded room never loses hero or entity sprites)
+    a.ldaAbs(Z.attackTimer); a.beq('boNoSlash');
+    a.ldaAbs(Z.heroX); a.cmp8(12); a.bcc('slashXZero');
+    a.sec(); a.sbc8(12); a.bra('slashXSet');
+    a.label('slashXZero'); a.lda8(0);
+    a.label('slashXSet'); a.sta(0x40);
+    a.ldaAbs(Z.heroY); a.clc(); a.adc8(0x14); a.sta(0x41);
+    a.lda8(slashKind); a.sta(0x42);
+    a.ldaAbs(Z.attackDir); a.asl(); a.sta(0x43);
+    a.ldaAbs(Z.attackTimer); a.cmp8(7); a.bcs('slashFrameSet');
+    a.ldaAbs(0x43); a.incA(); a.sta(0x43);
+    a.label('slashFrameSet');
+    a.stz(0x44);
+    a.jsr('drawSprite');
+    a.label('boNoSlash');
+    // rain splashes on the ground (purely visual, drawn last so they never push out real sprites)
     a.ldaAbs(0x0F06); a.cmp8(1); a.bne('boSplashDone');
     a.stz(0x30);
     a.label('boSplashLoop');
-    a.ldaAbs(0x30); a.cmp8(12); a.bcs('boSplashDone');
-    // phase = (frameCounter + i*5) & 63; visible only for the first 16 frames
+    a.ldaAbs(0x30); a.cmpAbs(0x0F41); a.bcs('boSplashDone');
+    // phase = (frameCounter + i*7) & 63; visible for the first 20 frames
     a.ldaAbs(0x30); a.sta(0x31);
-    a.asl(); a.asl(); a.clc(); a.adcAbs(0x31); a.clc(); a.adcAbs(Z.frameCounter);
+    a.asl(); a.asl(); a.asl(); a.clc(); a.sbcAbs(0x31);
+    a.clc(); a.adcAbs(Z.frameCounter);
     a.and8(0x3F);
-    a.cmp8(16); a.bcs('boSplashNext');
-    a.sta(0x32);
-    a.cmp8(4); a.bcc('boSplashF0');
-    a.cmp8(9); a.bcc('boSplashF1');
+    a.cmp8(20); a.bcs('boSplashNext');
+    a.cmp8(5); a.bcc('boSplashF0');
+    a.cmp8(12); a.bcc('boSplashF1');
     a.lda8(2); a.bra('boSplashFrame');
     a.label('boSplashF0'); a.lda8(0); a.bra('boSplashFrame');
     a.label('boSplashF1'); a.lda8(1);
     a.label('boSplashFrame'); a.sta(0x43);
     a.ldaAbs(0x30); a.asl(); a.tay8();
-    a.ldaAbsY(0xCA00); a.sta(0x40);
-    a.ldaAbsY(0xCA01); a.clc(); a.adc8(0x20); a.sta(0x41);
+    a.ldaAbsY(0x0F42); a.sta(0x40);
+    a.ldaAbsY(0x0F43); a.sta(0x41);
     a.lda8(splashKind); a.sta(0x42);
     a.stz(0x44);
     a.jsr('drawSprite');
@@ -5736,7 +5835,15 @@
     a.sta(0x50); a.stz(0x51);
     for (let i = 0; i < 4; i++) { a.aslAbs(0x50); a.rolAbs(0x51); }
     a.ldxAbs(0x50);
+    // a shop stall or a shopkeeper NPC opens the village shop
+    a.ldaAbsX(0x0800); a.cmp8(5); a.beq('ttaShop');
+    a.cmp8(1); a.bne('ttaDialogue');
+    a.ldaAbsX(0x0805); a.and8(0x04); a.bne('ttaShop');
+    a.label('ttaDialogue');
     a.jsr('openDialogueX');
+    a.rts();
+    a.label('ttaShop');
+    a.jsr('openShopRom');
     a.rts();
     a.label('ttaAttack');
     a.ldaAbs(Z.attackCooldown); a.bne('ttaDone');
@@ -7256,7 +7363,10 @@
     a.lda8(1); a.sta(0x31);
     a.ldx16(0);
     a.label('upNpcLoop');
-    a.ldaAbsX(0x0800); a.cmp8(1); a.bne('upNpcNext');
+    a.ldaAbsX(0x0800); a.cmp8(1); a.beq('upNpcEligible');
+    a.cmp8(5); a.bne('upNpcNext');
+    a.ldaAbsX(0x0806); a.cmp8(9); a.bne('upNpcNext');
+    a.label('upNpcEligible');
     a.ldaAbsX(0x0802); a.cmpAbs(Z.heroX); a.bcc('upPromptDxNeg');
     a.sec(); a.sbcAbs(Z.heroX); a.bra('upDxSet');
     a.label('upPromptDxNeg');
@@ -7436,15 +7546,16 @@
     // animate weather scroll offsets
     a.ldaAbs(0x0F06); a.beq('ufxDarkStart');
     a.cmp8(1); a.beq('ufxRain');
+    // decrement the vertical scroll so snowflakes drift down the screen
     a.ldaAbs(Z.frameCounter); a.and8(1); a.beq('ufxSnowX');
-    a.incAbs(0x0F04);
+    a.decAbs(0x0F04);
     a.label('ufxSnowX');
     a.ldaAbs(Z.frameCounter); a.and8(0x7F); a.tay8();
     a.ldaAbsY(0xC940); a.sta(0x0F05);
     a.bra('ufxDarkStart');
     a.label('ufxRain');
     // decrement the vertical scroll so rain streaks fall down the screen
-    a.ldaAbs(0x0F03); a.sec(); a.sbc8(3); a.sta(0x0F03);
+    a.ldaAbs(0x0F03); a.sec(); a.sbc8(4); a.sta(0x0F03);
     a.ldaAbs(0x0F40); a.clc(); a.adc8(1); a.sta(0x0F40);
     a.label('ufxDarkStart');
     a.ldaAbs(0x0F01); a.beq('ufxDone');
@@ -7663,6 +7774,99 @@
     a.rts();
   }
 
+  /* -------------------------------------------------- village shop (ROM) */
+  function emitShopFinal(c) {
+    const a = c.a, Z = c.Z;
+    a.label('openShopRom');
+    a.lda8(1); a.sta(0x0D30);
+    a.stz(0x0D31);
+    a.stz(Z.attackTimer); a.stz(Z.shieldFlag); a.stz(Z.shieldHold); a.stz(Z.shieldHoldHi);
+    a.stz(Z.promptCur);
+    a.ldaAbs(Z.pad); a.and8(0x0C); a.sta(0x0D32);
+    a.ldaAbs(Z.pad); a.and8(0xC0); a.sta(0x0D33);
+    a.ldaAbs(Z.pad); a.and8(0x30); a.sta(0x50);
+    a.ldaAbs(Z.padExtra); a.and8(0x08); a.beq('osShopNoA');
+    a.ldaAbs(0x50); a.ora8(0x80); a.sta(0x50);
+    a.label('osShopNoA');
+    a.ldaAbs(0x50); a.sta(0x0D34);
+    a.lda8(7); a.sta(Z.dmaMode);
+    a.lda8(sfxCmdFor('menu')); a.jsr('playSfx');
+    a.rts();
+
+    a.label('updateShop');
+    a.ldaAbs(Z.pad); a.and8(0x0C); a.sta(0x50);
+    a.ldaAbs(0x0D32); a.eor8(0xFF); a.andAbs(0x50); a.sta(0x51);
+    a.ldaAbs(0x51); a.and8(0x08); a.beq('usShopNoUp');
+    a.ldaAbs(0x0D31); a.beq('usShopUpWrap'); a.decA(); a.bra('usShopUpSet');
+    a.label('usShopUpWrap'); a.lda8(3);
+    a.label('usShopUpSet'); a.sta(0x0D31); a.lda8(7); a.sta(Z.dmaMode);
+    a.lda8(sfxCmdFor('menu')); a.jsr('playSfx'); a.bra('usShopDownCheck');
+    a.label('usShopNoUp');
+    a.ldaAbs(0x51); a.and8(0x04); a.beq('usShopDownCheck');
+    a.ldaAbs(0x0D31); a.cmp8(3); a.beq('usShopDownWrap'); a.incA(); a.bra('usShopDownSet');
+    a.label('usShopDownWrap'); a.lda8(0);
+    a.label('usShopDownSet'); a.sta(0x0D31); a.lda8(7); a.sta(Z.dmaMode);
+    a.lda8(sfxCmdFor('menu')); a.jsr('playSfx');
+    a.label('usShopDownCheck');
+    a.ldaAbs(0x50); a.sta(0x0D32);
+    a.ldaAbs(Z.pad); a.and8(0xC0); a.sta(0x50);
+    a.ldaAbs(0x0D33); a.eor8(0xFF); a.andAbs(0x50); a.beq('usShopNoBuy');
+    a.jsr('shopBuy');
+    a.label('usShopNoBuy');
+    a.ldaAbs(0x50); a.sta(0x0D33);
+    a.ldaAbs(Z.pad); a.and8(0x30); a.sta(0x50);
+    a.ldaAbs(Z.padExtra); a.and8(0x08); a.beq('usShopNoA');
+    a.ldaAbs(0x50); a.ora8(0x80); a.sta(0x50);
+    a.label('usShopNoA');
+    a.ldaAbs(0x0D34); a.eor8(0xFF); a.andAbs(0x50); a.beq('usShopNoLeave');
+    a.stz(0x0D30);
+    a.lda8(8); a.sta(Z.dmaMode);
+    a.stz(Z.promptCur);
+    a.lda8(sfxCmdFor('menu')); a.jsr('playSfx');
+    a.label('usShopNoLeave');
+    a.ldaAbs(0x50); a.sta(0x0D34);
+    a.rts();
+
+    a.label('shopBuy');
+    a.ldaAbs(0x0D31); a.sta(0x55);
+    a.beq('sbHeart');
+    a.cmp8(1); a.beq('sbKey');
+    a.cmp8(2); a.beq('sbMana');
+    a.ldaAbs(0x0D36); a.bne('sbDeny');
+    a.lda8(0x30); a.sta(0x54); a.bra('sbPay');
+    a.label('sbHeart');
+    a.ldaAbs(Z.hp); a.cmpAbs(Z.maxHp); a.bcs('sbDeny');
+    a.lda8(0x10); a.sta(0x54); a.bra('sbPay');
+    a.label('sbKey');
+    a.lda8(0x20); a.sta(0x54); a.bra('sbPay');
+    a.label('sbMana');
+    a.ldaAbs(0x0D02); a.cmp8(6); a.bcs('sbDeny');
+    a.lda8(0x15); a.sta(0x54);
+    a.label('sbPay');
+    a.sed();
+    a.ldaAbs(0x0D00); a.sec(); a.sbcAbs(0x54); a.sta(0x52);
+    a.ldaAbs(0x0D01); a.sbc8(0); a.sta(0x53);
+    a.cld();
+    a.bcc('sbDeny');
+    a.ldaAbs(0x52); a.sta(0x0D00);
+    a.ldaAbs(0x53); a.sta(0x0D01);
+    a.ldaAbs(0x55); a.beq('sbGotHeart');
+    a.cmp8(1); a.beq('sbGotKey');
+    a.cmp8(2); a.beq('sbGotMana');
+    a.lda8(1); a.sta(0x0D36); a.bra('sbBought');
+    a.label('sbGotHeart');
+    a.ldaAbs(Z.hp); a.clc(); a.adc8(1); a.sta(Z.hp); a.bra('sbBought');
+    a.label('sbGotKey');
+    a.ldaAbs(0x0D35); a.clc(); a.adc8(1); a.sta(0x0D35); a.bra('sbBought');
+    a.label('sbGotMana');
+    a.lda8(6); a.sta(0x0D02);
+    a.label('sbBought');
+    a.lda8(sfxCmdFor('pickup')); a.jsr('playSfx'); a.rts();
+    a.label('sbDeny');
+    a.cld();
+    a.lda8(sfxCmdFor('locked')); a.jsr('playSfx'); a.rts();
+  }
+
   function buildPlayableCodeFinal(assets) {
     const c = makeCodeContext(assets);
     emitBootFinal(c);
@@ -7675,6 +7879,7 @@
     emitPromptFinal(c);
     emitAudioFinal(c);
     emitFxFinal(c);
+    emitShopFinal(c);
     const a = c.a;
     a.label('irq_handler'); a.rti();
     return { code: a.resolve(), labels: a.labels, size: a.b.length };

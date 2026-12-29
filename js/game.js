@@ -20,6 +20,7 @@
     activeBoss: null, arenaSealed: false, dialogue: null, mapOpen: false, dead: false, msgOpen: false,
     visited: new Set(), defeatedBosses: new Set(), pendingMusicResume: false, thumbCache: new Map(),
     keys: {}, openDoors: new Set(), takenKeys: new Set(), keyPickups: [], doorBumpAt: -10, hasBossKey: false, bossDoorHint: null, bossDoorHintAt: -10,
+    hasCompass: false,
     rupees: 0, hasMapCharm: false, rupeePickups: [], rupeeDrops: [], takenRupees: new Set(),
     shopOpen: false, shopSel: 0, shopPadPrev: { up: false, down: false },
     hasFireball: false, hasLantern: false, mana: 0, spellPickups: [], takenPickups: new Set(), fireballs: [], fireballCooldown: 0, castDeniedAt: -10, _fireBtnCan: null, bowCooldown: 0, arrows: [], boomerangActive: null, bombs: [], blasts: [], bombCooldown: 0, swordBeams: [],
@@ -34,6 +35,7 @@
     titlePadPrev: { up: false, down: false },
     endingOpen: false, endingCelebrating: false, celebrationTimer: 0, confettiTimer: 0, endingFocus: 0,
     endingPadPrev: { up: false, down: false }, _celebrationToasted: false,
+    itemGet: null, itemGetQueue: [],
     miniMapMode: 1, miniMapCache: new Map(),
     keyHeld: new Set(), touchHeld: new Set(), touchDir: { x: 0, y: 0 },
     pad: { connected: false, id: '', x: 0, y: 0, shield: false, sword: false, fire: false, item: false, prevSlot: false, nextSlot: false, map: false, miniMap: false, journal: false, back: false, prevSword: false, prevFire: false, prevItem: false, prevPrevSlot: false, prevNextSlot: false, prevMap: false, prevMiniMap: false, prevJournal: false, prevBack: false },
@@ -388,7 +390,7 @@
         }
       } else if (e.type === 'shop') {
         G.shops.push({ id: e.id, x: e.x * 16, y: e.y * 16 });
-      } else if (e.type === 'fireball' || e.type === 'potion' || e.type === 'lantern' || e.type === 'bosskey') {
+      } else if (e.type === 'fireball' || e.type === 'potion' || e.type === 'lantern' || e.type === 'bosskey' || e.type === 'compass') {
         if (!G.takenPickups.has(key + '|' + e.id)) {
           G.spellPickups.push({ id: e.id, type: e.type, x: e.x * 16, y: e.y * 16, phase: (e.x * 5 + e.y * 11) % 6 });
         }
@@ -597,7 +599,7 @@
   }
   function updateTalkPromptDom() {
     const el = $('gameTalkPrompt'); if (!el) return;
-    const target = (G.running && !G.titleOpen && !G.shopOpen && !G.endingOpen && !G.endingCelebrating && !G.dialogue && !G.mapOpen && !G.dead && !G.msgOpen) ? nearestInteractable() : null;
+    const target = (G.running && !G.titleOpen && !G.shopOpen && !G.endingOpen && !G.endingCelebrating && !G.itemGet && !G.dialogue && !G.mapOpen && !G.dead && !G.msgOpen) ? nearestInteractable() : null;
     const key = target ? (target.type === 'shop' ? 'shop|' + target.shop.id : target.type === 'chest' ? 'chest|' + target.chest.id : 'npc|' + target.npc.id + '|' + target.npc.name) : '';
     if (el.dataset.key === key) return;
     el.dataset.key = key;
@@ -730,6 +732,7 @@
   }
   function respawnAfterDeath() {
     G.dead = false; G.msgOpen = false;
+    resetItemGet();
     G.player.hp = G.player.maxHp;
     G.player.invuln = 1.3;
     G.player.knockX = G.player.knockY = 0;
@@ -853,8 +856,10 @@
       : `${en.bossName} is defeated!\n\nYou claimed a Heart Container! Your max hearts are now ${G.player.maxHp}.\n\nExplore the rest of the map for every clue and secret.`;
     G.dialogue = { name: 'Victory!', pages: paginateText(text), page: 0, onClose: () => {
       G.pendingMusicResume = false;
-      if (allBossesDefeated()) beginEndingCelebration();
-      else playSectionTune();
+      queueItemGet('heartcontainer', () => {
+        if (allBossesDefeated()) beginEndingCelebration();
+        else playSectionTune();
+      });
     } };
     renderDialoguePage();
     updateTalkPromptDom();
@@ -939,6 +944,7 @@
       sfx('pickup');
       spark(cx, cy, ['#9ae8ff', '#cfe4f7', '#ffffff'], 10);
       if (SGB.App && SGB.App.toast) SGB.App.toast('Treasure chest — found ' + chestItemName(rw) + '!', 1700);
+      queueItemGet(rw);
     }
     saveRunProgress(true);
     updateTalkPromptDom();
@@ -1445,16 +1451,26 @@
           G.mana = Math.min(D.MANA_MAX, G.mana + D.FIREBALL_CHARGES);
           sfx('mana_refill');
           spark(cx, cy, ['#fff3a8', '#ffb43a', '#ff6d1e', '#ffffff'], 12);
+          queueItemGet('fireball');
         } else if (sp.type === 'lantern') {
           G.hasLantern = true;
           if (G.foundItems) G.foundItems.add('lantern');
           sfx('pickup');
           spark(cx, cy, ['#fff3a8', '#ffd35c', '#ffffff', '#ffb43a'], 12);
+          queueItemGet('lantern');
         } else if (sp.type === 'bosskey') {
           G.hasBossKey = true;
           if (G.foundItems) G.foundItems.add('bosskey');
           sfx('pickup');
           spark(cx, cy, ['#fff3a8', '#ffcf4a', '#ff8a9a', '#ffffff'], 12);
+          queueItemGet('bosskey');
+        } else if (sp.type === 'compass') {
+          G.hasCompass = true;
+          if (G.foundItems) G.foundItems.add('compass');
+          sfx('map_open');
+          spark(cx, cy, ['#fff3a8', '#ffcf4a', '#8fe0ff', '#ffffff'], 12);
+          if (SGB.App && SGB.App.toast) SGB.App.toast('Secrets found!', 1800);
+          queueItemGet('compass');
         } else {
           G.mana = D.MANA_MAX;
           sfx('mana_refill');
@@ -1987,6 +2003,7 @@
       }
       sfx('pickup');
       spark(cx, cy, ['#9ae8ff', '#cfe4f7', '#ffffff'], 9);
+      queueItemGet(source.kind);
     }
     G.itemPickups = G.itemPickups.filter((ip) => !ip.taken);
   }
@@ -2028,6 +2045,7 @@
               ? `Heart Container! Maximum hearts increased to ${p.maxHp}`
               : 'Heart Container! Maximum hearts are already at the limit', 2600);
           }
+          queueItemGet('heartcontainer');
         } else {
           sfx('pickup');
           spark(cx, cy, ['#ff8fa5', '#ffd0d8', '#ffffff', '#ffcf4a'], 10);
@@ -2395,6 +2413,14 @@
       }
       return;
     }
+    if (G.itemGet) {
+      G.itemGet.t += dt;
+      G.transition = Math.max(0, G.transition - dt);
+      if (G.input.attackQueued) { G.input.attackQueued = false; dismissItemGet(); }
+      return;
+    }
+    maybeShowItemGet();
+    if (G.itemGet) return;
     const k = dt * 60;
     G.transition = Math.max(0, G.transition - dt);
     const p = G.player;
@@ -2489,10 +2515,10 @@
       if (G.dialogue) advanceDialogue();
       else if (!G.dead && !G.msgOpen) {
         playerAttackOrTalk();
-        if (G.dialogue || G.shopOpen) return;
+        if (G.dialogue || G.shopOpen || G.itemGet) return;
       }
     }
-    if (G.dialogue || G.endingCelebrating) return;
+    if (G.dialogue || G.endingCelebrating || G.itemGet) return;
     if (G.dead || G.msgOpen) return;
 
     // timers
@@ -2663,6 +2689,7 @@
     updateSaplingApples(dt, k);
     updateHeartPickups(dt, k);
     updateRupeePickups(dt, k);
+    if (G.itemGet) { updateParticles(dt, k); return; }
     updateEnemies(dt, k);
     updateProjectiles(dt, k);
     updatePickups(dt, k);
@@ -3169,6 +3196,57 @@
     G.miniMapCache.set(key, info);
     return info;
   }
+  function sectionSecretsInfo(key, sec) {
+    if (!G.hasCompass || !sec) return null;
+    let chest = false, heart = false, boss = false;
+    const ents = sec.entities || [];
+    for (const e of ents) {
+      if (!e) continue;
+      if (e.type === 'chest') {
+        if (!G.openedChests || !G.openedChests.has(key + '|' + e.id)) chest = true;
+      } else if (e.type === 'heartpiece') {
+        if (!G.takenHeartPieces || !G.takenHeartPieces.has(key + '|' + e.id)) heart = true;
+      } else if (e.type === 'boss') {
+        if (!G.defeatedBosses || !G.defeatedBosses.has(key + '|' + e.id)) boss = true;
+      }
+    }
+    if (!chest && !heart && !boss) return null;
+    return { chest, heart, boss };
+  }
+  function drawMiniMapSecrets(g, cellX, cellY, cs, info) {
+    if (!info) return;
+    const ms = cs >= 9 ? 3 : 2;
+    const xL = cellX + 1, xR = cellX + cs - 1 - ms;
+    const yT = cellY + 1, yB = cellY + cs - 1 - ms;
+    if (info.chest) { g.fillStyle = '#ffcf4a'; g.fillRect(xL, yT, ms, ms); }
+    if (info.heart) { g.fillStyle = '#ff8fa5'; g.fillRect(xR, yT, ms, ms); }
+    if (info.boss) { g.fillStyle = '#ff5c6e'; g.fillRect(xL, yB, ms, ms); }
+  }
+  function drawWorldMapSecrets(g, x, y, info, includeBoss) {
+    if (!info) return;
+    let px = x + 1;
+    const py = y + 12;
+    if (info.chest) {
+      g.fillStyle = '#2a1a08'; g.fillRect(px, py, 4, 4);
+      g.fillStyle = '#ffcf4a'; g.fillRect(px, py, 4, 2);
+      g.fillStyle = '#f0b23a'; g.fillRect(px, py + 2, 4, 2);
+      g.fillStyle = '#2a1a08'; g.fillRect(px + 1, py + 1, 2, 2);
+      px += 4;
+    }
+    if (info.heart) {
+      g.fillStyle = '#3a1024'; g.fillRect(px, py, 4, 4);
+      g.fillStyle = '#ff8fa5';
+      g.fillRect(px + 1, py, 2, 1);
+      g.fillRect(px, py + 1, 4, 2);
+      g.fillRect(px + 1, py + 3, 2, 1);
+      px += 4;
+    }
+    if (includeBoss && info.boss) {
+      g.fillStyle = '#080612'; g.fillRect(px, py, 4, 4);
+      g.fillStyle = '#ff5c6e'; g.fillRect(px + 1, py + 1, 2, 2);
+      g.fillStyle = 'rgba(255,255,255,0.6)'; g.fillRect(px + 1, py + 1, 1, 1);
+    }
+  }
   function drawMiniMap(g) {
     const mode = G.miniMapMode | 0;
     if (!mode || !G.running || !G.project || !G.sectionKey) return;
@@ -3193,7 +3271,10 @@
         const cellY = y + pad + gy * (cs + gap);
         const visited = !!sec && G.visited.has(k);
         if (!visited) {
-          if (sec) { g.fillStyle = 'rgba(22,18,46,0.65)'; g.fillRect(cellX, cellY, cs, cs); }
+          if (sec) {
+            g.fillStyle = 'rgba(22,18,46,0.65)'; g.fillRect(cellX, cellY, cs, cs);
+            drawMiniMapSecrets(g, cellX, cellY, cs, sectionSecretsInfo(k, sec));
+          }
           continue;
         }
         const info = getMiniMapRoomInfo(k, sec);
@@ -3249,6 +3330,7 @@
           g.fillStyle = '#8fe0ff';
           g.fillRect(cellX + 1, cellY + 1, cs - 2, 1);
         }
+        drawMiniMapSecrets(g, cellX, cellY, cs, sectionSecretsInfo(k, sec));
       }
     }
   }
@@ -3396,6 +3478,7 @@
             g.fillStyle = '#4be0c0'; g.fillRect(x + 2, y + 2, 3, 3);
             g.fillStyle = 'rgba(255,255,255,0.6)'; g.fillRect(x + 2, y + 2, 1, 1);
           }
+          drawWorldMapSecrets(g, x, y, sectionSecretsInfo(key, sec), false);
           if (isCur) {
             const a = 0.65 + 0.35 * pulse;
             g.strokeStyle = `rgba(255,207,74,${a.toFixed(2)})`;
@@ -3415,6 +3498,7 @@
           for (let yy = y + 3; yy < y + 11; yy += 3) for (let xx = x + 3; xx < x + cw - 2; xx += 3) g.fillRect(xx, yy, 1, 1);
           g.fillStyle = '#1d183f'; g.fillRect(x + 1, y + 12, cw - 2, 4);
           PF.draw(g, '?', x + cw / 2, y + 5, { color: '#8d81c8', shadow: '#080614', align: 'center' });
+          drawWorldMapSecrets(g, x, y, sectionSecretsInfo(key, sec), true);
         }
       }
     }
@@ -3552,7 +3636,7 @@
     for (const sp of G.spellPickups) {
       const bob = Math.sin(time * 3.6 + sp.phase) * 1.5;
       const glow = 0.14 + 0.08 * Math.sin(time * 5 + sp.phase);
-      const glowCol = sp.type === 'fireball' ? '255,150,60' : sp.type === 'lantern' ? '255,205,100' : sp.type === 'bosskey' ? '255,190,90' : '120,210,255';
+      const glowCol = sp.type === 'fireball' ? '255,150,60' : sp.type === 'lantern' ? '255,205,100' : sp.type === 'bosskey' ? '255,190,90' : sp.type === 'compass' ? '255,224,130' : '120,210,255';
       g.fillStyle = `rgba(${glowCol},${glow.toFixed(2)})`;
       g.beginPath(); g.arc(Math.round(sp.x + 8), Math.round(sp.y + 8 + bob), 9, 0, Math.PI * 2); g.fill();
       drawSoftShadow(g, sp.x + 8, sp.y + 14, 11, 3);
@@ -4050,6 +4134,99 @@
     return c;
   }
 
+  /* ------------------------------------------------------- item-get fanfare */
+  function majorItemInfo(kind) {
+    switch (kind) {
+      case 'fireball': return { kind: 'fireball', name: 'Magic Fireball', icon: 'fireball' };
+      case 'bow': return { kind: 'bow', name: 'Bow & Arrow', icon: 'bow' };
+      case 'boomerang': return { kind: 'boomerang', name: 'Boomerang', icon: 'boomerang' };
+      case 'axe': return { kind: 'axe', name: 'Axe', icon: 'axe' };
+      case 'pickaxe': return { kind: 'pickaxe', name: 'Pickaxe', icon: 'pickaxe' };
+      case 'bomb': return { kind: 'bomb', name: 'Bomb', icon: 'bomb' };
+      case 'wateringcan': return { kind: 'wateringcan', name: 'Watering Can', icon: 'wateringcan' };
+      case 'lantern': return { kind: 'lantern', name: 'Lantern', icon: 'lantern' };
+      case 'bosskey': return { kind: 'bosskey', name: 'Boss Key', icon: 'bosskey' };
+      case 'compass': return { kind: 'compass', name: 'Magic Compass', icon: 'compass' };
+      case 'heartcontainer': return { kind: 'heartcontainer', name: 'Heart Container', icon: 'heart' };
+      default: return null;
+    }
+  }
+  function itemGetBlocked() {
+    return !!(G.titleOpen || G.shopOpen || G.endingOpen || G.endingCelebrating || G.dialogue || G.mapOpen ||
+      G.dead || G.msgOpen || G.journalOpen || G.warpFade);
+  }
+  function hideItemGetDom() {
+    const root = $('gameItemGet');
+    if (!root) return;
+    root.classList.add('hidden');
+    root.setAttribute('aria-hidden', 'true');
+    const active = document.activeElement;
+    if (active && root.contains(active)) { try { active.blur(); } catch (err) { /* ignore */ } }
+  }
+  function showItemGetDom(info) {
+    const root = $('gameItemGet');
+    if (!root) return;
+    const titleEl = $('itemGetTitle');
+    if (titleEl) titleEl.textContent = 'You got the ' + info.name + '!';
+    const cv = $('itemGetIcon');
+    if (cv) {
+      const cg = cv.getContext('2d');
+      cg.imageSmoothingEnabled = false;
+      cg.clearRect(0, 0, cv.width, cv.height);
+      cg.drawImage(Sp.getFrame(info.icon, 0), 0, 0, cv.width, cv.height);
+    }
+    root.classList.remove('hidden');
+    root.setAttribute('aria-hidden', 'false');
+  }
+  function resetItemGet() {
+    G.itemGet = null;
+    G.itemGetQueue = [];
+    hideItemGetDom();
+  }
+  function maybeShowItemGet() {
+    if (G.itemGet || !G.itemGetQueue.length) return false;
+    if (!G.running || !G.runInProgress || G.runFinished || itemGetBlocked()) return false;
+    const entry = G.itemGetQueue.shift();
+    const info = majorItemInfo(entry.kind);
+    if (!info) {
+      if (entry.after) { try { entry.after(); } catch (err) { /* ignore */ } }
+      return maybeShowItemGet();
+    }
+    G.itemGet = { kind: info.kind, name: info.name, t: 0, after: entry.after || null, tunePaused: null };
+    if (Au.playingTune) {
+      G.itemGet.tunePaused = Au.playingTune;
+      Au.stopTune();
+      Au.onStep = null;
+    }
+    if (G.player) { G.player.moving = false; G.player.shield = false; }
+    showItemGetDom(info);
+    if (Au.playItemFanfare) Au.playItemFanfare();
+    return true;
+  }
+  function queueItemGet(kind, after) {
+    const info = majorItemInfo(kind);
+    if (!info) {
+      if (typeof after === 'function') { try { after(); } catch (err) { /* ignore */ } }
+      return false;
+    }
+    G.itemGetQueue.push({ kind: info.kind, after: typeof after === 'function' ? after : null });
+    maybeShowItemGet();
+    return true;
+  }
+  function dismissItemGet() {
+    const entry = G.itemGet;
+    if (!entry) return false;
+    G.itemGet = null;
+    hideItemGetDom();
+    sfx('menu');
+    if (entry.after) { try { entry.after(); } catch (err) { /* ignore */ } }
+    else if (entry.tunePaused && G.running && !G.titleOpen && !G.endingOpen && !G.endingCelebrating && !G.runFinished) {
+      playSectionTune();
+    }
+    if (!G.itemGet && G.itemGetQueue.length) maybeShowItemGet();
+    return true;
+  }
+
   /* ----------------------------------------------------------- run control */
   function placePlayerAtStart(fullReset) {
     const p = G.player;
@@ -4080,6 +4257,7 @@
   function startRun(fullReset) {
     clearSavedRun();
     hideSavedIndicator();
+    resetItemGet();
     G.runInProgress = false;
     G.runFinished = false; G.endingOpen = false; G.endingCelebrating = false; G.celebrationTimer = 0; G.confettiTimer = 0;
     G.runStats = { heartPieces: 0 }; G.foundItems = new Set(); G._celebrationToasted = false;
@@ -4096,6 +4274,7 @@
     G.arenaSealed = false;
     G.keys = newKeyring(); G.openDoors = new Set(); G.takenKeys = new Set(); G.keyPickups = []; G.doorBumpAt = -10;
     G.hasBossKey = false; G.bossDoorHint = null; G.bossDoorHintAt = -10;
+    G.hasCompass = false;
     G.hasFireball = false; G.hasLantern = false; G.mana = 0; G.spellPickups = []; G.takenPickups = new Set(); G.fireballs = []; G.fireballCooldown = 0; G.castDeniedAt = -10;
     G.bowCooldown = 0; G.arrows = []; G.boomerangActive = null;
     G.bombs = []; G.blasts = []; G.bombCooldown = 0; G.swordBeams = [];
@@ -4207,6 +4386,7 @@
     const root = $('gameTitle');
     if (!root) return;
     G.titleOpen = true;
+    resetItemGet();
     const heading = $('gameTitleHeading');
     if (heading) heading.textContent = G.project.title || 'Adventure';
     const contBtn = $('titleContinueBtn');
@@ -4233,6 +4413,7 @@
     const req = G.pendingStartSection && G.project.sections[G.pendingStartSection] ? G.pendingStartSection : null;
     G.testSectionKey = req;
     G.runFinished = false; G.endingOpen = false; G.endingCelebrating = false; G.celebrationTimer = 0;
+    resetItemGet();
     hideEndingScreen();
     hideTitleScreen();
     G.dead = false; G.msgOpen = false;
@@ -4254,6 +4435,7 @@
     if (!G.running || !canContinueRun()) return;
     hideTitleScreen();
     hideEndingScreen();
+    resetItemGet();
     hideOverlayMsg(); hideDialogueDom(); hideJournalDom(); hideShopDom();
     G.mapOpen = false; G.dialogue = null; G.msgOpen = false; G.shopOpen = false;
     G.input.attackQueued = false; G.input.mapQueued = false; G.input.cancelQueued = false; G.input.fireQueued = false;
@@ -4354,6 +4536,7 @@
     if (!allBossesDefeated()) return;
     clearSavedRun();
     hideSavedIndicator();
+    resetItemGet();
     G.endingCelebrating = true;
     G.celebrationTimer = 1.7;
     G.confettiTimer = 0;
@@ -4376,6 +4559,7 @@
     if (!G.running || !G.project) return;
     clearSavedRun();
     hideSavedIndicator();
+    resetItemGet();
     G.endingCelebrating = false;
     G.endingOpen = true;
     G.runFinished = true;
@@ -4781,6 +4965,10 @@
       if (backEdge) close();
       return;
     }
+    if (G.itemGet) {
+      if (swordEdge) dismissItemGet();
+      return;
+    }
     if (G.endingCelebrating) return;
     // A / B can confirm or cancel the death / victory overlay.
     if (G.msgOpen && G._msgCallbacks) {
@@ -4929,6 +5117,14 @@
         }
         return;
       }
+      if (G.itemGet) {
+        if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+        if (code === 'KeyZ' || code === 'Enter' || code === 'Space' || code === 'Escape') {
+          if (!ev.repeat) dismissItemGet();
+          ev.preventDefault();
+        }
+        return;
+      }
       if (G.endingCelebrating) return;
       if (G.msgOpen && G._msgCallbacks) {
         if (code === 'KeyZ' || code === 'KeyJ' || code === 'Space' || code === 'Enter') {
@@ -5016,7 +5212,7 @@
     if (talkPrompt) {
       talkPrompt.addEventListener('click', (ev) => {
         ev.preventDefault();
-        if (!G.running || G.dialogue || G.mapOpen || G.dead || G.msgOpen || G.shopOpen || G.endingOpen || G.endingCelebrating) return;
+        if (!G.running || G.dialogue || G.mapOpen || G.dead || G.msgOpen || G.shopOpen || G.endingOpen || G.endingCelebrating || G.itemGet) return;
         const target = nearestInteractable();
         if (target) {
           G.player.shield = false;
@@ -5070,11 +5266,21 @@
     bindHoldButton('btnItem', () => { G.input.itemQueued = true; });
     bindHoldButton('btnMap', () => { G.input.mapQueued = true; });
     const journalBtn = $('gameJournalBtn');
-    if (journalBtn) journalBtn.addEventListener('click', () => { if (G.running && !G.titleOpen && !G.shopOpen && !G.endingOpen && !G.endingCelebrating) G.input.journalQueued = true; });
+    if (journalBtn) journalBtn.addEventListener('click', () => { if (G.running && !G.titleOpen && !G.shopOpen && !G.endingOpen && !G.endingCelebrating && !G.itemGet) G.input.journalQueued = true; });
     const miniMapBtn = $('gameMiniMapBtn');
     if (miniMapBtn) miniMapBtn.addEventListener('click', () => { if (G.running) cycleMiniMapMode(); });
     bindJournalDom();
     bindShopDom();
+
+    // item-get fanfare: tap / click anywhere on the panel to continue
+    const itemGetRoot = $('gameItemGet');
+    if (itemGetRoot) {
+      itemGetRoot.addEventListener('click', (ev) => {
+        if (!G.running || !G.itemGet) return;
+        ev.preventDefault();
+        dismissItemGet();
+      });
+    }
 
     // ending screen buttons (click / tap) and native keyboard focus sync
     const endingRoot = $('gameEnding');
@@ -5191,6 +5397,7 @@
       hasFireball: !!G.hasFireball,
       hasLantern: !!G.hasLantern,
       hasBossKey: !!G.hasBossKey,
+      hasCompass: !!G.hasCompass,
       mana: G.mana || 0,
       takenPickups: Array.from(G.takenPickups || []),
       inventory: (G.inventory || []).map((it) => {
@@ -5254,6 +5461,7 @@
       const hpNum = Number(raw.player.hp);
       const hp = clamp(isFinite(hpNum) ? Math.round(hpNum) : maxHp, 0, maxHp);
       const dead = !!raw.dead;
+      resetItemGet();
       G.runProject = project;
       G.runInProgress = true;
       G.runFinished = false;
@@ -5272,6 +5480,7 @@
       G.hasFireball = !!raw.hasFireball;
       G.hasLantern = !!raw.hasLantern;
       G.hasBossKey = !!raw.hasBossKey;
+      G.hasCompass = !!raw.hasCompass;
       G.mana = clamp(Math.round(Number(raw.mana) || 0), 0, D.MANA_MAX);
       G.takenPickups = safeStringSet(raw.takenPickups);
       G.inventory = new Array(D.INV_SLOTS).fill(null);
@@ -5396,6 +5605,7 @@
     if (G.runFinished) G.runInProgress = false;
     G.project = project;
     G.opts = opts || {};
+    resetItemGet();
     const reqKey = G.opts.startSection;
     G.pendingStartSection = (typeof reqKey === 'string' && project.sections[reqKey]) ? reqKey : null;
     if (!G.runInProgress && !G.runFinished) restoreSavedRun(project);
@@ -5440,6 +5650,7 @@
       G.rupees = 0; G.hasMapCharm = false; G.takenRupees = new Set();
       G.hasLantern = false;
       G.hasBossKey = false;
+      G.hasCompass = false;
       G.blocks = []; G.plates = []; G.blockPositions = new Map(); G.plateState = { red: false, blue: false, green: false, yellow: false };
     G.chests = []; G.openedChests = new Set();
     G.warps = []; G.warpCooldown = 0; G.warpFade = null; G.warpOnUid = null;
@@ -5490,6 +5701,7 @@
     hideDialogueDom();
     hideJournalDom();
     hideShopDom();
+    resetItemGet();
     updateTalkPromptDom();
     G.dialogue = null; G.mapOpen = false; G.msgOpen = false;
     const testRoomEl = $('gameTestRoom');

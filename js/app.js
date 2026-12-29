@@ -138,6 +138,7 @@
     if (e.type === 'fireball') return 'fireball';
     if (e.type === 'potion') return 'potion';
     if (e.type === 'lantern') return 'lantern';
+    if (e.type === 'compass') return 'lantern';
     if (e.type === 'wateringcan') return 'wateringcan';
     if (e.type === 'spring') return 'spring';
     if (e.type === 'sapling') return 'sapling';
@@ -169,6 +170,7 @@
     if (e.type === 'fireball') return 'Fireball';
     if (e.type === 'potion') return 'Potion';
     if (e.type === 'lantern') return 'Lantern';
+    if (e.type === 'compass') return 'Compass';
     if (e.type === 'wateringcan') return 'Item';
     if (e.type === 'spring') return 'Spring';
     if (e.type === 'sapling') return 'Sapling';
@@ -200,6 +202,7 @@
     if (e.type === 'fireball') return 'Magic Fireball';
     if (e.type === 'potion') return 'Mana Potion';
     if (e.type === 'lantern') return 'Lantern';
+    if (e.type === 'compass') return 'Magic Compass';
     if (e.type === 'wateringcan') return 'Watering Can';
     if (e.type === 'spring') return 'Water Spring';
     if (e.type === 'sapling') return 'Apple Sapling';
@@ -291,7 +294,7 @@
     pick: 'Tap any block on the map to pick it up for painting.'
   };
   const ENTITY_HINTS = {
-    start: 'Tap a walkable cell to set where the hero begins the adventure.',
+    start: 'Tap a walkable cell to place the hero start position.',
     npc: 'Tap a cell to place a clue-giving NPC. Edit their dialogue in the inspector.',
     shopkeeper: 'Tap a cell to place a shopkeeper NPC. Talking to them opens the village shop in Play Test.',
     shop: 'Tap a cell to place a shop stall. Talk to it in Play Test to open the village shop.',
@@ -301,6 +304,7 @@
     fireball: 'Tap a cell to place a Magic Fireball pickup. It grants the fireball spell and adds charges to the mana bar.',
     potion: 'Tap a cell to place a Mana Potion pickup. It refills the mana bar to maximum.',
     lantern: 'Tap a cell to place a Lantern pickup. Collect it to widen the hero\'s light radius in dark rooms for the rest of the run.',
+    compass: 'Tap a cell to place a Magic Compass pickup. Collect it in Play Test to mark unopened chests, remaining Heart Pieces and boss rooms on the maps for the rest of the run.',
     wateringcan: 'Tap a cell to place a Watering Can pickup. It fills an empty inventory slot when collected.',
     spring: 'Tap a cell to place a water spring. Use a watering can on it to fill the can.',
     sapling: 'Tap a cell to place an apple sapling. Water it with a full watering can to grow an apple tree.',
@@ -445,6 +449,7 @@
     }
     html += `<div class="insp-section-title">Area tools</div>
       <div class="insp-actions">
+        <button class="btn btn-small" data-insp-act="place-start">📍 Place hero start</button>
         <button class="btn btn-small" data-insp-act="fill">Fill with “${esc(blockName(App.currentBlock))}”</button>
         <button class="btn btn-small" data-insp-act="clear-ents">Clear entities</button>
         <button class="btn btn-small btn-danger" data-insp-act="delete-sec">Delete area</button>
@@ -462,7 +467,7 @@
       const ssec = App.project.sections[App.project.start.section];
       html += `<div class="insp-note">Hero start: <strong>${D.coordLabel(sx, sy)}</strong> ${esc(ssec ? ssec.name : '')}</div>`;
     } else {
-      html += `<div class="insp-note">Hero start is not set. Use the <strong>⭐ Start</strong> button above the map.</div>`;
+      html += `<div class="insp-note">Hero start is not set. Tap <strong>📍 Place hero start</strong> in Area tools, then tap the map (or use the <strong>📍 Hero Start</strong> button above the map).</div>`;
     }
     box.innerHTML = html;
 
@@ -495,7 +500,17 @@
     box.querySelectorAll('[data-insp-act]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const act = btn.dataset.inspAct;
-        if (act === 'fill') {
+        if (act === 'place-start') {
+          App.tool = 'entity';
+          App.entityType = 'start';
+          App.selectedEntityId = null;
+          updateToolUI(); renderInspector(); drawEditorCanvas();
+          toast('Tap a walkable cell on the map to place the hero start');
+          const shell = $('canvasShell');
+          if (shell && window.innerWidth <= 1060) {
+            setTimeout(() => shell.scrollIntoView({ behavior: 'smooth', block: 'center' }), 60);
+          }
+        } else if (act === 'fill') {
           const id = App.currentBlock;
           for (let i = 0; i < sec.tiles.length; i++) sec.tiles[i] = id;
           markDirty(); drawEditorCanvas();
@@ -554,6 +569,8 @@
       html += `<div class="insp-note">Collectible <strong>Mana Potion</strong>. Walk over it in Play Test to refill the fireball mana bar to its maximum of ${D.MANA_MAX} charges.</div>`;
     } else if (ent.type === 'lantern') {
       html += `<div class="insp-note">Collectible <strong>Lantern</strong>. Walk over it in Play Test to widen the hero's light radius in dark rooms for the rest of the run. It does not use an inventory slot and resets on a new Play Test.</div>`;
+    } else if (ent.type === 'compass') {
+      html += `<div class="insp-note">Collectible <strong>Magic Compass</strong>. Walk over it in Play Test to show a brief “Secrets found!” message and mark every unopened Treasure Chest, remaining Heart Piece and boss room on the HUD mini-map and world map for the rest of the run. It does not use an inventory slot and resets on a new Play Test.</div>`;
     } else if (ent.type === 'wateringcan') {
       html += `<div class="insp-note">Collectible <strong>Watering Can</strong>. It fills an empty slot in the hero's ${D.INV_SLOTS}-slot inventory. Select the slot, then use the item on a water spring to fill the can and on an apple sapling to grow an apple tree.</div>`;
     } else if (ent.type === 'spring') {
@@ -647,7 +664,7 @@
         ent.dest = App.project.sections[v] ? v : '';
         markDirty(); renderInspector(); drawEditorCanvas(); syncListLabel();
       });
-    } else if (ent.type === 'fireball' || ent.type === 'potion' || ent.type === 'lantern' || ent.type === 'bosskey' || ent.type === 'stoneblock' || ent.type === 'wateringcan' || ent.type === 'spring' || ent.type === 'sapling' || ent.type === 'bow' || ent.type === 'boomerang' || ent.type === 'axe' || ent.type === 'pickaxe' || ent.type === 'bomb' || ent.type === 'heartpiece') {
+    } else if (ent.type === 'fireball' || ent.type === 'potion' || ent.type === 'lantern' || ent.type === 'bosskey' || ent.type === 'compass' || ent.type === 'stoneblock' || ent.type === 'wateringcan' || ent.type === 'spring' || ent.type === 'sapling' || ent.type === 'bow' || ent.type === 'boomerang' || ent.type === 'axe' || ent.type === 'pickaxe' || ent.type === 'bomb' || ent.type === 'heartpiece') {
       /* Object has no editable fields; behaviour is described above. */
     } else if (ent.type === 'enemy') {
       $('entKind').addEventListener('change', (e) => {
@@ -728,7 +745,7 @@
       else if (e.type === 'key') img = Sp.getFrame('key:' + e.kind, frame % 2);
       else if (e.type === 'rupee') img = Sp.getFrame('rupee:' + e.kind, frame % 2);
       else if (e.type === 'shop') img = Sp.getFrame('shop', frame % 2);
-      else if (e.type === 'fireball' || e.type === 'potion' || e.type === 'lantern' || e.type === 'bosskey') img = Sp.getFrame(e.type, frame % 2);
+      else if (e.type === 'fireball' || e.type === 'potion' || e.type === 'lantern' || e.type === 'bosskey' || e.type === 'compass') img = Sp.getFrame(e.type, frame % 2);
       else if (e.type === 'wateringcan' || e.type === 'spring' || e.type === 'sapling' || e.type === 'bow' || e.type === 'boomerang' || e.type === 'axe' || e.type === 'pickaxe' || e.type === 'bomb') img = Sp.getFrame(e.type, frame % 4);
       else if (e.type === 'switch') img = Sp.getFrame('switch:' + e.kind, 0);
       else if (e.type === 'stoneblock') img = Sp.getFrame('stoneblock', 0);
@@ -897,6 +914,8 @@
       ent = { id: uid('e'), type: 'potion', x: c, y: r };
     } else if (type === 'lantern') {
       ent = { id: uid('e'), type: 'lantern', x: c, y: r };
+    } else if (type === 'compass') {
+      ent = { id: uid('e'), type: 'compass', x: c, y: r };
     } else if (type === 'wateringcan') {
       ent = { id: uid('e'), type: 'wateringcan', x: c, y: r };
     } else if (type === 'spring') {
