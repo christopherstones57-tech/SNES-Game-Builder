@@ -167,10 +167,17 @@ jobs:
       - name: Publish the GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.4.24
-          name: SNES Game Builder v1.4.24
+          tag_name: v1.4.25
+          name: SNES Game Builder v1.4.25
           body: |
             SNES Game Builder — a Zelda-style adventure game maker with a block editor, custom block studio, 16×16 4-frame pixel sprites, clue-giving NPCs, sword/shooter/cave-bat/armored-knight enemies, multi-hit bosses, SFX studio, multi-tune composer, full adventure Play Test and .sfc ROM export.
+
+            **New in v1.4.25:**
+            - **Keys show on screen and open doors in exported ROMs** — the HUD now displays a keyring with every Red, Blue, Green and Yellow key and the Boss Key you hold. The village shop's KEY is now a Red Key; buying or picking up a key shows its icon immediately, and walking into a matching coloured locked door unlocks and opens it for the rest of the run.
+            - **World Map and Journal screens in exported ROMs** — **Select** opens a World Map showing every built room, where you are and rooms you have visited; **Start** opens a Journal showing your quest, items, key items, coloured keys, rupees, areas visited and clues heard. **B** or Select/Start closes either screen.
+            - **Fireball on Y** — once you pick up the Fireball spell, **Y** casts it in exported ROMs; **B** still swings the sword and talks to NPCs.
+            - **Fixed exported-ROM graphics corruption** — corrected a tile-redraw DMA length bug that garbled background tiles when opening a locked door (or clearing a tree/boulder with the axe or pickaxe).
+            - **Version number** — the app now shows v1.4.25 in the header.
 
             **New in v1.4.24:**
             - **Rain and snow fall down in exported ROMs** — rain streaks and snowflakes now drift downward across the playfield in exported `.sfc` ROMs (snow was still scrolling upward), with rain splashes that appear on the area's walkable ground tiles where the drops land.

@@ -522,7 +522,7 @@
   const UI_PAL_HEX = [
     null,
     '#ffffff', '#12102a', '#ffcf4a', '#8fe0ff', '#ff4d6d', '#3fbf68', '#7880a0', '#ffa040',
-    '#12102a', '#12102a', '#12102a', '#12102a', '#12102a', '#12102a', '#12102a'
+    '#1f2d63', '#12102a', '#12102a', '#12102a', '#12102a', '#12102a', '#12102a'
   ];
 
   function spriteKindImportance(key) {
@@ -1098,6 +1098,15 @@
     }
     function castsShadow(id) { const d = defOf(id); return !!(d && d.solid && !d.liquid && d.id !== 'pit'); }
     const variantDefs = new Map();
+    const doorColorsUsed = new Set();
+    orderedKeys.forEach((k) => {
+      const tiles = (project.sections[k] && Array.isArray(project.sections[k].tiles)) ? project.sections[k].tiles : [];
+      for (const id of tiles) {
+        if (id === 'door_red' || id === 'door_blue' || id === 'door_green' || id === 'door_yellow' || id === 'door_boss') {
+          doorColorsUsed.add(id.slice(5));
+        }
+      }
+    });
     let cellKeys = {};
     function collectVariants(withShadows) {
       variantDefs.clear();
@@ -1130,6 +1139,9 @@
         }
         cellKeys[k] = keys;
       }
+      for (const color of doorColorsUsed) {
+        variantDefs.set('open:door_' + color, { key: 'open:door_' + color, id: 'door_' + color, open: true, color, mask: 0 });
+      }
     }
     function buildSheet(withShadows) {
       collectVariants(withShadows);
@@ -1148,7 +1160,11 @@
       list.forEach((v, i) => {
         const x = (i % cols) * 16, y = Math.floor(i / cols) * 16;
         let img;
-        try { img = SGB.Tiles.getImage(v.id, project, 0); } catch (err) { img = SGB.Tiles.getImage('grass', project, 0); }
+        if (v.open) {
+          try { img = SGB.Tiles.getOpenDoorImage(v.color); } catch (err) { img = SGB.Tiles.getImage('grass', project, 0); }
+        } else {
+          try { img = SGB.Tiles.getImage(v.id, project, 0); } catch (err) { img = SGB.Tiles.getImage('grass', project, 0); }
+        }
         g.drawImage(img, x, y);
         if (v.mask & 1) g.drawImage(shDown, x, y);
         if (v.mask & 2) g.drawImage(shRight, x, y);
@@ -1312,11 +1328,29 @@
       });
       fontMap[code] = word;
     });
-    return { uiDark, uiTop, uiBottom, fontMap };
+    function cellBlockTiles(borderCol, fillCol, centerCol, inset, size) {
+      const out = [];
+      for (let qy = 0; qy < 2; qy++) {
+        for (let qx = 0; qx < 2; qx++) {
+          out.push(tileWord((x, y) => {
+            const px = qx * 8 + x, py = qy * 8 + y;
+            if (px === 0 || py === 0 || px === 15 || py === 15) return borderCol;
+            if (px === 1 || py === 1 || px === 14 || py === 14) return DARK;
+            if (px >= inset && px < inset + size && py >= inset && py < inset + size) return centerCol;
+            return fillCol;
+          }));
+        }
+      }
+      return out;
+    }
+    const mapFill = UI_CGRAM_BASE + 9;
+    const mapCell = cellBlockTiles(UI_CGRAM_BASE + 7, mapFill, UI_CGRAM_BASE + 4, 6, 4);
+    const mapCur = cellBlockTiles(GOLD, mapFill, WHITE, 6, 4);
+    return { uiDark, uiTop, uiBottom, fontMap, mapCell, mapCur };
   }
 
   function countUiFontTiles() {
-    let n = 3;
+    let n = 3 + 8;
     Object.keys(FONT).forEach((ch) => {
       if (ch.length !== 1 || ch === ' ') return;
       const code = ch.charCodeAt(0);
@@ -2042,6 +2076,7 @@
     a.jsr('advanceDialogue');
     a.label('mainOam');
     a.jsr('updateFx');
+    a.jsr('serviceDoorRedraw');
     a.jsr('buildOam');
     a.jsr('waitVblank');
     a.jsr('oamDma');
@@ -2371,6 +2406,12 @@
     a.ldaAbs(0x59); a.cmp8(0xB1); a.bcs('moveBlocked');
     a.jsr('checkPos');
     a.beq('tryMoveGo');
+    a.jsr('tryUnlockDoors');
+    a.beq('tryBlockPush');
+    a.jsr('checkPos');
+    a.beq('tryMoveGo');
+    a.bra('moveBlocked');
+    a.label('tryBlockPush');
     a.jsr('tryPushBlock');
     a.beq('moveBlocked');
     a.jsr('checkPos');
@@ -2646,6 +2687,9 @@
     a.ldaAbsX(0x0806); a.sta(Z.dlgLo);
     a.ldaAbsX(0x0807); a.sta(Z.dlgHi);
     a.ldaAbsX(0x0808); a.sta(Z.dlgBank);
+    a.ldaAbs(0x0D3C); a.cmp8(99); a.bcs('odClueMax');
+    a.incAbs(0x0D3C);
+    a.label('odClueMax');
     a.ldy16(0); a.ldaLongIndY(Z.dlgLo); a.sta(Z.dialoguePages);
     a.stz(Z.dialoguePage);
     // page pointer = desc + 4
@@ -2718,7 +2762,12 @@
     a.cmp8(7); a.beq('upkFireball');
     a.cmp8(8); a.beq('upkPotion');
     a.cmp8(9); a.beq('upkLantern');
+    a.cmp8(0x0A); a.beq('upkBossKey');
     a.cmp8(0x0B); a.beq('upkInvItem');
+    a.cmp8(0x0E); a.beq('upkCompass');
+    a.cmp8(0x10); a.bcc('upkNotKeyCode');
+    a.cmp8(0x14); a.bcc('upkKeyPickup');
+    a.label('upkNotKeyCode');
     a.cmp8(1); a.bcc('upkGeneric');
     a.cmp8(7); a.bcs('upkGeneric');
     a.label('upkInvItem');
@@ -2772,6 +2821,25 @@
     a.label('upkLantern');
     a.lda8(1); a.sta(0x0F02);
     a.stz(0x0F0E);
+    a.lda8(sfxCmdFor('pickup')); a.jsr('playSfx');
+    a.bra('upkRemove');
+    a.label('upkBossKey');
+    a.lda8(1); a.sta(0x0D3A);
+    a.lda8(sfxCmdFor('pickup')); a.jsr('playSfx');
+    a.bra('upkRemove');
+    a.label('upkCompass');
+    a.lda8(1); a.sta(0x0D3B);
+    a.lda8(sfxCmdFor('pickup')); a.jsr('playSfx');
+    a.bra('upkRemove');
+    a.label('upkKeyPickup');
+    a.cmp8(0x10); a.beq('upkKeyRed');
+    a.cmp8(0x11); a.beq('upkKeyBlue');
+    a.cmp8(0x12); a.beq('upkKeyGreen');
+    a.incAbs(0x0D39); a.bra('upkKeyGot');
+    a.label('upkKeyRed'); a.incAbs(0x0D35); a.bra('upkKeyGot');
+    a.label('upkKeyBlue'); a.incAbs(0x0D37); a.bra('upkKeyGot');
+    a.label('upkKeyGreen'); a.incAbs(0x0D38);
+    a.label('upkKeyGot');
     a.lda8(sfxCmdFor('pickup')); a.jsr('playSfx');
     a.bra('upkRemove');
     a.label('upkGeneric');
@@ -3459,11 +3527,92 @@
     };
     putRow(2, center('VILLAGE SHOP'));
     putRow(5, wareRow('HEART', 10, sel === 0));
-    putRow(7, wareRow('KEY', 20, sel === 1));
+    putRow(7, wareRow('RED KEY', 20, sel === 1));
     putRow(9, wareRow('MANA POTION', 15, sel === 2));
     putRow(11, wareRow('MAP CHARM', 30, sel === 3));
     putRow(15, center('D-PAD UP/DOWN SELECT'));
     putRow(17, center('B/Y BUY   A/START LEAVE'));
+    const bytes = new Uint8Array(rows * 32 * 2);
+    for (let i = 0; i < tm.length; i++) { bytes[i * 2] = tm[i] & 255; bytes[i * 2 + 1] = (tm[i] >> 8) & 255; }
+    return bytes;
+  }
+
+  function makeMapPanelBlock(project, ordered, areaIdx, ui) {
+    const rows = 24;
+    const tm = new Uint16Array(rows * 32);
+    tm.fill(ui.uiDark);
+    for (let c = 0; c < 32; c++) { tm[c] = ui.uiTop; tm[(rows - 1) * 32 + c] = ui.uiBottom; }
+    const put = (row, text, col) => {
+      const s = cleanUpper(text || '', 30);
+      for (let i = 0; i < s.length && col + i < 31; i++) {
+        const code = s.charCodeAt(i);
+        const w = (code >= 33 && code < 127 && ui.fontMap[code]) ? ui.fontMap[code] : ui.uiDark;
+        tm[row * 32 + col + i] = w;
+      }
+    };
+    const centered = (row, text) => {
+      const s = cleanUpper(text || '', 30);
+      const col = 1 + Math.max(0, Math.floor((30 - s.length) / 2));
+      put(row, s, col);
+    };
+    centered(1, 'WORLD MAP');
+    for (let c = 0; c < 16; c++) put(3, String.fromCharCode(65 + c), c * 2);
+    const sections = project.sections || {};
+    const curKey = ordered[areaIdx];
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 16; c++) {
+        const key = c + ',' + r;
+        if (!sections[key]) continue;
+        const tiles = key === curKey ? ui.mapCur : ui.mapCell;
+        const tr = 4 + r * 2, tc = c * 2;
+        tm[tr * 32 + tc] = tiles[0]; tm[tr * 32 + tc + 1] = tiles[1];
+        tm[(tr + 1) * 32 + tc] = tiles[2]; tm[(tr + 1) * 32 + tc + 1] = tiles[3];
+      }
+    }
+    centered(20, 'BLUE: ROOM  GOLD: YOU');
+    const [cx, cy] = curKey.split(',').map(Number);
+    const curName = sections[curKey] && sections[curKey].name ? sections[curKey].name : '';
+    centered(21, 'YOU ARE HERE: ' + String.fromCharCode(65 + cx) + (cy + 1) + ' ' + curName);
+    centered(22, 'SELECT OR B: CLOSE MAP');
+    const bytes = new Uint8Array(rows * 32 * 2);
+    for (let i = 0; i < tm.length; i++) { bytes[i * 2] = tm[i] & 255; bytes[i * 2 + 1] = (tm[i] >> 8) & 255; }
+    return bytes;
+  }
+
+  function makeJournalPanelBlock(project, ordered, ui) {
+    const rows = 24;
+    const tm = new Uint16Array(rows * 32);
+    tm.fill(ui.uiDark);
+    for (let c = 0; c < 32; c++) { tm[c] = ui.uiTop; tm[(rows - 1) * 32 + c] = ui.uiBottom; }
+    const put = (row, text, col) => {
+      const s = cleanUpper(text || '', 30);
+      for (let i = 0; i < s.length && col + i < 31; i++) {
+        const code = s.charCodeAt(i);
+        const w = (code >= 33 && code < 127 && ui.fontMap[code]) ? ui.fontMap[code] : ui.uiDark;
+        tm[row * 32 + col + i] = w;
+      }
+    };
+    const centered = (row, text) => {
+      const s = cleanUpper(text || '', 30);
+      const col = 1 + Math.max(0, Math.floor((30 - s.length) / 2));
+      put(row, s, col);
+    };
+    const hasBoss = ordered.some((k) => ((project.sections[k] && project.sections[k].entities) || []).some((e) => e && e.type === 'boss'));
+    centered(1, 'JOURNAL');
+    put(3, 'QUEST', 1);
+    put(4, hasBoss ? 'DEFEAT THE BOSSES' : 'EXPLORE THE WORLD', 1);
+    put(5, 'AREAS VISITED', 1);
+    put(5, '/' + String(ordered.length).padStart(2, '0'), 19);
+    put(6, 'CLUES HEARD', 1);
+    put(7, 'RUPEES', 1);
+    put(9, 'ITEMS', 1);
+    put(9, 'KEY ITEMS', 16);
+    put(12, 'KEYS', 1);
+    put(15, 'MATCHING KEYS UNLOCK DOORS', 1);
+    put(16, 'BOSS KEY OPENS BOSS DOORS', 1);
+    put(17, 'TALK TO VILLAGERS FOR CLUES', 1);
+    centered(20, 'B/Y SWORD  X ITEM  A SHIELD');
+    centered(21, 'SELECT: MAP  START: CLOSE');
     const bytes = new Uint8Array(rows * 32 * 2);
     for (let i = 0; i < tm.length; i++) { bytes[i * 2] = tm[i] & 255; bytes[i * 2 + 1] = (tm[i] >> 8) & 255; }
     return bytes;
@@ -3575,7 +3724,7 @@
       'bow', 'boomerang', 'axe', 'pickaxe', 'bomb'].indexOf(t) >= 0;
   }
   const ITEM_PICKUP_CODE = { wateringcan: 1, bow: 2, boomerang: 3, axe: 4, pickaxe: 5, bomb: 6 };
-  const EFFECT_PICKUP_CODE = { fireball: 7, potion: 8, lantern: 9, bosskey: 10 };
+  const EFFECT_PICKUP_CODE = { fireball: 7, potion: 8, lantern: 9, bosskey: 10, compass: 0x0E };
 
   /* ------------------------------------------------ SPC700 music + SFX driver */
   const APU_BLOB_LEN = 0x1C00;
@@ -4183,6 +4332,22 @@
     const chestOpenKind = hasChest
       ? ensureKind('static:chest_open', 16, 16, 1, () => getFrameImageData('chest_open', 0))
       : 0;
+    const miniKeyIds = ['red', 'blue', 'green', 'yellow'].map((c) =>
+      ensureKind('mini_key:' + c, 16, 16, 1, () => customCanvasFrame(16, 16, (g) => {
+        g.drawImage(SGB.Sprites.getMiniKey(c), 0, 0);
+      })));
+    const miniBossKeyKind = ensureKind('mini_bosskey', 16, 16, 1, () => customCanvasFrame(16, 16, (g) => {
+      g.drawImage(SGB.Sprites.getMiniBossKey(), 0, 0);
+    }));
+    const mapDotKind = ensureKind('map_dot', 8, 8, 1, () => customCanvasFrame(8, 8, (g) => {
+      g.fillStyle = '#0b0918'; g.fillRect(1, 1, 6, 6);
+      g.fillStyle = '#8fe0ff'; g.fillRect(2, 2, 4, 4);
+      g.fillStyle = '#ffffff'; g.fillRect(2, 2, 2, 2);
+    }));
+    const iconLanternKind = ensureKind('static:lantern', 16, 16, 1, () => getFrameImageData('lantern', 0));
+    const iconFireballKind = ensureKind('static:fireball', 16, 16, 1, () => getFrameImageData('fireball', 0));
+    const iconCompassKind = ensureKind('static:compass', 16, 16, 1, () => getFrameImageData('compass', 0));
+    const iconBossKeyKind = ensureKind('static:bosskey', 16, 16, 1, () => getFrameImageData('bosskey', 0));
     const slashKind = ensureKind('slash', 40, 40, 8, (f) => customCanvasFrame(40, 40, (g) => drawSlashFrame(g, f >> 1, f & 1)));
     const shotKind = ensureKind('shot', 8, 8, 1, () => customCanvasFrame(8, 8, drawShotFrame));
     const beamHKind = ensureKind('beam_h', 24, 16, 1, () => customCanvasFrame(24, 16, (g) => {
@@ -4292,6 +4457,7 @@
     const areaCollisionPtrs = [];
     const areaEntityPtrs = [];
     const areaExitPtrs = [];
+    const areaDoorPtrs = [];
     const descBytes = new Uint8Array(32 * 32);
     const secTilemaps = ordered.map((k) => makeAreaTilemap(project, k, world));
     const tunes = Array.isArray(project.tunes) ? project.tunes : [];
@@ -4347,6 +4513,8 @@
       areaExitPtrs.push(xb);
       // collision
       const coll = new Uint8Array(192);
+      const doorMap = new Uint8Array(192);
+      const doorCode = { red: 1, blue: 2, green: 3, yellow: 4, boss: 5 };
       for (let i = 0; i < 192; i++) {
         const id = sec.tiles[i] || 'grass';
         let def = null;
@@ -4357,10 +4525,14 @@
           | ((id === 'tree' || id === 'pine') ? 4 : 0)
           | (id === 'rock' ? 8 : 0)
           | ((id === 'torch' || id === 'campfire' || id === 'crystal') ? 32 : 0);
+        if (def && def.keyColor && doorCode[def.keyColor]) doorMap[i] = doorCode[def.keyColor];
       }
       const cb = alloc.alloc(192, 4);
       cb.place(coll);
       areaCollisionPtrs.push(cb);
+      const db = alloc.alloc(192, 4);
+      db.place(doorMap);
+      areaDoorPtrs.push(db);
       // entity records
       const recs = [];
       const dialogues = dialoguePtrsByArea[areaIdx];
@@ -4444,6 +4616,7 @@
         let pcode = 0;
         if (ITEM_PICKUP_CODE[e.type]) pcode = ITEM_PICKUP_CODE[e.type];
         else if (EFFECT_PICKUP_CODE[e.type]) pcode = EFFECT_PICKUP_CODE[e.type];
+        else if (e.type === 'key') pcode = 0x10 + Math.max(0, ['red', 'blue', 'green', 'yellow'].indexOf(e.kind));
         else if (e.type === 'rupee') {
           const rk = D.RUPEE_KINDS && D.RUPEE_KINDS[e.kind] ? D.RUPEE_KINDS[e.kind] : null;
           const val = rk ? (rk.value | 0) : 1;
@@ -4486,6 +4659,8 @@
       descBytes[d + 13] = tuneIndexFor(sec);
       descBytes[d + 14] = xb.bank; descBytes[d + 15] = xb.addr & 255; descBytes[d + 16] = (xb.addr >> 8) & 255;
       descBytes[d + 17] = (sec.dark ? 1 : 0) | ((sec.weather === 'rain' ? 1 : sec.weather === 'snow' ? 2 : 0) << 1);
+      const db = areaDoorPtrs[areaIdx];
+      descBytes[d + 18] = db.bank; descBytes[d + 19] = db.addr & 255; descBytes[d + 20] = (db.addr >> 8) & 255;
     });
 
     // village shop panels (4 cursor positions) and their pointer table in bank 0
@@ -4498,6 +4673,37 @@
       shopPtrBytes[sel * 4 + 1] = (blk.addr >> 8) & 255;
       shopPtrBytes[sel * 4 + 2] = blk.bank;
     }
+    // open-door tile patches (red, blue, green, yellow, boss)
+    const doorPatchBytes = new Uint8Array(5 * 8);
+    ['red', 'blue', 'green', 'yellow', 'boss'].forEach((c, ci) => {
+      const entries = world.entryMap.get('open:door_' + c);
+      if (!entries) return;
+      for (let j = 0; j < 4; j++) {
+        doorPatchBytes[ci * 8 + j * 2] = entries[j] & 255;
+        doorPatchBytes[ci * 8 + j * 2 + 1] = (entries[j] >> 8) & 255;
+      }
+    });
+    // world map panel per built area + one shared journal panel
+    const mapPtrBytes = new Uint8Array(32 * 4);
+    const areaCoordsBytes = new Uint8Array(64);
+    ordered.forEach((k, areaIdx) => {
+      const panel = makeMapPanelBlock(project, ordered, areaIdx, ui);
+      const blk = alloc.alloc(panel.length, 4);
+      blk.place(panel);
+      mapPtrBytes[areaIdx * 4] = blk.addr & 255;
+      mapPtrBytes[areaIdx * 4 + 1] = (blk.addr >> 8) & 255;
+      mapPtrBytes[areaIdx * 4 + 2] = blk.bank;
+      const [cx, cy] = k.split(',').map(Number);
+      areaCoordsBytes[areaIdx * 2] = cx;
+      areaCoordsBytes[areaIdx * 2 + 1] = cy;
+    });
+    const journalPanel = makeJournalPanelBlock(project, ordered, ui);
+    const journalBlk = alloc.alloc(journalPanel.length, 4);
+    journalBlk.place(journalPanel);
+    const journalPtrBytes = new Uint8Array(4);
+    journalPtrBytes[0] = journalBlk.addr & 255;
+    journalPtrBytes[1] = (journalBlk.addr >> 8) & 255;
+    journalPtrBytes[2] = journalBlk.bank;
 
     // 4. build 65816 code
     const assets = {
@@ -4507,6 +4713,8 @@
       fireballKind, hudFlameKind, manaPipKind, hudRupeeKind, hudDigitKind, slotFrameKind, slotBgKind, talkIconKind,
       splashKind,
       arrowHKind, arrowVKind, itemKindIds, appletreeKind, chestOpenKind,
+      miniKeyIds, miniBossKeyKind, mapDotKind,
+      iconLanternKind, iconFireballKind, iconCompassKind, iconBossKeyKind,
       weatherBank: weatherBlk.bank, weatherAddr: weatherBlk.addr,
       dropRupeeGreenKind, dropRupeeBlueKind, dropRupeeRedKind
     };
@@ -4536,6 +4744,11 @@
     rom.set(makeTextRow('', ui.fontMap, world.hudRowWords[2]), 0x4740);
     rom.set(makeTextRow('B/Y SHOP', ui.fontMap, world.hudRowWords[2], 10), 0x47C0);
     rom.set(shopPtrBytes, 0x4A80);
+    rom.set(doorPatchBytes, 0x4A90);
+    rom.set(mapPtrBytes, 0x4B00);
+    rom.set(journalPtrBytes, 0x4B80);
+    rom.set(areaCoordsBytes, 0x4B90);
+    rom[0x4BD0] = ordered.length;
     // grass tile patch (2×2 BG tiles) for chopping trees and breaking boulders
     const grassEntries = world.entryMap.get('grass') || [0, 0, 0, 0];
     const grassPatch = new Uint8Array(8);
@@ -4682,13 +4895,17 @@
     a.lda8(0x00); a.staAbsX(0x0400); a.inx(); a.cpx16(0x0020); a.bne('bootHiClear');
     a.ldx16(0x0000);
     a.label('bootStateClear');
-    a.lda8(0x00); a.staAbsX(0x0D00); a.inx(); a.cpx16(0x0040); a.bne('bootStateClear');
+    a.lda8(0x00); a.staAbsX(0x0D00); a.inx(); a.cpx16(0x0100); a.bne('bootStateClear');
     a.ldx16(0x0000);
     a.label('bootTakenClear');
     a.lda8(0x00); a.staAbsX(0x0E00); a.inx(); a.cpx16(0x0080); a.bne('bootTakenClear');
     a.ldx16(0x0000);
     a.label('bootFxClear');
     a.lda8(0x00); a.staAbsX(0x0F00); a.inx(); a.cpx16(0x0080); a.bne('bootFxClear');
+    // opened-door bitsets for all 32 areas live at $1C00-$1EFF for the run
+    a.ldx16(0x0000);
+    a.label('bootDoorClear');
+    a.lda8(0x00); a.staAbsX(0x1C00); a.inx(); a.cpx16(0x0300); a.bne('bootDoorClear');
     // static "no light" HDMA table at $0F80: 128 rows + 96 rows of nowhere
     a.lda8(0x80); a.sta(0x0F80); a.lda8(0x01); a.sta(0x0F81); a.lda8(0x00); a.sta(0x0F82);
     a.lda8(0x60); a.sta(0x0F83); a.lda8(0x01); a.sta(0x0F84); a.lda8(0x00); a.sta(0x0F85);
@@ -4733,11 +4950,14 @@
     const bombKind = (assets.itemKindIds || [])[5];
     const appleItemKind = (assets.itemKindIds || [])[10] || (assets.itemKindIds || [])[6];
     const chestOpenKind = assets.chestOpenKind || 0;
+    const miniKeyIds = assets.miniKeyIds || [0, 0, 0, 0];
+    const miniBossKeyKind = assets.miniBossKeyKind || 0;
 
     a.label('mainLoop');
     a.jsr('readPad');
     a.incAbs(Z.frameCounter);
     a.ldaAbs(0x0D30); a.bne('mainSkipPrompt');
+    a.ldaAbs(0x0D3D); a.bne('mainSkipPrompt');
     a.ldaAbs(Z.dialogueActive); a.bne('mainSkipPrompt');
     a.jsr('updatePrompt');
     a.label('mainSkipPrompt');
@@ -4751,14 +4971,31 @@
     a.jsr('updateShop');
     a.bra('mainOam');
     a.label('mainNotShop');
+    a.ldaAbs(0x0D3D); a.beq('mainNotOverlay');
+    a.jsr('updateOverlay');
+    a.bra('mainOam');
+    a.label('mainNotOverlay');
     a.ldaAbs(Z.dialogueActive); a.bne('mainDialogue');
+    // Select opens the world map, Start opens the journal
+    a.ldaAbs(0x35); a.and8(0x30); a.beq('mainNoScreenKey');
+    a.ldaAbs(0x35); a.and8(0x20); a.beq('mainOpenJournalKey');
+    a.lda8(1); a.jsr('openOverlayScreen');
+    a.bra('mainOam');
+    a.label('mainOpenJournalKey');
+    a.lda8(2); a.jsr('openOverlayScreen');
+    a.bra('mainOam');
+    a.label('mainNoScreenKey');
     a.ldaAbs(0x31); a.beq('noAction');
+    // Y casts the fireball once the spell is owned; B (or Y before that) talks / swings
+    a.ldaAbs(0x31); a.and8(0x40); a.beq('mainDoTalkAction');
+    a.ldaAbs(0x0D03); a.beq('mainDoTalkAction');
+    a.jsr('tryCastFireball');
+    a.bra('noCast');
+    a.label('mainDoTalkAction');
     a.jsr('tryTalkOrAttack');
     a.ldaAbs(Z.dialogueActive); a.bne('mainOam');
     a.ldaAbs(0x0D30); a.bne('mainOam');
     a.label('noAction');
-    a.ldaAbs(0x35); a.beq('noCast');
-    a.jsr('tryCastFireball');
     a.label('noCast');
     // padExtra edges: X uses the highlighted item, L / R cycle the inventory belt
     a.ldaAbs(Z.padExtra); a.and8(0x07); a.sta(0x33);
@@ -4798,6 +5035,8 @@
     a.label('acZero');
     a.ldaAbs(Z.invuln); a.beq('invZero'); a.decAbs(Z.invuln);
     a.label('invZero');
+    a.ldaAbs(0x0D3F); a.beq('doorBumpZero'); a.decAbs(0x0D3F);
+    a.label('doorBumpZero');
     a.ldaAbs(Z.shieldSfxCd); a.beq('shZero'); a.decAbs(Z.shieldSfxCd);
     a.label('shZero');
     a.ldaAbs(0x0D09); a.beq('castCdZero'); a.decAbs(0x0D09);
@@ -4826,6 +5065,7 @@
     a.jsr('advanceDialogue');
     a.label('mainOam');
     a.jsr('updateFx');
+    a.jsr('serviceDoorRedraw');
     a.jsr('buildOam');
     a.jsr('waitVblank');
     a.jsr('oamDma');
@@ -4972,6 +5212,9 @@
     a.cmp8(0x06); a.beq('pdCell');
     a.cmp8(0x07); a.beq('pdShop');
     a.cmp8(0x08); a.beq('pdShopRestore');
+    a.cmp8(0x09); a.beq('pdDoorCell');
+    a.cmp8(0x0A); a.beq('pdMapPanel');
+    a.cmp8(0x0B); a.beq('pdJournalPanel');
     a.label('pdDone');
     a.stz(Z.dmaMode); a.rts();
     a.label('pdPrompt');
@@ -5002,6 +5245,7 @@
     a.ldaAbs(0x0D10); a.clc(); a.adc8(0x20); a.sta(0x2116);
     a.ldaAbs(0x0D11); a.adc8(0x00); a.sta(0x2117);
     a.lda8(0x84); a.sta(0x4302);
+    a.lda8(0x04); a.sta(0x4305); a.lda8(0x00); a.sta(0x4306);
     a.lda8(0x01); a.sta(0x420B);
     a.stz(Z.dmaMode); a.rts();
     a.label('pdFull');
@@ -5061,6 +5305,51 @@
     a.lda8(0x00); a.sta(0x4305); a.lda8(0x06); a.sta(0x4306);
     a.lda8(0x01); a.sta(0x420B);
     a.stz(Z.dmaMode); a.rts();
+    a.label('pdDoorCell');
+    // redraw opened door cell at 0D10/0D11 using the patch colour in 0D42
+    a.ldaAbs(0x0D42); a.decA(); a.asl(); a.asl(); a.asl();
+    a.clc(); a.adc8(0x90); a.sta(0x50);
+    a.lda8(0xCA); a.adc8(0); a.sta(0x51);
+    a.lda8(0x80); a.sta(0x2115);
+    a.ldaAbs(0x0D10); a.sta(0x2116);
+    a.ldaAbs(0x0D11); a.sta(0x2117);
+    a.lda8(0x01); a.sta(0x4300); a.lda8(0x18); a.sta(0x4301);
+    a.ldaAbs(0x50); a.sta(0x4302); a.ldaAbs(0x51); a.sta(0x4303); a.lda8(0x00); a.sta(0x4304);
+    a.lda8(0x04); a.sta(0x4305); a.lda8(0x00); a.sta(0x4306);
+    a.lda8(0x01); a.sta(0x420B);
+    a.ldaAbs(0x0D10); a.clc(); a.adc8(0x20); a.sta(0x2116);
+    a.ldaAbs(0x0D11); a.adc8(0x00); a.sta(0x2117);
+    a.ldaAbs(0x50); a.clc(); a.adc8(0x04); a.sta(0x4302);
+    a.ldaAbs(0x51); a.adc8(0x00); a.sta(0x4303);
+    a.lda8(0x04); a.sta(0x4305); a.lda8(0x00); a.sta(0x4306);
+    a.lda8(0x01); a.sta(0x420B);
+    a.stz(Z.dmaMode); a.rts();
+    a.label('pdMapPanel');
+    // upload the current area's world-map panel (24 rows at $7C80) and clear the prompt row
+    a.lda8(0x80); a.sta(0x2116); a.lda8(0x7C); a.sta(0x2117);
+    a.lda8(0x01); a.sta(0x4300); a.lda8(0x18); a.sta(0x4301);
+    a.ldaAbs(Z.section); a.asl(); a.asl(); a.tax8();
+    a.ldaAbsX(0xCB00); a.sta(0x4302);
+    a.ldaAbsX(0xCB01); a.sta(0x4303);
+    a.ldaAbsX(0xCB02); a.sta(0x4304);
+    a.lda8(0x00); a.sta(0x4305); a.lda8(0x06); a.sta(0x4306);
+    a.lda8(0x01); a.sta(0x420B);
+    a.bra('pdOverlayClearPrompt');
+    a.label('pdJournalPanel');
+    a.lda8(0x80); a.sta(0x2116); a.lda8(0x7C); a.sta(0x2117);
+    a.lda8(0x01); a.sta(0x4300); a.lda8(0x18); a.sta(0x4301);
+    a.ldaAbs(0xCB80); a.sta(0x4302);
+    a.ldaAbs(0xCB81); a.sta(0x4303);
+    a.ldaAbs(0xCB82); a.sta(0x4304);
+    a.lda8(0x00); a.sta(0x4305); a.lda8(0x06); a.sta(0x4306);
+    a.lda8(0x01); a.sta(0x420B);
+    a.label('pdOverlayClearPrompt');
+    a.lda8(0x40); a.sta(0x2116); a.lda8(0x7C); a.sta(0x2117);
+    a.lda8(0x01); a.sta(0x4300); a.lda8(0x18); a.sta(0x4301);
+    a.lda8(0x40); a.sta(0x4302); a.lda8(0xC7); a.sta(0x4303); a.lda8(0x00); a.sta(0x4304);
+    a.lda8(0x40); a.sta(0x4305); a.lda8(0x00); a.sta(0x4306);
+    a.lda8(0x01); a.sta(0x420B);
+    a.stz(Z.dmaMode); a.rts();
 
     a.label('loadSection');
     a.stz(Z.sectionHi);
@@ -5079,6 +5368,46 @@
     a.staAbsX(0x0500);
     a.inx(); a.iny();
     a.cpx16(0x00C0); a.bne('lsCollLoop');
+    // door map (1=red 2=blue 3=green 4=yellow 5=boss per cell)
+    a.ldy16(18); a.ldaIndY(Z.descLo); a.sta(0x46);
+    a.ldy16(19); a.ldaIndY(Z.descLo); a.sta(0x44);
+    a.ldy16(20); a.ldaIndY(Z.descLo); a.sta(0x45);
+    a.ldx16(0); a.ldy16(0);
+    a.label('lsDoorCopy');
+    a.ldaLongIndY(0x44);
+    a.staAbsX(0x0B00);
+    a.inx(); a.iny();
+    a.cpx16(0x00C0); a.bne('lsDoorCopy');
+    // re-apply doors already opened this run from the per-area bitset at $1C00
+    a.rep(0x20);
+    a.ldaAbs(Z.section);
+    a.asl(); a.asl(); a.asl(); a.staAbs(0x54);
+    a.asl(); a.clc(); a.adcAbs(0x54);
+    a.clc(); a.adc16(0x1C00); a.staAbs(0x56);
+    a.sep(0x20);
+    a.ldx16(0);
+    a.label('lsDoorBits');
+    a.ldaAbsX(0x0B00); a.beq('lsDoorBitsNext');
+    a.txa(); a.sta(0x50);
+    a.lsr(); a.lsr(); a.lsr(); a.tay8();
+    a.ldaIndY(0x56); a.sta(0x51);
+    a.ldaAbs(0x50); a.and8(7); a.sta(0x52); a.lda8(1); a.sta(0x53);
+    a.label('lsDoorBitShift');
+    a.ldaAbs(0x52); a.beq('lsDoorBitShiftDone');
+    a.decAbs(0x52); a.aslAbs(0x53); a.bra('lsDoorBitShift');
+    a.label('lsDoorBitShiftDone');
+    a.ldaAbs(0x51); a.andAbs(0x53); a.beq('lsDoorBitsNext');
+    a.ldaAbsX(0x0B00); a.ora8(0x80); a.staAbsX(0x0B00);
+    a.ldaAbsX(0x0500); a.and8(0xFE); a.staAbsX(0x0500);
+    a.label('lsDoorBitsNext');
+    a.inx(); a.cpx16(0x00C0); a.bne('lsDoorBits');
+    a.lda8(1); a.sta(0x0D40); a.stz(0x0D41);
+    // mark this area visited for the run (map dots + journal counter)
+    a.ldaAbs(Z.section); a.tax8();
+    a.ldaAbsX(0x0D80); a.bne('lsVisitedAlready');
+    a.lda8(1); a.staAbsX(0x0D80);
+    a.incAbs(0x0D3E);
+    a.label('lsVisitedAlready');
     // area flags: bit0 dark, bits1-2 weather (0 none, 1 rain, 2 snow)
     a.ldy16(17); a.ldaIndY(Z.descLo); a.sta(0x0F00);
     a.and8(1); a.sta(0x0F01);
@@ -5233,6 +5562,35 @@
     a.incAbs(0x30);
     a.bra('boManaLoop');
     a.label('boManaDone');
+    // keyring: owned coloured keys and the boss key in the HUD
+    const hudKeyDefs = [
+      { addr: 0x0D35, kind: miniKeyIds[0], x: 110 },
+      { addr: 0x0D37, kind: miniKeyIds[1], x: 128 },
+      { addr: 0x0D38, kind: miniKeyIds[2], x: 146 },
+      { addr: 0x0D39, kind: miniKeyIds[3], x: 164 }
+    ];
+    hudKeyDefs.forEach((kd, idx) => {
+      const skip = 'boHudKeySkip' + idx;
+      const noNum = 'boHudKeyNoNum' + idx;
+      a.ldaAbs(kd.addr); a.beq(skip);
+      a.sta(0x55);
+      a.lda8(kd.kind); a.sta(0x42); a.lda8(kd.x); a.sta(0x40); a.lda8(8); a.sta(0x41);
+      a.stz(0x43); a.stz(0x44);
+      a.jsr('drawSprite');
+      a.ldaAbs(0x55); a.cmp8(2); a.bcc(noNum);
+      a.cmp8(10); a.bcc('boHudKeyCnt' + idx); a.lda8(9);
+      a.label('boHudKeyCnt' + idx); a.sta(0x43);
+      a.lda8(kd.x + 11); a.sta(0x40); a.lda8(12); a.sta(0x41);
+      a.lda8(hudDigitKind); a.sta(0x42); a.stz(0x44);
+      a.jsr('drawSprite');
+      a.label(noNum);
+      a.label(skip);
+    });
+    a.ldaAbs(0x0D3A); a.beq('boHudBossKeyDone');
+    a.lda8(miniBossKeyKind); a.sta(0x42); a.lda8(184); a.sta(0x40); a.lda8(8); a.sta(0x41);
+    a.stz(0x43); a.stz(0x44);
+    a.jsr('drawSprite');
+    a.label('boHudBossKeyDone');
     // rupee counter (icon + 3 BCD digits)
     a.lda8(hudRupeeKind); a.sta(0x42);
     a.lda8(206); a.sta(0x40);
@@ -5342,6 +5700,11 @@
     a.incAbs(0x30); a.ldaAbs(0x30); a.cmp8(4); a.bne('boSlotBgLoop');
     // shop panel is open: only the HUD sprites are drawn above it
     a.ldaAbs(0x0D30); a.bne('boDone');
+    // map / journal overlay: panel tiles are up, draw the overlay's own sprites
+    a.ldaAbs(0x0D3D); a.beq('boNotOverlay');
+    a.jsr('buildOverlayOam');
+    a.bra('boDone');
+    a.label('boNotOverlay');
     // speech bubble above the nearby NPC
     a.ldaAbs(Z.dialogueActive); a.bne('boNoTalk');
     a.ldaAbs(Z.nearNpc); a.beq('boNoTalk');
@@ -5695,6 +6058,12 @@
     a.ldaAbs(0x59); a.cmp8(0xB1); a.bcs('moveBlocked');
     a.jsr('checkPos');
     a.beq('tryMoveGo');
+    a.jsr('tryUnlockDoors');
+    a.beq('tryBlockPush');
+    a.jsr('checkPos');
+    a.beq('tryMoveGo');
+    a.bra('moveBlocked');
+    a.label('tryBlockPush');
     a.jsr('tryPushBlock');
     a.beq('moveBlocked');
     a.jsr('checkPos');
@@ -6090,6 +6459,9 @@
     a.ldaAbsX(0x0806); a.sta(Z.dlgLo);
     a.ldaAbsX(0x0807); a.sta(Z.dlgHi);
     a.ldaAbsX(0x0808); a.sta(Z.dlgBank);
+    a.ldaAbs(0x0D3C); a.cmp8(99); a.bcs('odClueMax');
+    a.incAbs(0x0D3C);
+    a.label('odClueMax');
     a.ldy16(0); a.ldaLongIndY(Z.dlgLo); a.sta(Z.dialoguePages);
     a.stz(Z.dialoguePage);
     a.ldaAbs(Z.dlgLo); a.clc(); a.adc8(4); a.sta(Z.pageLo);
@@ -6163,7 +6535,12 @@
     a.cmp8(7); a.beq('upkFireball');
     a.cmp8(8); a.beq('upkPotion');
     a.cmp8(9); a.beq('upkLantern');
+    a.cmp8(0x0A); a.beq('upkBossKey');
     a.cmp8(0x0B); a.beq('upkInvItem');
+    a.cmp8(0x0E); a.beq('upkCompass');
+    a.cmp8(0x10); a.bcc('upkNotKeyCode');
+    a.cmp8(0x14); a.bcc('upkKeyPickup');
+    a.label('upkNotKeyCode');
     a.cmp8(1); a.bcc('upkGeneric');
     a.cmp8(7); a.bcs('upkGeneric');
     a.label('upkInvItem');
@@ -6217,6 +6594,25 @@
     a.label('upkLantern');
     a.lda8(1); a.sta(0x0F02);
     a.stz(0x0F0E);
+    a.lda8(sfxCmdFor('pickup')); a.jsr('playSfx');
+    a.bra('upkRemove');
+    a.label('upkBossKey');
+    a.lda8(1); a.sta(0x0D3A);
+    a.lda8(sfxCmdFor('pickup')); a.jsr('playSfx');
+    a.bra('upkRemove');
+    a.label('upkCompass');
+    a.lda8(1); a.sta(0x0D3B);
+    a.lda8(sfxCmdFor('pickup')); a.jsr('playSfx');
+    a.bra('upkRemove');
+    a.label('upkKeyPickup');
+    a.cmp8(0x10); a.beq('upkKeyRed');
+    a.cmp8(0x11); a.beq('upkKeyBlue');
+    a.cmp8(0x12); a.beq('upkKeyGreen');
+    a.incAbs(0x0D39); a.bra('upkKeyGot');
+    a.label('upkKeyRed'); a.incAbs(0x0D35); a.bra('upkKeyGot');
+    a.label('upkKeyBlue'); a.incAbs(0x0D37); a.bra('upkKeyGot');
+    a.label('upkKeyGreen'); a.incAbs(0x0D38);
+    a.label('upkKeyGot');
     a.lda8(sfxCmdFor('pickup')); a.jsr('playSfx');
     a.bra('upkRemove');
     a.label('upkGeneric');
@@ -7822,6 +8218,7 @@
     a.stz(0x0D30);
     a.lda8(8); a.sta(Z.dmaMode);
     a.stz(Z.promptCur);
+    a.lda8(1); a.sta(0x0D40); a.stz(0x0D41);
     a.lda8(sfxCmdFor('menu')); a.jsr('playSfx');
     a.label('usShopNoLeave');
     a.ldaAbs(0x50); a.sta(0x0D34);
@@ -7867,6 +8264,277 @@
     a.lda8(sfxCmdFor('locked')); a.jsr('playSfx'); a.rts();
   }
 
+  /* --------------------------------------- map, journal & locked doors (ROM) */
+  function emitOverlayFinal(c) {
+    const a = c.a, Z = c.Z, assets = c.assets || {};
+    const itemKindIds = assets.itemKindIds || [];
+    const miniKeyIds = assets.miniKeyIds || [0, 0, 0, 0];
+    const miniBossKeyKind = assets.miniBossKeyKind || 0;
+    const mapDotKind = assets.mapDotKind || 0;
+    const iconLanternKind = assets.iconLanternKind || 0;
+    const iconFireballKind = assets.iconFireballKind || 0;
+    const iconCompassKind = assets.iconCompassKind || 0;
+    const iconBossKeyKind = assets.iconBossKeyKind || 0;
+    const slotBgKind = assets.slotBgKind || 0;
+    const hudDigitKind = assets.hudDigitKind || 0;
+    const heroKind = assets.heroKind || 0;
+
+    a.label('tryUnlockDoors');
+    a.ldaAbs(0x59); a.clc(); a.adc8(0x02); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x50);
+    a.ldaAbs(0x59); a.clc(); a.adc8(0x0D); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x51);
+    a.ldaAbs(0x58); a.clc(); a.adc8(0x02); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x52);
+    a.ldaAbs(0x58); a.clc(); a.adc8(0x0D); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x53);
+    a.ldaAbs(0x50); a.sta(0x54); a.ldaAbs(0x52); a.sta(0x55); a.jsr('tryUnlockCell'); a.bne('tudYes');
+    a.ldaAbs(0x50); a.sta(0x54); a.ldaAbs(0x53); a.sta(0x55); a.jsr('tryUnlockCell'); a.bne('tudYes');
+    a.ldaAbs(0x51); a.sta(0x54); a.ldaAbs(0x52); a.sta(0x55); a.jsr('tryUnlockCell'); a.bne('tudYes');
+    a.ldaAbs(0x51); a.sta(0x54); a.ldaAbs(0x53); a.sta(0x55); a.jsr('tryUnlockCell'); a.bne('tudYes');
+    a.lda8(0); a.rts();
+    a.label('tudYes');
+    a.lda8(1); a.rts();
+
+    a.label('tryUnlockCell');
+    a.ldaAbs(0x54); a.asl(); a.asl(); a.asl(); a.asl(); a.oraAbs(0x55); a.sta(0x56);
+    a.tay8();
+    a.ldaAbsY(0x0B00); a.beq('tucNone');
+    a.and8(0x80); a.bne('tucNone');
+    a.ldaAbs(0x56); a.tay8();
+    a.ldaAbsY(0x0B00); a.and8(0x0F); a.sta(0x57);
+    a.cmp8(1); a.beq('tucRed');
+    a.cmp8(2); a.beq('tucBlue');
+    a.cmp8(3); a.beq('tucGreen');
+    a.cmp8(4); a.beq('tucYellow');
+    a.ldaAbs(0x0D3A); a.beq('tucLocked'); a.bra('tucOpen');
+    a.label('tucRed'); a.ldaAbs(0x0D35); a.beq('tucLocked'); a.decAbs(0x0D35); a.bra('tucOpen');
+    a.label('tucBlue'); a.ldaAbs(0x0D37); a.beq('tucLocked'); a.decAbs(0x0D37); a.bra('tucOpen');
+    a.label('tucGreen'); a.ldaAbs(0x0D38); a.beq('tucLocked'); a.decAbs(0x0D38); a.bra('tucOpen');
+    a.label('tucYellow'); a.ldaAbs(0x0D39); a.beq('tucLocked'); a.decAbs(0x0D39);
+    a.label('tucOpen');
+    a.ldaAbs(0x56); a.tay8();
+    a.ldaAbsY(0x0B00); a.ora8(0x80); a.staAbsY(0x0B00);
+    a.ldaAbs(0x56); a.tax8();
+    a.ldaAbsX(0x0500); a.and8(0xFE); a.staAbsX(0x0500);
+    a.rep(0x20);
+    a.ldaAbs(Z.section);
+    a.asl(); a.asl(); a.asl(); a.staAbs(0x60);
+    a.asl(); a.clc(); a.adcAbs(0x60);
+    a.clc(); a.adc16(0x1C00); a.staAbs(0x62);
+    a.sep(0x20);
+    a.ldaAbs(0x56); a.lsr(); a.lsr(); a.lsr(); a.tay8();
+    a.ldaIndY(0x62); a.sta(0x64);
+    a.ldaAbs(0x56); a.and8(7); a.sta(0x65); a.lda8(1); a.sta(0x66);
+    a.label('tucBitShift');
+    a.ldaAbs(0x65); a.beq('tucBitDone');
+    a.decAbs(0x65); a.aslAbs(0x66); a.bra('tucBitShift');
+    a.label('tucBitDone');
+    a.ldaAbs(0x64); a.oraAbs(0x66); a.sta(0x64);
+    a.ldaAbs(0x56); a.lsr(); a.lsr(); a.lsr(); a.tay8();
+    a.ldaAbs(0x64); a.staIndY(0x62);
+    a.lda8(1); a.sta(0x0D40);
+    a.ldaAbs(0x56); a.sta(0x0D41);
+    a.lda8(sfxCmdFor('menu')); a.jsr('playSfx');
+    a.lda8(1); a.rts();
+    a.label('tucLocked');
+    a.ldaAbs(0x0D3F); a.bne('tucLockedDone');
+    a.lda8(30); a.sta(0x0D3F);
+    a.lda8(sfxCmdFor('locked')); a.jsr('playSfx');
+    a.label('tucLockedDone');
+    a.label('tucNone');
+    a.lda8(0); a.rts();
+
+    a.label('serviceDoorRedraw');
+    a.ldaAbs(0x0D40); a.beq('sdrDone');
+    a.label('sdrScan');
+    a.ldaAbs(0x0D41); a.cmp8(0xC0); a.bcs('sdrFinish');
+    a.tay8();
+    a.ldaAbsY(0x0B00); a.and8(0x80); a.bne('sdrFound');
+    a.incAbs(0x0D41);
+    a.bra('sdrScan');
+    a.label('sdrFound');
+    a.ldaAbs(Z.dmaMode); a.bne('sdrDone');
+    a.stz(0x0D11);
+    a.ldaAbs(0x0D41); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x0D10);
+    a.lda8(6); a.sta(0x50);
+    a.label('sdrShift');
+    a.aslAbs(0x0D10); a.rolAbs(0x0D11); a.decAbs(0x50); a.bne('sdrShift');
+    a.ldaAbs(0x0D41); a.and8(15); a.asl(); a.clc(); a.adcAbs(0x0D10); a.sta(0x0D10);
+    a.ldaAbs(0x0D11); a.adc8(0); a.sta(0x0D11);
+    a.ldaAbs(0x0D10); a.clc(); a.adc8(0x80); a.sta(0x0D10);
+    a.ldaAbs(0x0D11); a.adc8(0x7C); a.sta(0x0D11);
+    a.ldaAbs(0x0D41); a.tay8();
+    a.ldaAbsY(0x0B00); a.and8(0x0F); a.sta(0x0D42);
+    a.lda8(9); a.sta(Z.dmaMode);
+    a.incAbs(0x0D41);
+    a.rts();
+    a.label('sdrFinish');
+    a.stz(0x0D40);
+    a.label('sdrDone');
+    a.rts();
+
+    a.label('openOverlayScreen');
+    a.sta(0x0D3D);
+    a.stz(Z.promptCur);
+    a.stz(Z.attackTimer); a.stz(Z.shieldFlag); a.stz(Z.shieldHold); a.stz(Z.shieldHoldHi);
+    a.ldaAbs(0x0D3D); a.cmp8(1); a.bne('oosJournal');
+    a.lda8(0x0A); a.bra('oosDmaSet');
+    a.label('oosJournal'); a.lda8(0x0B);
+    a.label('oosDmaSet'); a.sta(Z.dmaMode);
+    a.lda8(sfxCmdFor('menu')); a.jsr('playSfx');
+    a.rts();
+
+    a.label('updateOverlay');
+    a.ldaAbs(0x35); a.and8(0x30); a.bne('uoClose');
+    a.ldaAbs(0x31); a.and8(0xC0); a.bne('uoClose');
+    a.rts();
+    a.label('uoClose');
+    a.stz(0x0D3D);
+    a.stz(Z.promptCur);
+    a.stz(Z.attackTimer); a.stz(Z.shieldFlag); a.stz(Z.shieldHold); a.stz(Z.shieldHoldHi);
+    a.lda8(1); a.sta(0x0D40); a.stz(0x0D41);
+    a.lda8(8); a.sta(Z.dmaMode);
+    a.lda8(sfxCmdFor('menu')); a.jsr('playSfx');
+    a.rts();
+
+    a.label('binToBcd2');
+    a.cmp8(100); a.bcc('b2ok'); a.lda8(99);
+    a.label('b2ok');
+    a.stz(0x55); a.stz(0x56);
+    a.label('b2loop');
+    a.cmp8(10); a.bcc('b2done');
+    a.sec(); a.sbc8(10); a.incAbs(0x55); a.bra('b2loop');
+    a.label('b2done');
+    a.sta(0x56);
+    a.rts();
+
+    a.label('drawDigitAt');
+    a.lda8(hudDigitKind); a.sta(0x42); a.stz(0x44); a.jsr('drawSprite');
+    a.rts();
+
+    a.label('buildOverlayOam');
+    a.lda8(0x30); a.sta(Z.sprPrio);
+    a.ldaAbs(0x0D3D); a.cmp8(2); a.beq('boOvJournal');
+    // world map: hero marker on the current area + visited dots on other explored areas
+    a.ldaAbs(Z.section); a.asl(); a.tax8();
+    a.ldaAbsX(0xCB90); a.asl(); a.asl(); a.asl(); a.asl(); a.sta(0x40);
+    a.ldaAbsX(0xCB91); a.asl(); a.asl(); a.asl(); a.asl(); a.clc(); a.adc8(0x40); a.sta(0x41);
+    a.lda8(heroKind); a.sta(0x42); a.stz(0x43); a.stz(0x44);
+    a.jsr('drawSprite');
+    a.stz(0x30);
+    a.label('boOvMapLoop');
+    a.ldaAbs(0x30); a.tay8();
+    a.ldaAbsY(0x0D80); a.beq('boOvMapNext');
+    a.ldaAbs(0x30); a.cmpAbs(Z.section); a.beq('boOvMapNext');
+    a.ldaAbs(0x30); a.asl(); a.tay8();
+    a.ldaAbsY(0xCB90); a.asl(); a.asl(); a.asl(); a.asl(); a.clc(); a.adc8(4); a.sta(0x40);
+    a.ldaAbsY(0xCB91); a.asl(); a.asl(); a.asl(); a.asl(); a.clc(); a.adc8(0x44); a.sta(0x41);
+    a.lda8(mapDotKind); a.sta(0x42); a.stz(0x43); a.stz(0x44);
+    a.jsr('drawSprite');
+    a.label('boOvMapNext');
+    a.incAbs(0x30);
+    a.ldaAbs(0x30); a.cmpAbs(0xCBD0); a.bcc('boOvMapLoop');
+    a.rts();
+
+    a.label('boOvJournal');
+    // inventory boxes + held item icons (icons are drawn first so they sit in front of their boxes)
+    a.stz(0x30);
+    a.label('boOvItemLoop');
+    a.ldaAbs(0x30); a.asl(); a.asl(); a.sta(0x31);
+    a.ldaAbs(0x30); a.asl(); a.asl(); a.asl(); a.asl(); a.clc(); a.adcAbs(0x31); a.clc(); a.adc8(16); a.sta(0x55);
+    a.lda8(112); a.sta(0x56);
+    a.ldaAbs(0x30); a.tax8();
+    a.ldaAbsX(0x0D04); a.beq('boOvItemBoxOnly');
+    for (let code = 1; code <= 6; code++) {
+      a.cmp8(code); a.beq('boOvIconK' + code);
+    }
+    a.cmp8(0x0B); a.beq('boOvIconApple');
+    a.bra('boOvItemBoxOnly');
+    for (let code = 1; code <= 6; code++) {
+      a.label('boOvIconK' + code);
+      a.lda8(itemKindIds[code - 1] || 0);
+      a.bra('boOvIconDraw');
+    }
+    a.label('boOvIconApple');
+    a.lda8(itemKindIds[6] !== undefined ? itemKindIds[6] : (itemKindIds[0] || 0));
+    a.label('boOvIconDraw');
+    a.sta(0x42);
+    a.ldaAbs(0x55); a.sta(0x40); a.ldaAbs(0x56); a.sta(0x41);
+    a.stz(0x43); a.stz(0x44); a.jsr('drawSprite');
+    a.label('boOvItemBoxOnly');
+    a.ldaAbs(0x55); a.sta(0x40); a.ldaAbs(0x56); a.sta(0x41);
+    a.lda8(slotBgKind); a.sta(0x42); a.stz(0x43); a.stz(0x44); a.jsr('drawSprite');
+    a.label('boOvItemNext');
+    a.incAbs(0x30); a.ldaAbs(0x30); a.cmp8(4); a.bcc('boOvItemLoop');
+    // key item boxes + owned icons
+    a.stz(0x30);
+    a.label('boOvKeyItemLoop');
+    a.ldaAbs(0x30); a.asl(); a.asl(); a.sta(0x31);
+    a.ldaAbs(0x30); a.asl(); a.asl(); a.asl(); a.asl(); a.clc(); a.adcAbs(0x31); a.clc(); a.adc8(128); a.sta(0x55);
+    a.lda8(112); a.sta(0x56);
+    a.ldaAbs(0x30); a.beq('boOvKI0');
+    a.cmp8(1); a.beq('boOvKI1');
+    a.cmp8(2); a.beq('boOvKI2');
+    a.ldaAbs(0x0D3A); a.beq('boOvKeyItemBoxOnly');
+    a.lda8(iconBossKeyKind); a.bra('boOvKIDraw');
+    a.label('boOvKI0'); a.ldaAbs(0x0F02); a.beq('boOvKeyItemBoxOnly'); a.lda8(iconLanternKind); a.bra('boOvKIDraw');
+    a.label('boOvKI1'); a.ldaAbs(0x0D03); a.beq('boOvKeyItemBoxOnly'); a.lda8(iconFireballKind); a.bra('boOvKIDraw');
+    a.label('boOvKI2'); a.ldaAbs(0x0D3B); a.beq('boOvKeyItemBoxOnly'); a.lda8(iconCompassKind);
+    a.label('boOvKIDraw');
+    a.sta(0x42);
+    a.ldaAbs(0x55); a.sta(0x40); a.ldaAbs(0x56); a.sta(0x41);
+    a.stz(0x43); a.stz(0x44); a.jsr('drawSprite');
+    a.label('boOvKeyItemBoxOnly');
+    a.ldaAbs(0x55); a.sta(0x40); a.ldaAbs(0x56); a.sta(0x41);
+    a.lda8(slotBgKind); a.sta(0x42); a.stz(0x43); a.stz(0x44); a.jsr('drawSprite');
+    a.label('boOvKeyItemNext');
+    a.incAbs(0x30); a.ldaAbs(0x30); a.cmp8(4); a.bcc('boOvKeyItemLoop');
+    // coloured key boxes, mini keys and stack counts (icon and count first, box behind)
+    const keyDefs = [
+      { addr: 0x0D35, kind: miniKeyIds[0], x: 16 },
+      { addr: 0x0D37, kind: miniKeyIds[1], x: 40 },
+      { addr: 0x0D38, kind: miniKeyIds[2], x: 64 },
+      { addr: 0x0D39, kind: miniKeyIds[3], x: 88 }
+    ];
+    keyDefs.forEach((kd, idx) => {
+      const noKey = 'boOvKeySkip' + idx;
+      const noNum = 'boOvKeyNoNum' + idx;
+      a.ldaAbs(kd.addr); a.beq(noKey); a.sta(0x57);
+      a.lda8(kd.kind); a.sta(0x42); a.lda8(kd.x + 2); a.sta(0x40); a.lda8(138); a.sta(0x41);
+      a.stz(0x43); a.stz(0x44); a.jsr('drawSprite');
+      a.ldaAbs(0x57); a.cmp8(2); a.bcc(noNum);
+      a.cmp8(10); a.bcc('boOvKeyCnt' + idx); a.lda8(9);
+      a.label('boOvKeyCnt' + idx); a.sta(0x43);
+      a.lda8(kd.x + 16); a.sta(0x40); a.lda8(140); a.sta(0x41);
+      a.jsr('drawDigitAt');
+      a.label(noNum);
+      a.label(noKey);
+      a.lda8(slotBgKind); a.sta(0x42); a.lda8(kd.x); a.sta(0x40); a.lda8(136); a.sta(0x41);
+      a.stz(0x43); a.stz(0x44); a.jsr('drawSprite');
+    });
+    // dynamic counters: visited areas, clues heard, rupees
+    a.ldaAbs(0x0D3E); a.jsr('binToBcd2');
+    a.ldaAbs(0x56); a.sta(0x43);
+    a.lda8(136); a.sta(0x40); a.lda8(72); a.sta(0x41); a.jsr('drawDigitAt');
+    a.ldaAbs(0x55); a.beq('boOvVisitedDone'); a.sta(0x43);
+    a.lda8(128); a.sta(0x40); a.lda8(72); a.sta(0x41); a.jsr('drawDigitAt');
+    a.label('boOvVisitedDone');
+    a.ldaAbs(0x0D3C); a.jsr('binToBcd2');
+    a.ldaAbs(0x56); a.sta(0x43);
+    a.lda8(136); a.sta(0x40); a.lda8(80); a.sta(0x41); a.jsr('drawDigitAt');
+    a.ldaAbs(0x55); a.beq('boOvCluesDone'); a.sta(0x43);
+    a.lda8(128); a.sta(0x40); a.lda8(80); a.sta(0x41); a.jsr('drawDigitAt');
+    a.label('boOvCluesDone');
+    a.ldaAbs(0x0D00); a.and8(0x0F); a.sta(0x43);
+    a.lda8(144); a.sta(0x40); a.lda8(88); a.sta(0x41); a.jsr('drawDigitAt');
+    a.ldaAbs(0x0D00); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.and8(0x0F); a.sta(0x56);
+    a.ldaAbs(0x0D01); a.and8(0x0F); a.sta(0x55);
+    a.ldaAbs(0x55); a.oraAbs(0x56); a.beq('boOvRupeeDone');
+    a.ldaAbs(0x56); a.sta(0x43);
+    a.lda8(136); a.sta(0x40); a.lda8(88); a.sta(0x41); a.jsr('drawDigitAt');
+    a.ldaAbs(0x55); a.beq('boOvRupeeDone'); a.sta(0x43);
+    a.lda8(128); a.sta(0x40); a.lda8(88); a.sta(0x41); a.jsr('drawDigitAt');
+    a.label('boOvRupeeDone');
+    a.rts();
+  }
+
   function buildPlayableCodeFinal(assets) {
     const c = makeCodeContext(assets);
     emitBootFinal(c);
@@ -7880,6 +8548,7 @@
     emitAudioFinal(c);
     emitFxFinal(c);
     emitShopFinal(c);
+    emitOverlayFinal(c);
     const a = c.a;
     a.label('irq_handler'); a.rti();
     return { code: a.resolve(), labels: a.labels, size: a.b.length };
