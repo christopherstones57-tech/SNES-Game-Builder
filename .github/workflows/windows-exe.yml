@@ -167,10 +167,15 @@ jobs:
       - name: Publish the GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.4.25
-          name: SNES Game Builder v1.4.25
+          tag_name: v1.4.26
+          name: SNES Game Builder v1.4.26
           body: |
             SNES Game Builder — a Zelda-style adventure game maker with a block editor, custom block studio, 16×16 4-frame pixel sprites, clue-giving NPCs, sword/shooter/cave-bat/armored-knight enemies, multi-hit bosses, SFX studio, multi-tune composer, full adventure Play Test and .sfc ROM export.
+
+            **New in v1.4.26:**
+            - **Item-get fanfare in exported ROMs** — picking up a major item (Fireball, Bow & Arrow, Boomerang, Axe, Pickaxe, Bomb, Watering Can, Lantern, Boss Key or Magic Compass) in an exported `.sfc` ROM now pauses the action and shows a centered gold-trimmed "YOU GOT THE ...!" panel with the item icon, a short arpeggio jingle and a **PRESS A OR B: CONTINUE** prompt; major items from Treasure Chests show it too, and dismissing restores the area music.
+            - **Boomerang always returns** — the thrown boomerang now homes back to the hero after its outward flight (turning back at walls or at the end of its reach) and can be caught no matter how the hero moves, so it always comes back to be thrown again.
+            - **Version number** — the app now shows v1.4.26 in the header.
 
             **New in v1.4.25:**
             - **Keys show on screen and open doors in exported ROMs** — the HUD now displays a keyring with every Red, Blue, Green and Yellow key and the Boss Key you hold. The village shop's KEY is now a Red Key; buying or picking up a key shows its icon immediately, and walking into a matching coloured locked door unlocks and opens it for the rest of the run.

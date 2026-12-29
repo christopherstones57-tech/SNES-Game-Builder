@@ -1346,11 +1346,27 @@
     const mapFill = UI_CGRAM_BASE + 9;
     const mapCell = cellBlockTiles(UI_CGRAM_BASE + 7, mapFill, UI_CGRAM_BASE + 4, 6, 4);
     const mapCur = cellBlockTiles(GOLD, mapFill, WHITE, 6, 4);
-    return { uiDark, uiTop, uiBottom, fontMap, mapCell, mapCur };
+    function borderTile(top, bottom, left, right) {
+      return tileWord((x, y) => {
+        if ((top && y === 0) || (bottom && y === 7) || (left && x === 0) || (right && x === 7)) return GOLD;
+        return DARK;
+      });
+    }
+    const itemBorder = [
+      borderTile(true, false, true, false),   // top-left
+      borderTile(true, false, false, false),  // top
+      borderTile(true, false, false, true),   // top-right
+      borderTile(false, false, true, false),  // left
+      borderTile(false, false, false, true),  // right
+      borderTile(false, true, true, false),   // bottom-left
+      borderTile(false, true, false, false),  // bottom
+      borderTile(false, true, false, true)    // bottom-right
+    ];
+    return { uiDark, uiTop, uiBottom, fontMap, mapCell, mapCur, itemBorder };
   }
 
   function countUiFontTiles() {
-    let n = 3 + 8;
+    let n = 3 + 8 + 8;
     Object.keys(FONT).forEach((ch) => {
       if (ch.length !== 1 || ch === ' ') return;
       const code = ch.charCodeAt(0);
@@ -2781,8 +2797,14 @@
     a.plx();
     a.cmp8(0xFF); a.beq('upkInvFull');
     a.lda8(sfxCmdFor('pickup')); a.jsr('playSfx');
+    a.ldaAbs(0x57); a.cmp8(0x0B); a.beq('upkNoFan');
+    a.jsr('startItemGet');
+    a.label('upkNoFan');
     a.bra('upkRemove');
     a.label('upkInvFull');
+    a.ldaAbs(0x57); a.cmp8(0x0B); a.beq('upkFullNoFan');
+    a.jsr('startItemGet');
+    a.label('upkFullNoFan');
     a.phx();
     a.jsr('findOldestSlot');
     a.ldaAbsX(0x0D1A); a.sta(0x5C);
@@ -2813,6 +2835,7 @@
     a.label('upkManaOk');
     a.sta(0x0D02);
     a.lda8(sfxCmdFor('mana_refill')); a.jsr('playSfx');
+    a.lda8(7); a.jsr('startItemGet');
     a.bra('upkRemove');
     a.label('upkPotion');
     a.lda8(6); a.sta(0x0D02);
@@ -2822,14 +2845,17 @@
     a.lda8(1); a.sta(0x0F02);
     a.stz(0x0F0E);
     a.lda8(sfxCmdFor('pickup')); a.jsr('playSfx');
+    a.lda8(9); a.jsr('startItemGet');
     a.bra('upkRemove');
     a.label('upkBossKey');
     a.lda8(1); a.sta(0x0D3A);
     a.lda8(sfxCmdFor('pickup')); a.jsr('playSfx');
+    a.lda8(0x0A); a.jsr('startItemGet');
     a.bra('upkRemove');
     a.label('upkCompass');
     a.lda8(1); a.sta(0x0D3B);
     a.lda8(sfxCmdFor('pickup')); a.jsr('playSfx');
+    a.lda8(0x0E); a.jsr('startItemGet');
     a.bra('upkRemove');
     a.label('upkKeyPickup');
     a.cmp8(0x10); a.beq('upkKeyRed');
@@ -3618,6 +3644,40 @@
     return bytes;
   }
 
+  const ITEM_GET_NAMES = {
+    1: 'Watering Can', 2: 'Bow and Arrow', 3: 'Boomerang', 4: 'Axe', 5: 'Pickaxe', 6: 'Bomb',
+    7: 'Magic Fireball', 9: 'Lantern', 0x0A: 'Boss Key', 0x0E: 'Magic Compass'
+  };
+
+  function makeItemGetPanelBlock(ui, name) {
+    const rows = 24;
+    const tm = new Uint16Array(rows * 32);
+    tm.fill(ui.uiDark);
+    const b = ui.itemBorder;
+    const drawBox = (r0, r1, c0, c1) => {
+      for (let c = c0 + 1; c < c1; c++) { tm[r0 * 32 + c] = b[1]; tm[r1 * 32 + c] = b[6]; }
+      for (let r = r0 + 1; r < r1; r++) { tm[r * 32 + c0] = b[3]; tm[r * 32 + c1] = b[4]; }
+      tm[r0 * 32 + c0] = b[0]; tm[r0 * 32 + c1] = b[2];
+      tm[r1 * 32 + c0] = b[5]; tm[r1 * 32 + c1] = b[7];
+    };
+    const putRow = (row, text) => {
+      const s = cleanUpper(text || '', 28);
+      const col = 2 + Math.max(0, Math.floor((28 - s.length) / 2));
+      for (let i = 0; i < s.length && col + i < 30; i++) {
+        const code = s.charCodeAt(i);
+        const w = (code >= 33 && code < 127 && ui.fontMap[code]) ? ui.fontMap[code] : ui.uiDark;
+        tm[row * 32 + col + i] = w;
+      }
+    };
+    drawBox(4, 18, 1, 30);
+    drawBox(8, 11, 14, 17);
+    putRow(6, 'YOU GOT THE ' + name + '!');
+    putRow(14, 'PRESS A OR B: CONTINUE');
+    const bytes = new Uint8Array(rows * 32 * 2);
+    for (let i = 0; i < tm.length; i++) { bytes[i * 2] = tm[i] & 255; bytes[i * 2 + 1] = (tm[i] >> 8) & 255; }
+    return bytes;
+  }
+
   function makeAreaTilemap(project, sectionKey, world) {
     const tm = new Uint16Array(1024);
     const hud = world.hudRowWords;
@@ -4231,6 +4291,29 @@
         }
       }
     });
+    // Slot 5: built-in item-get fanfare jingle (rising arpeggio landing on C6).
+    {
+      const recOff = 0x0A00 + 5 * 512;
+      const ticks = 100;
+      blob[recOff] = 32;
+      blob[recOff + 1] = ticks & 255;
+      blob[recOff + 2] = (ticks >> 8) & 255;
+      const leadNotes = [[0, 'C5'], [1, 'E5'], [2, 'G5'], [3, 'C6'], [5, 'G5'], [6, 'C6'], [7, 'C6'], [8, 'C6'], [9, 'C6']];
+      const bassNotes = [[0, 'C3'], [3, 'G2'], [5, 'C3'], [6, 'C3'], [8, 'C3']];
+      for (let c = 0; c < 3; c++) {
+        const base = recOff + 4 + c * 130;
+        let waveIdx = 0, volByte = 0, list = [];
+        if (c === 0) { waveIdx = spcWaveIndex('pulse'); volByte = 72; list = leadNotes; }
+        else if (c === 1) { waveIdx = spcWaveIndex('triangle'); volByte = 64; list = bassNotes; }
+        blob[base] = waveIdx;
+        blob[base + 1] = volByte;
+        list.forEach(([step, tok]) => {
+          const midi = noteToMidi(tok);
+          const code = (midi >= 0 && midi < 127) ? midi + 1 : 0;
+          if (step < 128) blob[base + 2 + step] = code;
+        });
+      }
+    }
     const sfxList = Array.isArray(project.sfx) ? project.sfx : [];
     const fallbackSfx = (SGB.Data && SGB.Data.defaultSfx) ? SGB.Data.defaultSfx() : [];
     SFX_SLOTS.forEach((id, i) => {
@@ -4704,6 +4787,16 @@
     journalPtrBytes[0] = journalBlk.addr & 255;
     journalPtrBytes[1] = (journalBlk.addr >> 8) & 255;
     journalPtrBytes[2] = journalBlk.bank;
+    // item-get fanfare panels (one per major pickup code) and their pointer table in bank 0
+    const itemGetPtrBytes = new Uint8Array(16 * 4);
+    for (let code = 0; code < 16; code++) {
+      const panel = makeItemGetPanelBlock(ui, ITEM_GET_NAMES[code] || 'Item');
+      const blk = alloc.alloc(panel.length, 4);
+      blk.place(panel);
+      itemGetPtrBytes[code * 4] = blk.addr & 255;
+      itemGetPtrBytes[code * 4 + 1] = (blk.addr >> 8) & 255;
+      itemGetPtrBytes[code * 4 + 2] = blk.bank;
+    }
 
     // 4. build 65816 code
     const assets = {
@@ -4718,6 +4811,17 @@
       weatherBank: weatherBlk.bank, weatherAddr: weatherBlk.addr,
       dropRupeeGreenKind, dropRupeeBlueKind, dropRupeeRedKind
     };
+    const itemGetIconBytes = new Uint8Array(16);
+    itemGetIconBytes[1] = itemKindIds[0] || 0;
+    itemGetIconBytes[2] = itemKindIds[1] || 0;
+    itemGetIconBytes[3] = itemKindIds[2] || 0;
+    itemGetIconBytes[4] = itemKindIds[3] || 0;
+    itemGetIconBytes[5] = itemKindIds[4] || 0;
+    itemGetIconBytes[6] = itemKindIds[5] || 0;
+    itemGetIconBytes[7] = iconFireballKind || 0;
+    itemGetIconBytes[9] = iconLanternKind || 0;
+    itemGetIconBytes[0x0A] = iconBossKeyKind || 0;
+    itemGetIconBytes[0x0E] = iconCompassKind || 0;
     const built = buildPlayableCodeFinal(assets);
     if (built.size > 0x8000) throw new Error('ROM game code grew too large (' + built.size + ' bytes)');
     // 5. assemble ROM image
@@ -4749,6 +4853,8 @@
     rom.set(journalPtrBytes, 0x4B80);
     rom.set(areaCoordsBytes, 0x4B90);
     rom[0x4BD0] = ordered.length;
+    rom.set(itemGetPtrBytes, 0x4C00);
+    rom.set(itemGetIconBytes, 0x4C40);
     // grass tile patch (2×2 BG tiles) for chopping trees and breaking boulders
     const grassEntries = world.entryMap.get('grass') || [0, 0, 0, 0];
     const grassPatch = new Uint8Array(8);
@@ -4958,6 +5064,7 @@
     a.incAbs(Z.frameCounter);
     a.ldaAbs(0x0D30); a.bne('mainSkipPrompt');
     a.ldaAbs(0x0D3D); a.bne('mainSkipPrompt');
+    a.ldaAbs(0x0D43); a.bne('mainSkipPrompt');
     a.ldaAbs(Z.dialogueActive); a.bne('mainSkipPrompt');
     a.jsr('updatePrompt');
     a.label('mainSkipPrompt');
@@ -4967,6 +5074,10 @@
     a.ldaAbs(Z.pad); a.and8(0xC0); a.sta(0x30);
     a.ldaAbs(Z.prevSword); a.eor8(0xFF); a.andAbs(0x30); a.sta(0x31);
     a.ldaAbs(0x30); a.sta(Z.prevSword);
+    a.ldaAbs(0x0D43); a.beq('mainNotItemGet');
+    a.jsr('updateItemGet');
+    a.bra('mainOam');
+    a.label('mainNotItemGet');
     a.ldaAbs(0x0D30); a.beq('mainNotShop');
     a.jsr('updateShop');
     a.bra('mainOam');
@@ -5215,6 +5326,7 @@
     a.cmp8(0x09); a.beq('pdDoorCell');
     a.cmp8(0x0A); a.beq('pdMapPanel');
     a.cmp8(0x0B); a.beq('pdJournalPanel');
+    a.cmp8(0x0C); a.beq('pdItemGetPanel');
     a.label('pdDone');
     a.stz(Z.dmaMode); a.rts();
     a.label('pdPrompt');
@@ -5350,6 +5462,17 @@
     a.lda8(0x40); a.sta(0x4305); a.lda8(0x00); a.sta(0x4306);
     a.lda8(0x01); a.sta(0x420B);
     a.stz(Z.dmaMode); a.rts();
+    a.label('pdItemGetPanel');
+    // upload the item-get fanfare panel for the active item code (0D43) and clear the prompt row
+    a.lda8(0x80); a.sta(0x2116); a.lda8(0x7C); a.sta(0x2117);
+    a.lda8(0x01); a.sta(0x4300); a.lda8(0x18); a.sta(0x4301);
+    a.ldaAbs(0x0D43); a.asl(); a.asl(); a.tax8();
+    a.ldaAbsX(0x4C00); a.sta(0x4302);
+    a.ldaAbsX(0x4C01); a.sta(0x4303);
+    a.ldaAbsX(0x4C02); a.sta(0x4304);
+    a.lda8(0x00); a.sta(0x4305); a.lda8(0x06); a.sta(0x4306);
+    a.lda8(0x01); a.sta(0x420B);
+    a.bra('pdOverlayClearPrompt');
 
     a.label('loadSection');
     a.stz(Z.sectionHi);
@@ -5700,6 +5823,11 @@
     a.incAbs(0x30); a.ldaAbs(0x30); a.cmp8(4); a.bne('boSlotBgLoop');
     // shop panel is open: only the HUD sprites are drawn above it
     a.ldaAbs(0x0D30); a.bne('boDone');
+    // item-get fanfare: panel tiles are up, draw only the item icon above them
+    a.ldaAbs(0x0D43); a.beq('boNotItemGet');
+    a.jsr('buildItemGetOam');
+    a.bra('boDone');
+    a.label('boNotItemGet');
     // map / journal overlay: panel tiles are up, draw the overlay's own sprites
     a.ldaAbs(0x0D3D); a.beq('boNotOverlay');
     a.jsr('buildOverlayOam');
@@ -6292,8 +6420,10 @@
     a.phx(); a.jsr('addItemToInv'); a.plx();
     a.cmp8(0xFF); a.beq('ocInvFull');
     a.lda8(sfxCmdFor('chest_open')); a.jsr('playSfx');
+    a.ldaAbs(0x57); a.jsr('startItemGet');
     a.rts();
     a.label('ocInvFull');
+    a.ldaAbs(0x57); a.jsr('startItemGet');
     a.phx();
     a.jsr('findOldestSlot');
     a.ldaAbsX(0x0D1A); a.sta(0x5C);
@@ -6449,6 +6579,7 @@
     a.stz(Z.shieldHold); a.stz(Z.shieldHoldHi); a.stz(Z.shieldCd);
     a.stz(Z.dialogueActive); a.stz(Z.deathFlag); a.stz(Z.frame); a.stz(Z.walkTimer);
     a.stz(0x0D12); a.stz(0x0D17); a.stz(0x0D0C); a.stz(0x0D16); a.stz(0x0D0B);
+    a.stz(0x0D43); a.stz(0x0D44); a.stz(0x0D47);
     a.jsr('loadSection');
     a.rts();
   }
@@ -6554,8 +6685,14 @@
     a.plx();
     a.cmp8(0xFF); a.beq('upkInvFull');
     a.lda8(sfxCmdFor('pickup')); a.jsr('playSfx');
+    a.ldaAbs(0x57); a.cmp8(0x0B); a.beq('upkNoFan');
+    a.jsr('startItemGet');
+    a.label('upkNoFan');
     a.bra('upkRemove');
     a.label('upkInvFull');
+    a.ldaAbs(0x57); a.cmp8(0x0B); a.beq('upkFullNoFan');
+    a.jsr('startItemGet');
+    a.label('upkFullNoFan');
     a.phx();
     a.jsr('findOldestSlot');
     a.ldaAbsX(0x0D1A); a.sta(0x5C);
@@ -6586,6 +6723,7 @@
     a.label('upkManaOk');
     a.sta(0x0D02);
     a.lda8(sfxCmdFor('mana_refill')); a.jsr('playSfx');
+    a.lda8(7); a.jsr('startItemGet');
     a.bra('upkRemove');
     a.label('upkPotion');
     a.lda8(6); a.sta(0x0D02);
@@ -6595,14 +6733,17 @@
     a.lda8(1); a.sta(0x0F02);
     a.stz(0x0F0E);
     a.lda8(sfxCmdFor('pickup')); a.jsr('playSfx');
+    a.lda8(9); a.jsr('startItemGet');
     a.bra('upkRemove');
     a.label('upkBossKey');
     a.lda8(1); a.sta(0x0D3A);
     a.lda8(sfxCmdFor('pickup')); a.jsr('playSfx');
+    a.lda8(0x0A); a.jsr('startItemGet');
     a.bra('upkRemove');
     a.label('upkCompass');
     a.lda8(1); a.sta(0x0D3B);
     a.lda8(sfxCmdFor('pickup')); a.jsr('playSfx');
+    a.lda8(0x0E); a.jsr('startItemGet');
     a.bra('upkRemove');
     a.label('upkKeyPickup');
     a.cmp8(0x10); a.beq('upkKeyRed');
@@ -7035,45 +7176,108 @@
     a.label('ubDirSet'); a.sta(0x36);
     a.ldaAbsX(0x0A01); a.sta(0x40);
     a.ldaAbsX(0x0A02); a.sta(0x41);
+    a.ldaAbs(0x5A); a.cmp8(5); a.beq('ubBoomMove');
     a.ldaAbs(0x40); a.clc(); a.adcAbsX(0x0A03); a.sta(0x40);
     a.ldaAbs(0x41); a.clc(); a.adcAbsX(0x0A04); a.sta(0x41);
     a.ldaAbs(0x40); a.staAbsX(0x0A01);
     a.ldaAbs(0x41); a.staAbsX(0x0A02);
-    a.ldaAbs(0x5A); a.cmp8(5); a.beq('ubBoomTimer');
     a.decAbsX(0x0A06); a.beq('ubKill');
     a.bra('ubAfterTimer');
-    a.label('ubBoomTimer');
-    a.decAbsX(0x0A06); a.bne('ubBoomLive');
-    a.ldaAbsX(0x0A07); a.bne('ubKill');
+
+    // Boomerang: out in a straight line, then homes in on the hero until caught.
+    a.label('ubBoomMove');
+    a.ldaAbsX(0x0A07); a.bne('ubBoomHome');
+    a.ldaAbs(0x40); a.clc(); a.adcAbsX(0x0A03); a.sta(0x40);
+    a.ldaAbs(0x41); a.clc(); a.adcAbsX(0x0A04); a.sta(0x41);
+    a.ldaAbs(0x40); a.staAbsX(0x0A01);
+    a.ldaAbs(0x41); a.staAbsX(0x0A02);
+    a.decAbsX(0x0A06); a.beq('ubBoomTurnBack');
+    a.bra('ubAfterTimer');
+
+    a.label('ubBoomTurnBack');
     a.lda8(1); a.staAbsX(0x0A07);
-    a.ldaAbsX(0x0A03); a.eor8(0xFF); a.incA(); a.staAbsX(0x0A03);
-    a.ldaAbsX(0x0A04); a.eor8(0xFF); a.incA(); a.staAbsX(0x0A04);
-    a.lda8(24); a.staAbsX(0x0A06);
-    a.label('ubBoomLive');
-    a.ldaAbsX(0x0A07); a.beq('ubAfterTimer');
+    a.bra('ubAfterTimer');
+
+    a.label('ubBoomHome');
     a.ldaAbs(Z.heroX); a.clc(); a.adc8(8); a.sta(0x50);
     a.ldaAbs(Z.heroY); a.clc(); a.adc8(8); a.sta(0x51);
-    a.ldaAbs(0x40); a.cmpAbs(0x50); a.bcc('ubBmDxNeg');
-    a.sec(); a.sbcAbs(0x50); a.sta(0x52); a.bra('ubBmDxOk');
-    a.label('ubBmDxNeg'); a.ldaAbs(0x50); a.sec(); a.sbcAbs(0x40); a.sta(0x52);
-    a.label('ubBmDxOk'); a.ldaAbs(0x52); a.cmp8(12); a.bcs('ubAfterTimer');
-    a.ldaAbs(0x41); a.cmpAbs(0x51); a.bcc('ubBmDyNeg');
-    a.sec(); a.sbcAbs(0x51); a.sta(0x54); a.bra('ubBmDyOk');
-    a.label('ubBmDyNeg'); a.ldaAbs(0x51); a.sec(); a.sbcAbs(0x41); a.sta(0x54);
-    a.label('ubBmDyOk'); a.ldaAbs(0x54); a.cmp8(12); a.bcs('ubAfterTimer');
+    a.ldaAbs(0x40); a.cmpAbs(0x50); a.bcc('ubBmXLess');
+    a.sec(); a.sbcAbs(0x50); a.sta(0x55);
+    a.lda8(1); a.sta(0x54);
+    a.bra('ubBmYDiff');
+    a.label('ubBmXLess');
+    a.ldaAbs(0x50); a.sec(); a.sbcAbs(0x40); a.sta(0x55);
+    a.lda8(2); a.sta(0x54);
+    a.label('ubBmYDiff');
+    a.ldaAbs(0x41); a.cmpAbs(0x51); a.bcc('ubBmYLess');
+    a.sec(); a.sbcAbs(0x51); a.sta(0x57);
+    a.lda8(1); a.sta(0x56);
+    a.bra('ubBmCatchCheck');
+    a.label('ubBmYLess');
+    a.ldaAbs(0x51); a.sec(); a.sbcAbs(0x41); a.sta(0x57);
+    a.lda8(2); a.sta(0x56);
+    a.label('ubBmCatchCheck');
+    a.ldaAbs(0x55); a.cmp8(12); a.bcs('ubBmStep');
+    a.ldaAbs(0x57); a.cmp8(12); a.bcs('ubBmStep');
     a.lda8(0); a.staAbsX(0x0A00);
     a.bra('ubNext');
+    a.label('ubBmStep');
+    a.ldaAbs(0x55); a.beq('ubBmStepY');
+    a.cmp8(4); a.bcc('ubBmStepXSnap');
+    a.ldaAbs(0x54); a.cmp8(2); a.beq('ubBmStepXSub');
+    a.ldaAbs(0x40); a.clc(); a.adc8(3); a.sta(0x40); a.bra('ubBmStepY');
+    a.label('ubBmStepXSub');
+    a.ldaAbs(0x40); a.sec(); a.sbc8(3); a.sta(0x40); a.bra('ubBmStepY');
+    a.label('ubBmStepXSnap');
+    a.ldaAbs(0x50); a.sta(0x40);
+    a.label('ubBmStepY');
+    a.ldaAbs(0x57); a.beq('ubBmStepDone');
+    a.cmp8(4); a.bcc('ubBmStepYSnap');
+    a.ldaAbs(0x56); a.cmp8(2); a.beq('ubBmStepYSub');
+    a.ldaAbs(0x41); a.clc(); a.adc8(3); a.sta(0x41); a.bra('ubBmStepDone');
+    a.label('ubBmStepYSub');
+    a.ldaAbs(0x41); a.sec(); a.sbc8(3); a.sta(0x41); a.bra('ubBmStepDone');
+    a.label('ubBmStepYSnap');
+    a.ldaAbs(0x51); a.sta(0x41);
+    a.label('ubBmStepDone');
+    a.ldaAbs(0x55); a.beq('ubBmDirVert');
+    a.ldaAbs(0x54); a.cmp8(2); a.beq('ubBmDirLeft');
+    a.lda8(3); a.bra('ubBmDirSet');
+    a.label('ubBmDirLeft'); a.lda8(2); a.bra('ubBmDirSet');
+    a.label('ubBmDirVert');
+    a.ldaAbs(0x57); a.beq('ubBmDirDone');
+    a.ldaAbs(0x56); a.cmp8(2); a.beq('ubBmDirUp');
+    a.lda8(0); a.bra('ubBmDirSet');
+    a.label('ubBmDirUp'); a.lda8(1);
+    a.label('ubBmDirSet'); a.sta(0x36);
+    a.label('ubBmDirDone');
+    a.ldaAbs(0x40); a.staAbsX(0x0A01);
+    a.ldaAbs(0x41); a.staAbsX(0x0A02);
+    a.bra('ubEntStart');
+
     a.label('ubAfterTimer');
+    a.ldaAbs(0x5A); a.cmp8(5); a.beq('ubBoomWallCheck');
     a.ldaAbs(0x40); a.cmp8(4); a.bcc('ubKill');
     a.cmp8(0xFC); a.bcs('ubKill');
     a.ldaAbs(0x41); a.cmp8(4); a.bcc('ubKill');
     a.cmp8(0xEC); a.bcs('ubKill');
+    a.bra('ubWallTile');
+    a.label('ubBoomWallCheck');
+    a.ldaAbsX(0x0A07); a.bne('ubEntStart');
+    a.ldaAbs(0x40); a.cmp8(4); a.bcc('ubBoomTurnBack');
+    a.cmp8(0xFC); a.bcs('ubBoomTurnBack');
+    a.ldaAbs(0x41); a.cmp8(4); a.bcc('ubBoomTurnBack');
+    a.cmp8(0xEC); a.bcs('ubBoomTurnBack');
+    a.label('ubWallTile');
     a.ldaAbs(0x40); a.clc(); a.adc8(4); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x56);
     a.ldaAbs(0x41); a.clc(); a.adc8(4); a.lsr(); a.lsr(); a.lsr(); a.lsr(); a.sta(0x57);
     a.ldaAbs(0x57); a.asl(); a.asl(); a.asl(); a.asl(); a.oraAbs(0x56); a.sta(0x58);
     a.stz(0x59);
     a.ldyAbs(0x58);
-    a.ldaAbsY(0x0500); a.and8(0x01); a.bne('ubKill');
+    a.ldaAbsY(0x0500); a.and8(0x01); a.beq('ubEntStart');
+    a.ldaAbs(0x5A); a.cmp8(5); a.beq('ubBoomTurnBack');
+    a.bra('ubKill');
+    a.label('ubEntStart');
     a.ldaAbs(Z.entityCount); a.beq('ubNext');
     a.sta(0x30);
     a.phx();
@@ -8264,6 +8468,65 @@
     a.lda8(sfxCmdFor('locked')); a.jsr('playSfx'); a.rts();
   }
 
+  /* ------------------------------------------- item-get fanfare (ROM) */
+  function emitItemGetFinal(c) {
+    const a = c.a, Z = c.Z;
+
+    // startItemGet: A = major item code. Opens the fanfare panel (or queues it if one is up).
+    a.label('startItemGet');
+    a.phx(); a.phy(); a.pha();
+    a.ldaAbs(0x0D43); a.beq('sigStore');
+    a.ldaAbs(0x0D44); a.bne('sigDone');
+    a.pla(); a.pha(); a.sta(0x0D44); a.bra('sigDone');
+    a.label('sigStore');
+    a.pla(); a.pha(); a.sta(0x0D43);
+    a.lda8(1); a.sta(0x0D47);
+    a.lda8(0x0C); a.sta(Z.dmaMode);
+    a.stz(Z.attackTimer); a.stz(Z.shieldFlag); a.stz(Z.shieldHold); a.stz(Z.shieldHoldHi);
+    a.stz(Z.promptCur);
+    a.ldaAbs(Z.pad); a.and8(0xF0); a.sta(0x0D45);
+    a.ldaAbs(Z.padExtra); a.and8(0x08); a.sta(0x0D46);
+    a.label('sigDone');
+    a.pla(); a.ply(); a.plx();
+    a.rts();
+
+    a.label('updateItemGet');
+    // play the fanfare jingle on the first frame the panel is up
+    a.ldaAbs(0x0D47); a.beq('uigInput');
+    a.stz(0x0D47);
+    a.lda8(5); a.sta(Z.curTune); a.sta(0x2141);
+    a.ldaAbs(Z.apuToken); a.incA(); a.sta(Z.apuToken); a.sta(0x2140);
+    a.label('uigInput');
+    // dismiss on a fresh press of A, B, Y, Select or Start
+    a.ldaAbs(Z.padExtra); a.and8(0x08); a.sta(0x50);
+    a.ldaAbs(0x0D46); a.eor8(0xFF); a.andAbs(0x50); a.sta(0x51);
+    a.ldaAbs(0x50); a.sta(0x0D46);
+    a.ldaAbs(Z.pad); a.and8(0xF0); a.sta(0x50);
+    a.ldaAbs(0x0D45); a.eor8(0xFF); a.andAbs(0x50); a.oraAbs(0x51); a.sta(0x52);
+    a.ldaAbs(0x50); a.sta(0x0D45);
+    a.ldaAbs(0x52); a.beq('uigDone');
+    a.stz(0x0D43);
+    a.stz(Z.promptCur);
+    a.lda8(8); a.sta(Z.dmaMode);
+    a.lda8(0xFE); a.sta(Z.curTune);
+    a.ldy16(13); a.ldaIndY(Z.descLo); a.jsr('setMusic');
+    a.ldaAbs(0x0D44); a.beq('uigDone');
+    a.stz(0x0D44);
+    a.jsr('startItemGet');
+    a.label('uigDone');
+    a.rts();
+
+    a.label('buildItemGetOam');
+    a.lda8(0x30); a.sta(Z.sprPrio);
+    a.ldaAbs(0x0D43); a.tax8();
+    a.ldaAbsX(0x4C40); a.sta(0x42);
+    a.lda8(120); a.sta(0x40);
+    a.lda8(104); a.sta(0x41);
+    a.stz(0x43); a.stz(0x44);
+    a.jsr('drawSprite');
+    a.rts();
+  }
+
   /* --------------------------------------- map, journal & locked doors (ROM) */
   function emitOverlayFinal(c) {
     const a = c.a, Z = c.Z, assets = c.assets || {};
@@ -8548,6 +8811,7 @@
     emitAudioFinal(c);
     emitFxFinal(c);
     emitShopFinal(c);
+    emitItemGetFinal(c);
     emitOverlayFinal(c);
     const a = c.a;
     a.label('irq_handler'); a.rti();
