@@ -167,10 +167,14 @@ jobs:
       - name: Publish the GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.4.26
-          name: SNES Game Builder v1.4.26
+          tag_name: v1.4.27
+          name: SNES Game Builder v1.4.27
           body: |
             SNES Game Builder — a Zelda-style adventure game maker with a block editor, custom block studio, 16×16 4-frame pixel sprites, clue-giving NPCs, sword/shooter/cave-bat/armored-knight enemies, multi-hit bosses, SFX studio, multi-tune composer, full adventure Play Test and .sfc ROM export.
+
+            **New in v1.4.27:**
+            - **Boomerang return fixed in exported ROMs** — the returning boomerang now homes toward the hero with the correct travel direction (it was flying away instead of back, so it never returned and blocked future throws). It now flies out, turns back at walls or at the end of its reach, homes in on the hero, and is caught so it can be thrown again; a short homing timeout guarantees it can never get stuck.
+            - **Version number** — the app now shows v1.4.27 in the header.
 
             **New in v1.4.26:**
             - **Item-get fanfare in exported ROMs** — picking up a major item (Fireball, Bow & Arrow, Boomerang, Axe, Pickaxe, Bomb, Watering Can, Lantern, Boss Key or Magic Compass) in an exported `.sfc` ROM now pauses the action and shows a centered gold-trimmed "YOU GOT THE ...!" panel with the item icon, a short arpeggio jingle and a **PRESS A OR B: CONTINUE** prompt; major items from Treasure Chests show it too, and dismissing restores the area music.

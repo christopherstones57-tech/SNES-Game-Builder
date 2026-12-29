@@ -7196,9 +7196,11 @@
 
     a.label('ubBoomTurnBack');
     a.lda8(1); a.staAbsX(0x0A07);
+    a.lda8(60); a.staAbsX(0x0A06);
     a.bra('ubAfterTimer');
 
     a.label('ubBoomHome');
+    a.decAbsX(0x0A06); a.beq('ubKill');
     a.ldaAbs(Z.heroX); a.clc(); a.adc8(8); a.sta(0x50);
     a.ldaAbs(Z.heroY); a.clc(); a.adc8(8); a.sta(0x51);
     a.ldaAbs(0x40); a.cmpAbs(0x50); a.bcc('ubBmXLess');
@@ -7224,7 +7226,7 @@
     a.label('ubBmStep');
     a.ldaAbs(0x55); a.beq('ubBmStepY');
     a.cmp8(4); a.bcc('ubBmStepXSnap');
-    a.ldaAbs(0x54); a.cmp8(2); a.beq('ubBmStepXSub');
+    a.ldaAbs(0x54); a.cmp8(1); a.beq('ubBmStepXSub');
     a.ldaAbs(0x40); a.clc(); a.adc8(3); a.sta(0x40); a.bra('ubBmStepY');
     a.label('ubBmStepXSub');
     a.ldaAbs(0x40); a.sec(); a.sbc8(3); a.sta(0x40); a.bra('ubBmStepY');
@@ -7233,7 +7235,7 @@
     a.label('ubBmStepY');
     a.ldaAbs(0x57); a.beq('ubBmStepDone');
     a.cmp8(4); a.bcc('ubBmStepYSnap');
-    a.ldaAbs(0x56); a.cmp8(2); a.beq('ubBmStepYSub');
+    a.ldaAbs(0x56); a.cmp8(1); a.beq('ubBmStepYSub');
     a.ldaAbs(0x41); a.clc(); a.adc8(3); a.sta(0x41); a.bra('ubBmStepDone');
     a.label('ubBmStepYSub');
     a.ldaAbs(0x41); a.sec(); a.sbc8(3); a.sta(0x41); a.bra('ubBmStepDone');
@@ -7241,12 +7243,12 @@
     a.ldaAbs(0x51); a.sta(0x41);
     a.label('ubBmStepDone');
     a.ldaAbs(0x55); a.beq('ubBmDirVert');
-    a.ldaAbs(0x54); a.cmp8(2); a.beq('ubBmDirLeft');
+    a.ldaAbs(0x54); a.cmp8(1); a.beq('ubBmDirLeft');
     a.lda8(3); a.bra('ubBmDirSet');
     a.label('ubBmDirLeft'); a.lda8(2); a.bra('ubBmDirSet');
     a.label('ubBmDirVert');
     a.ldaAbs(0x57); a.beq('ubBmDirDone');
-    a.ldaAbs(0x56); a.cmp8(2); a.beq('ubBmDirUp');
+    a.ldaAbs(0x56); a.cmp8(1); a.beq('ubBmDirUp');
     a.lda8(0); a.bra('ubBmDirSet');
     a.label('ubBmDirUp'); a.lda8(1);
     a.label('ubBmDirSet'); a.sta(0x36);
