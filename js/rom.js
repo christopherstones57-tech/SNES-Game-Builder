@@ -5467,9 +5467,9 @@
     a.lda8(0x80); a.sta(0x2116); a.lda8(0x7C); a.sta(0x2117);
     a.lda8(0x01); a.sta(0x4300); a.lda8(0x18); a.sta(0x4301);
     a.ldaAbs(0x0D43); a.asl(); a.asl(); a.tax8();
-    a.ldaAbsX(0x4C00); a.sta(0x4302);
-    a.ldaAbsX(0x4C01); a.sta(0x4303);
-    a.ldaAbsX(0x4C02); a.sta(0x4304);
+    a.ldaAbsX(0xCC00); a.sta(0x4302);
+    a.ldaAbsX(0xCC01); a.sta(0x4303);
+    a.ldaAbsX(0xCC02); a.sta(0x4304);
     a.lda8(0x00); a.sta(0x4305); a.lda8(0x06); a.sta(0x4306);
     a.lda8(0x01); a.sta(0x420B);
     a.bra('pdOverlayClearPrompt');
@@ -8519,7 +8519,7 @@
     a.label('buildItemGetOam');
     a.lda8(0x30); a.sta(Z.sprPrio);
     a.ldaAbs(0x0D43); a.tax8();
-    a.ldaAbsX(0x4C40); a.sta(0x42);
+    a.ldaAbsX(0xCC40); a.sta(0x42);
     a.lda8(120); a.sta(0x40);
     a.lda8(104); a.sta(0x41);
     a.stz(0x43); a.stz(0x44);
