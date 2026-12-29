@@ -1,6 +1,6 @@
 # SNES Game Builder — Zelda-style Adventure Maker
 
-Version 1.4.27
+Version 1.4.28
 
 A complete browser-based game maker for top-down 16-bit action adventures. Everything runs in the browser with no build step or server: open `index.html` (or press **Run** in FreeMilk) and start building.
 
